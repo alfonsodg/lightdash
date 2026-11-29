@@ -335,4 +335,99 @@ describe('openai chat client', () => {
             limit: 5,
         });
     });
+
+    it('trims older history first so current tool evidence and tools stay within context budget', async () => {
+        const bodies: Array<{ context: string; prompt: string }> = [];
+        const client = createOpenAiChatClient({
+            apiKey: 'isp-secret-key',
+            baseUrl: 'http://127.0.0.1:8801/api/v1/chat',
+            fetchImpl: async (_input, init) => {
+                bodies.push(
+                    JSON.parse(String(init?.body ?? '{}')) as {
+                        context: string;
+                        prompt: string;
+                    },
+                );
+                return new Response(
+                    JSON.stringify({
+                        answer: JSON.stringify({ final_answer: 'Listo.' }),
+                        answer_status: 'generated',
+                        answer_timing_ms: 50,
+                    }),
+                    {
+                        headers: { 'content-type': 'application/json' },
+                        status: 200,
+                    },
+                );
+            },
+        });
+
+        const res = await client.complete({
+            messages: [
+                { content: 'SYSTEM_RULES_MARKER', role: 'system' },
+                { content: `OLD_HISTORY_${'a'.repeat(185_000)}`, role: 'user' },
+                {
+                    content: null,
+                    role: 'assistant',
+                    toolCalls: [
+                        {
+                            arguments: '{"exploreId":"tareo"}',
+                            id: 'call_recent',
+                            name: 'get_explore',
+                        },
+                    ],
+                },
+                {
+                    content: 'CURRENT_TOOL_EVIDENCE_MARKER',
+                    role: 'tool',
+                    toolCallId: 'call_recent',
+                },
+            ],
+            tools: [
+                {
+                    description: 'Run metric query',
+                    inputSchema: { type: 'object' },
+                    name: 'run_metric_query',
+                },
+            ],
+        });
+
+        expect(res.content).toBe('Listo.');
+        expect(bodies[0].context.length).toBeLessThanOrEqual(180_000);
+        expect(bodies[0].context).toContain('SYSTEM_RULES_MARKER');
+        expect(bodies[0].context).toContain('CURRENT_TOOL_EVIDENCE_MARKER');
+        expect(bodies[0].context).toContain('AVAILABLE_TOOLS:');
+        expect(bodies[0].context).toContain('run_metric_query');
+        expect(bodies[0].context).not.toContain('OLD_HISTORY_');
+    });
+
+    it('rejects explicitly when current tool evidence exceeds the orchestrator context budget', async () => {
+        const client = createOpenAiChatClient({
+            apiKey: 'isp-secret-key',
+            baseUrl: 'http://127.0.0.1:8801/api/v1/chat',
+            fetchImpl: async () => {
+                throw new Error('fetch should not be called');
+            },
+        });
+
+        await expect(
+            client.complete({
+                messages: [
+                    { content: 'SYSTEM_RULES', role: 'system' },
+                    {
+                        content: 'E'.repeat(181_000),
+                        role: 'tool',
+                        toolCallId: 'call_huge',
+                    },
+                ],
+                tools: [
+                    {
+                        description: 'Run metric query',
+                        inputSchema: { type: 'object' },
+                        name: 'run_metric_query',
+                    },
+                ],
+            }),
+        ).rejects.toThrow(/context budget/i);
+    });
 });

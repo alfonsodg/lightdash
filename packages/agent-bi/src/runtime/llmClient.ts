@@ -105,13 +105,45 @@ const resolveOrchestratorChatUrl = (baseUrl: string): string => {
     return `${trimmed}/api/v1/chat`;
 };
 
+const ORCHESTRATOR_CONTEXT_LIMIT = 180_000;
+const TRIMMED_HISTORY_MARKER =
+    '[Earlier conversation history trimmed to preserve current evidence.]';
+
+const fitOlderHistory = (
+    olderHistory: string[],
+    budgetChars: number,
+): string[] => {
+    if (olderHistory.length === 0 || budgetChars <= 0) {
+        return [];
+    }
+    const kept: string[] = [];
+    let used = 0;
+    for (let i = olderHistory.length - 1; i >= 0; i -= 1) {
+        const entry = olderHistory[i];
+        const cost = entry.length + 2; // accounts for "\n\n" separator
+        if (used + cost > budgetChars) {
+            break;
+        }
+        kept.unshift(entry);
+        used += cost;
+    }
+    if (
+        kept.length < olderHistory.length &&
+        used + TRIMMED_HISTORY_MARKER.length + 2 <= budgetChars
+    ) {
+        kept.unshift(TRIMMED_HISTORY_MARKER);
+    }
+    return kept;
+};
+
 const buildOrchestratorPromptAndContext = (
     messages: LlmChatMessage[],
     tools?: LlmChatTool[],
 ): { context: string; prompt: string } => {
-    const systemParts = messages
+    const systemText = messages
         .filter((m) => m.role === 'system' && m.content)
-        .map((m) => m.content ?? '');
+        .map((m) => m.content ?? '')
+        .join('\n\n');
     const historyLines = messages
         .filter((m) => m.role !== 'system')
         .map((m) => {
@@ -138,10 +170,45 @@ const buildOrchestratorPromptAndContext = (
     const lastMsg = messages.at(-1);
     const contextHistory =
         lastMsg?.role === 'tool' ? historyLines : historyLines.slice(0, -1);
-    const context = [...systemParts, ...contextHistory, toolSpec]
+
+    // Protect current-turn tool call + tool result so older history is trimmed first (#40).
+    let protectedCount = 0;
+    if (lastMsg?.role === 'tool' && contextHistory.length > 0) {
+        protectedCount = 1;
+        if (
+            contextHistory.length >= 2 &&
+            contextHistory[contextHistory.length - 2].startsWith(
+                'ASSISTANT_TOOL_CALL:',
+            )
+        ) {
+            protectedCount = 2;
+        }
+    }
+    const olderHistory = contextHistory.slice(
+        0,
+        contextHistory.length - protectedCount,
+    );
+    const currentEvidence = contextHistory.slice(
+        contextHistory.length - protectedCount,
+    );
+
+    const requiredParts = [systemText, ...currentEvidence, toolSpec].filter(
+        Boolean,
+    );
+    const requiredContext = requiredParts.join('\n\n');
+    if (requiredContext.length > ORCHESTRATOR_CONTEXT_LIMIT) {
+        throw new LlmChatError(
+            'UPSTREAM_ERROR',
+            'Current tool evidence and required context exceed the orchestrator context budget.',
+        );
+    }
+
+    const remainingBudget =
+        ORCHESTRATOR_CONTEXT_LIMIT - requiredContext.length;
+    const keptOlder = fitOlderHistory(olderHistory, remainingBudget);
+    const context = [systemText, ...keptOlder, ...currentEvidence, toolSpec]
         .filter(Boolean)
-        .join('\n\n')
-        .slice(0, 180_000);
+        .join('\n\n');
 
     const prompt = (
         lastMsg?.role === 'tool'
