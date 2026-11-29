@@ -26,12 +26,17 @@ import {
     type AgentBiChartViewMode,
     type AgentBiQueryPreview,
 } from './agentBiQueryArtifact';
+import { ConfigurableTabsSection } from './ConfigurableTabsSection';
 import {
     formatCompactNumber,
     formatDecimal,
     loadIspAnalyticsDataset,
     type IspAnalyticsDataset,
 } from './ispAnalyticsAdapter';
+import {
+    createDefaultWidget,
+    type ProjectViewConfig,
+} from './viewConfigSchema';
 
 export type FocusedCardTarget = {
     id: string;
@@ -71,6 +76,45 @@ const pfBadgeColor = (pf: number): string => {
     if (pf >= 1.0) return 'green';
     if (pf >= 0.85) return 'yellow';
     return 'red';
+};
+
+const DEFAULT_FOCUSED_TABS_CONFIG: ProjectViewConfig = {
+    tabs: [
+        {
+            columns: 2,
+            id: 'focused_advanced',
+            title: 'Auditoría Estadística Configurable',
+            visible: true,
+            widgets: [
+                createDefaultWidget({
+                    chartType: 'bar',
+                    dimensions: ['tareo_periodo_semana'],
+                    exploreName: 'tareo_parte_diario_det',
+                    id: 'fc_anomalies_week',
+                    limit: 24,
+                    metrics: ['tareo_parte_diario_det_total_horas'],
+                    sortDescending: false,
+                    sortField: 'tareo_periodo_semana',
+                    title: 'Detección de Anomalías Semanales (Z-Score)',
+                    transform: 'anomaly_zscore',
+                    zThreshold: 1.5,
+                }),
+                createDefaultWidget({
+                    chartType: 'line',
+                    dimensions: ['tareo_periodo_semana'],
+                    exploreName: 'tareo_parte_diario_det',
+                    id: 'fc_ma_week',
+                    limit: 24,
+                    metrics: ['tareo_parte_diario_det_total_horas'],
+                    sortDescending: false,
+                    sortField: 'tareo_periodo_semana',
+                    title: 'Tendencia con Media Móvil (3 semanas)',
+                    transform: 'moving_average',
+                    windowSize: 3,
+                }),
+            ],
+        },
+    ],
 };
 
 const AgentBiFocusedView: FC<Props> = ({
@@ -1005,6 +1049,12 @@ const AgentBiFocusedView: FC<Props> = ({
                     </Group>
                 </Stack>
             </Drawer>
+
+            <ConfigurableTabsSection
+                defaultConfig={DEFAULT_FOCUSED_TABS_CONFIG}
+                projectUuid={projectUuid}
+                scope="focused"
+            />
         </div>
     );
 };

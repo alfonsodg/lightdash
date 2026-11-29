@@ -27,6 +27,7 @@ import {
     type AgentBiChartViewMode,
     type AgentBiQueryPreview,
 } from './agentBiQueryArtifact';
+import { ConfigurableTabsSection } from './ConfigurableTabsSection';
 import {
     formatCompactNumber,
     formatDecimal,
@@ -34,6 +35,10 @@ import {
     type IspAnalyticsDataset,
     type IspHierarchyRow,
 } from './ispAnalyticsAdapter';
+import {
+    createDefaultWidget,
+    type ProjectViewConfig,
+} from './viewConfigSchema';
 
 export type OverviewSubTab =
     | 'tracking'
@@ -92,6 +97,44 @@ const buildSyntheticComboPreview = (
         pf_acumulado: Number(p.pfAcum.toFixed(2)),
     })),
 });
+
+const DEFAULT_OVERVIEW_TABS_CONFIG: ProjectViewConfig = {
+    tabs: [
+        {
+            columns: 2,
+            id: 'overview_advanced',
+            title: 'Analítica Avanzada Configurable',
+            visible: true,
+            widgets: [
+                createDefaultWidget({
+                    chartType: 'combo_bar_line',
+                    dimensions: ['externo_frente_maestro_descripcion_frente'],
+                    dualAxis: true,
+                    exploreName: 'tareo_parte_diario_det',
+                    id: 'ov_pareto_frente',
+                    limit: 10,
+                    metrics: ['tareo_parte_diario_det_total_horas'],
+                    sortField: 'tareo_parte_diario_det_total_horas',
+                    title: 'Pareto 80/20 de Horas por Frente',
+                    transform: 'pareto_80_20',
+                }),
+                createDefaultWidget({
+                    chartType: 'combo_bar_line',
+                    dimensions: ['tareo_periodo_semana'],
+                    dualAxis: true,
+                    exploreName: 'tareo_parte_diario_det',
+                    id: 'ov_scurve_semana',
+                    limit: 24,
+                    metrics: ['tareo_parte_diario_det_total_horas'],
+                    sortDescending: false,
+                    sortField: 'tareo_periodo_semana',
+                    title: 'Curva S Semanal de Horas',
+                    transform: 'cumulative_s_curve',
+                }),
+            ],
+        },
+    ],
+};
 
 const AgentBiOverviewBoard: FC<Props> = ({
     onFocusCard,
@@ -940,6 +983,12 @@ const AgentBiOverviewBoard: FC<Props> = ({
                     </Stack>
                 </div>
             </div>
+
+            <ConfigurableTabsSection
+                defaultConfig={DEFAULT_OVERVIEW_TABS_CONFIG}
+                projectUuid={projectUuid}
+                scope="overview"
+            />
         </div>
     );
 };
