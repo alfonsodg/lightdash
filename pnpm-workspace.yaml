@@ -58,6 +58,8 @@ overrides:
   'thrift@<0.23.0': '^0.23.0'
   'toml@<5.0.1': '^5.0.1'
   'ws@<5.2.5': '^5.2.5'
+  'cross-spawn@>=7.0.0 <7.1.0': '^7.1.0'
+  'react-router@>=7.0.0 <7.18.5': '^7.18.5'
   'ws@>=7.0.0 <7.5.11': '^7.5.11'
   'ws@>=8.0.0 <8.21.0': '^8.21.0'
   handlebars: 4.7.10
@@ -113,12 +115,10 @@ minimumReleaseAgeExclude:
   - liquidjs@10.26.0 || 10.27.1
   # Renovate security update: axios@1.16.0 || 1.18.0 || 1.20.0
   - axios@1.16.0 || 1.18.0 || 1.20.0
-  # Renovate security update: form-data@4.0.6 || 3.0.5 || 2.5.6
-  - form-data@4.0.6 || 3.0.5 || 2.5.6
+  - form-data@2.5.6 || 3.0.5 || 4.0.6
   # Renovate security update: js-yaml@4.2.0 || 4.3.2
   - js-yaml@4.2.0 || 4.3.2
-  # Renovate security update: vite@7.3.5 || 8.0.16 || 7.3.7 || 8.1.6
-  - vite@7.3.5 || 8.0.16 || 7.3.7 || 8.1.6
+  - vite@7.3.5 || 7.3.7 || 8.0.16 || 8.1.6
   # Renovate security update: undici@6.27.0 || 6.28.0 || 6.29.1
   - undici@6.27.0 || 6.28.0 || 6.29.1
   # Renovate security update: tar@7.5.21
@@ -162,6 +162,7 @@ minimumReleaseAgeExclude:
   - moment@2.31.0
   # Renovate security update: snowflake-sdk@3.3.0
   - snowflake-sdk@3.3.0
+  - cross-spawn@7.1.0
 
 # pnpm 11 defaults verifyDepsBeforeRun to `install`, which re-verifies (and
 # reinstalls) node_modules before running any package script. The production
