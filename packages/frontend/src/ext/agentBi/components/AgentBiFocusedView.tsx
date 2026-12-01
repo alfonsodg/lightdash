@@ -20,6 +20,7 @@ import EmptyStateLoader from '../../../components/common/EmptyStateLoader';
 import EChartsReact from '../../../components/EChartsReactWrapper';
 import { useProjectExplores } from '../hooks/useProjectExplores';
 import { useAgentBiLocale } from '../i18n/agentBiLocale';
+import { AgentBiFloatingAssistant } from './AgentBiFloatingAssistant';
 import classes from './AgentBiFocusedView.module.css';
 import {
     type AgentBiChartMetadata,
@@ -1054,6 +1055,19 @@ const AgentBiFocusedView: FC<Props> = ({
                 defaultConfig={DEFAULT_FOCUSED_TABS_CONFIG}
                 projectUuid={projectUuid}
                 scope="focused"
+            />
+
+            <AgentBiFloatingAssistant
+                contextLabel={
+                    focusedCard?.title
+                        ? `Vista Enfocada · ${focusedCard.title}`
+                        : `Vista Enfocada · ${activeTab}`
+                }
+                explaining={explaining}
+                messages={messages}
+                onSendMessage={(q) =>
+                    onExplainCard(buildCurrentExplainTarget(), q)
+                }
             />
         </div>
     );

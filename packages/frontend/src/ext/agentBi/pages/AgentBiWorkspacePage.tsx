@@ -28,6 +28,7 @@ import AgentBiCanvasBoard, {
 import AgentBiContextualDrawer, {
     type AgentBiDrawerContext,
 } from '../components/AgentBiContextualDrawer';
+import { AgentBiFloatingAssistant } from '../components/AgentBiFloatingAssistant';
 import AgentBiFocusedView, {
     type ExplainerMessage,
     type FocusedCardTarget,
@@ -137,6 +138,14 @@ const AgentBiWorkspacePage: FC<Props> = ({ dashboardContext = null }) => {
     const [focusedCard, setFocusedCard] = useState<FocusedCardTarget | null>(
         null,
     );
+    const [overviewContextCard, setOverviewContextCard] =
+        useState<FocusedCardTarget>({
+            id: 'overview-active',
+            metadata: { showTableBelow: true },
+            mode: 'bar',
+            preview: { columns: {}, dimensions: [], metrics: [], rows: [] },
+            title: 'Vista General',
+        });
     const [explainerByCard, setExplainerByCard] = useState<
         Record<string, ExplainerMessage[]>
     >({});
@@ -667,6 +676,15 @@ const AgentBiWorkspacePage: FC<Props> = ({ dashboardContext = null }) => {
                 <Stack p="md" className={classes.canvas}>
                     <AgentBiOverviewBoard
                         projectUuid={projectUuid}
+                        onContextChange={(card) =>
+                            setOverviewContextCard({
+                                id: card.id,
+                                metadata: card.metadata,
+                                mode: card.mode,
+                                preview: card.preview,
+                                title: card.title,
+                            })
+                        }
                         onFocusCard={handleFocusCard}
                         onPinCard={(card) => {
                             pinCardToTab({
@@ -676,6 +694,16 @@ const AgentBiWorkspacePage: FC<Props> = ({ dashboardContext = null }) => {
                             });
                             setViewMode('workspace');
                         }}
+                    />
+                    <AgentBiFloatingAssistant
+                        contextLabel={
+                            overviewContextCard.title ?? 'Vista General'
+                        }
+                        explaining={explaining}
+                        messages={explainerByCard[overviewContextCard.id] ?? []}
+                        onSendMessage={(q) =>
+                            void handleExplainCard(overviewContextCard, q)
+                        }
                     />
                 </Stack>
             ) : viewMode === 'focused' ? (

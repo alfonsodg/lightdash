@@ -15,7 +15,7 @@ import {
     IconPin,
     IconRefresh,
 } from '@tabler/icons-react';
-import { useEffect, useMemo, useState, type FC } from 'react';
+import { useEffect, useMemo, useRef, useState, type FC } from 'react';
 import EmptyStateLoader from '../../../components/common/EmptyStateLoader';
 import InlineErrorState from '../../../components/common/InlineErrorState';
 import EChartsReact from '../../../components/EChartsReactWrapper';
@@ -58,6 +58,7 @@ export type OverviewCardItem = {
 };
 
 type Props = {
+    onContextChange?: (card: OverviewCardItem) => void;
     onFocusCard: (card: OverviewCardItem) => void;
     onPinCard: (card: OverviewCardItem) => void;
     projectUuid: string;
@@ -137,6 +138,7 @@ const DEFAULT_OVERVIEW_TABS_CONFIG: ProjectViewConfig = {
 };
 
 const AgentBiOverviewBoard: FC<Props> = ({
+    onContextChange,
     onFocusCard,
     onPinCard,
     projectUuid,
@@ -297,6 +299,50 @@ const AgentBiOverviewBoard: FC<Props> = ({
             pfSem,
         };
     }, [aggregatedWeekly, filteredHierarchy]);
+
+    const onContextChangeRef = useRef(onContextChange);
+    onContextChangeRef.current = onContextChange;
+
+    useEffect(() => {
+        if (!onContextChangeRef.current) return;
+        const rows: Record<string, unknown>[] = [
+            {
+                filtros: `${selectedArea} / ${selectedFrente} / ${selectedWeek}`,
+                hh_ganadas_acum: Math.round(kpis.hhGanAcum),
+                hh_ganadas_sem: Math.round(kpis.hhGanSem),
+                hh_gastadas_acum: Math.round(kpis.hhGastAcum),
+                hh_gastadas_sem: Math.round(kpis.hhGastSem),
+                pf_acumulado: Number(kpis.pfAcum.toFixed(2)),
+                pf_semanal: Number(kpis.pfSem.toFixed(2)),
+                vista_actual: pbiView,
+            },
+            ...filteredHierarchy.slice(0, 8).map((r) => ({
+                area: r.area,
+                avance_pct: r.avancePct,
+                disciplina: r.disciplina,
+                frente: r.frente,
+                hh_ganadas_acum: r.hhGanadasAcum,
+                hh_gastadas_acum: r.hhGastadasAcum,
+                pf_acum: r.pfAcum,
+            })),
+        ];
+        onContextChangeRef.current({
+            exploreName: 'tareo_parte_diario_det',
+            id: 'overview-active',
+            metadata: { showTableBelow: true },
+            mode: 'bar',
+            preview: { columns: {}, dimensions: [], metrics: [], rows },
+            tab: 'tracking',
+            title: `Vista General · ${pbiView}`,
+        });
+    }, [
+        filteredHierarchy,
+        kpis,
+        pbiView,
+        selectedArea,
+        selectedFrente,
+        selectedWeek,
+    ]);
 
     const groupedMatrix = useMemo(() => {
         const map = new Map<string, IspHierarchyRow[]>();
