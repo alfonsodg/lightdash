@@ -704,6 +704,7 @@ const AgentBiWorkspacePage: FC<Props> = ({ dashboardContext = null }) => {
                         onSendMessage={(q) =>
                             void handleExplainCard(overviewContextCard, q)
                         }
+                        projectUuid={projectUuid}
                     />
                 </Stack>
             ) : viewMode === 'focused' ? (

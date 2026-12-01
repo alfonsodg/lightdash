@@ -197,3 +197,24 @@ export const fetchMetricPreview = async (
     const body = await parseBody<ExtResponse<unknown>>(response);
     return body.results;
 };
+
+/**
+ * Synthesizes speech audio (WAV) for an Agent BI assistant response via the backend TTS proxy.
+ */
+export const synthesizeAgentBiSpeech = async (
+    projectUuid: string,
+    text: string,
+    signal?: AbortSignal,
+): Promise<Blob> => {
+    const response = await fetch(`${base}/projects/${projectUuid}/tts`, {
+        body: JSON.stringify({ text }),
+        headers: { 'content-type': 'application/json' },
+        method: 'POST',
+        signal,
+    });
+    if (!response.ok) {
+        const message = await response.text().catch(() => '');
+        throw new Error(message || `TTS request failed (${response.status})`);
+    }
+    return response.blob();
+};

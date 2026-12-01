@@ -1068,6 +1068,7 @@ const AgentBiFocusedView: FC<Props> = ({
                 onSendMessage={(q) =>
                     onExplainCard(buildCurrentExplainTarget(), q)
                 }
+                projectUuid={projectUuid}
             />
         </div>
     );

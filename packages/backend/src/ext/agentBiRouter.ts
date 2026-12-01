@@ -10,6 +10,7 @@ import {
     listPreflightCapabilityNames,
     resolvePreflightPrincipal,
 } from './agentBiPreflight';
+import { createTtsExtRouter } from './agentBiTtsRouter';
 import { createMcpExtRouter } from './mcpExtRouter';
 import { createSkillsExtRouter } from './skillsExtRouter';
 import { createThreadsExtRouter } from './threadsExtRouter';
@@ -27,6 +28,8 @@ agentBiRouter.use(
 agentBiRouter.use('/projects/:projectUuid/threads', createThreadsExtRouter());
 
 agentBiRouter.use('/projects/:projectUuid/skills', createSkillsExtRouter());
+
+agentBiRouter.use('/projects/:projectUuid/tts', createTtsExtRouter());
 
 agentBiRouter.use('/projects/:projectUuid', createCatalogExtRouter());
 

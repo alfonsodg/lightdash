@@ -9,9 +9,21 @@ import {
     Text,
     TextInput,
     ThemeIcon,
+    Tooltip,
 } from '@mantine/core';
-import { IconSend, IconSparkles, IconX } from '@tabler/icons-react';
-import { useState, type FC } from 'react';
+import {
+    IconMicrophone,
+    IconPlayerPlay,
+    IconPlayerStop,
+    IconRepeat,
+    IconSend,
+    IconSparkles,
+    IconVolume,
+    IconVolumeOff,
+    IconX,
+} from '@tabler/icons-react';
+import { useEffect, useRef, useState, type FC } from 'react';
+import { useAgentBiVoice } from '../hooks/useAgentBiVoice';
 import classes from './AgentBiFloatingAssistant.module.css';
 import type { ExplainerMessage } from './AgentBiFocusedView';
 
@@ -20,6 +32,7 @@ type Props = {
     explaining: boolean;
     messages: ExplainerMessage[];
     onSendMessage: (question?: string) => void;
+    projectUuid?: string;
 };
 
 const QUICK_PROMPTS = [
@@ -43,9 +56,44 @@ export const AgentBiFloatingAssistant: FC<Props> = ({
     explaining,
     messages,
     onSendMessage,
+    projectUuid,
 }) => {
     const [opened, setOpened] = useState(false);
     const [draft, setDraft] = useState('');
+    const lastSpokenIdRef = useRef<string | null>(null);
+
+    const {
+        autoSpeak,
+        setAutoSpeak,
+        speakingMessageId,
+        speakMessage,
+        stopSpeaking,
+        sttError,
+        sttMode,
+        sttSupported,
+        toggleSttMode,
+        ttsError,
+        ttsLoadingId,
+    } = useAgentBiVoice({
+        projectUuid,
+        onTranscript: setDraft,
+        onAutoSubmit: (text) => {
+            if (!explaining) {
+                onSendMessage(text);
+            }
+        },
+    });
+
+    useEffect(() => {
+        if (!autoSpeak || !projectUuid || explaining) return;
+        const latestAssistant = [...messages]
+            .reverse()
+            .find((m) => m.role === 'assistant' && m.text.trim().length > 0);
+        if (latestAssistant && latestAssistant.id !== lastSpokenIdRef.current) {
+            lastSpokenIdRef.current = latestAssistant.id;
+            void speakMessage(latestAssistant.id, latestAssistant.text);
+        }
+    }, [autoSpeak, explaining, messages, projectUuid, speakMessage]);
 
     const handleSubmit = () => {
         const trimmed = draft.trim();
@@ -77,14 +125,46 @@ export const AgentBiFloatingAssistant: FC<Props> = ({
                                     </Badge>
                                 </Stack>
                             </Group>
-                            <ActionIcon
-                                aria-label="Cerrar asistente"
-                                size="sm"
-                                variant="subtle"
-                                onClick={() => setOpened(false)}
-                            >
-                                <IconX size={15} />
-                            </ActionIcon>
+                            <Group gap={4} wrap="nowrap">
+                                {projectUuid && (
+                                    <Tooltip
+                                        label={
+                                            autoSpeak
+                                                ? 'Desactivar lectura automática (Paradee TTS)'
+                                                : 'Activar lectura automática (Paradee TTS)'
+                                        }
+                                    >
+                                        <ActionIcon
+                                            aria-label="Voz automática (TTS)"
+                                            color={
+                                                autoSpeak ? 'indigo' : 'gray'
+                                            }
+                                            size="sm"
+                                            variant={
+                                                autoSpeak ? 'filled' : 'subtle'
+                                            }
+                                            onClick={() => {
+                                                if (autoSpeak) stopSpeaking();
+                                                setAutoSpeak((v) => !v);
+                                            }}
+                                        >
+                                            {autoSpeak ? (
+                                                <IconVolume size={14} />
+                                            ) : (
+                                                <IconVolumeOff size={14} />
+                                            )}
+                                        </ActionIcon>
+                                    </Tooltip>
+                                )}
+                                <ActionIcon
+                                    aria-label="Cerrar asistente"
+                                    size="sm"
+                                    variant="subtle"
+                                    onClick={() => setOpened(false)}
+                                >
+                                    <IconX size={15} />
+                                </ActionIcon>
+                            </Group>
                         </Group>
 
                         <Group gap={6} wrap="wrap">
@@ -118,6 +198,46 @@ export const AgentBiFloatingAssistant: FC<Props> = ({
                                         }
                                     >
                                         <Text size="xs">{msg.text}</Text>
+                                        {msg.role === 'assistant' &&
+                                            projectUuid && (
+                                                <Group
+                                                    justify="flex-end"
+                                                    mt={4}
+                                                >
+                                                    <ActionIcon
+                                                        aria-label={
+                                                            speakingMessageId ===
+                                                            msg.id
+                                                                ? 'Detener audio'
+                                                                : 'Escuchar respuesta'
+                                                        }
+                                                        color="indigo"
+                                                        loading={
+                                                            ttsLoadingId ===
+                                                            msg.id
+                                                        }
+                                                        size="xs"
+                                                        variant="subtle"
+                                                        onClick={() =>
+                                                            void speakMessage(
+                                                                msg.id,
+                                                                msg.text,
+                                                            )
+                                                        }
+                                                    >
+                                                        {speakingMessageId ===
+                                                        msg.id ? (
+                                                            <IconPlayerStop
+                                                                size={12}
+                                                            />
+                                                        ) : (
+                                                            <IconPlayerPlay
+                                                                size={12}
+                                                            />
+                                                        )}
+                                                    </ActionIcon>
+                                                </Group>
+                                            )}
                                     </div>
                                 ))
                             )}
@@ -130,6 +250,19 @@ export const AgentBiFloatingAssistant: FC<Props> = ({
                                 </Group>
                             )}
                         </Stack>
+
+                        {(sttMode !== 'off' || sttError || ttsError) && (
+                            <Text
+                                c={sttError || ttsError ? 'red' : 'indigo'}
+                                size="xs"
+                            >
+                                {sttError ||
+                                    ttsError ||
+                                    (sttMode === 'single'
+                                        ? 'Escuchando (1 turno · envía tras 1s de silencio)...'
+                                        : 'Escucha permanente activa (envía tras 1s de silencio)...')}
+                            </Text>
+                        )}
 
                         <Group gap="xs" wrap="nowrap">
                             <TextInput
@@ -147,6 +280,56 @@ export const AgentBiFloatingAssistant: FC<Props> = ({
                                     }
                                 }}
                             />
+                            <Tooltip
+                                label={
+                                    sttSupported
+                                        ? 'Dictado 1 turno (auto-envía tras 1s de silencio)'
+                                        : 'Requiere Chrome con SpeechRecognition'
+                                }
+                            >
+                                <ActionIcon
+                                    aria-label="Micrófono 1 turno"
+                                    color={
+                                        sttMode === 'single' ? 'red' : 'gray'
+                                    }
+                                    disabled={!sttSupported || explaining}
+                                    size="md"
+                                    variant={
+                                        sttMode === 'single'
+                                            ? 'filled'
+                                            : 'light'
+                                    }
+                                    onClick={() => toggleSttMode('single')}
+                                >
+                                    <IconMicrophone size={14} />
+                                </ActionIcon>
+                            </Tooltip>
+                            <Tooltip
+                                label={
+                                    sttSupported
+                                        ? 'Dictado permanente (continuo hasta detener)'
+                                        : 'Requiere Chrome con SpeechRecognition'
+                                }
+                            >
+                                <ActionIcon
+                                    aria-label="Micrófono permanente"
+                                    color={
+                                        sttMode === 'continuous'
+                                            ? 'red'
+                                            : 'gray'
+                                    }
+                                    disabled={!sttSupported || explaining}
+                                    size="md"
+                                    variant={
+                                        sttMode === 'continuous'
+                                            ? 'filled'
+                                            : 'light'
+                                    }
+                                    onClick={() => toggleSttMode('continuous')}
+                                >
+                                    <IconRepeat size={14} />
+                                </ActionIcon>
+                            </Tooltip>
                             <ActionIcon
                                 aria-label="Enviar consulta"
                                 color="indigo"
