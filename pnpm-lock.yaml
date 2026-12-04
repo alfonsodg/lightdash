@@ -241,6 +241,7 @@ overrides:
   toml@<5.0.1: ^5.0.1
   ws@<5.2.8: ^5.2.8
   ws@>=7.0.0 <7.5.14: ^7.5.14
+  ws@>=8.0.0 <8.23.0: ^8.23.0
   cross-spawn@>=7.0.0 <7.1.0: ^7.1.0
   react-router@>=7.0.0 <7.18.5: ^7.18.5
   ws@>=7.0.0 <7.5.11: ^7.5.11
@@ -336,7 +337,7 @@ importers:
         version: 1.32.0(patch_hash=8ddd650062d401c1833a672fa7fffbbbb228101bbc01e6b2603c86fa93996377)(@cfworker/json-schema@4.1.1)(supports-color@9.1.0)(zod@4.6.7)
       openai:
         specifier: 7.30.0
-        version: 7.30.0(@aws-sdk/credential-provider-node@3.972.94)(@smithy/signature-v4@5.7.5)(undici@6.29.1)(ws@8.22.1)(zod@4.6.7)
+        version: 7.30.0(@aws-sdk/credential-provider-node@3.972.94)(@smithy/signature-v4@5.7.5)(undici@6.29.1)(ws@8.23.1)(zod@4.6.7)
       zod:
         specifier: 4.6.7
         version: 4.6.7
@@ -590,7 +591,7 @@ importers:
         version: 7.0.1
       autoevals:
         specifier: 0.0.130
-        version: 0.0.130(encoding@0.1.13)(ws@8.22.1)
+        version: 0.0.130(encoding@0.1.13)(ws@8.23.1)
       bcrypt:
         specifier: 6.0.0
         version: 6.0.0
@@ -746,7 +747,7 @@ importers:
         version: 3.1.2
       openai:
         specifier: 7.30.0
-        version: 7.30.0(@aws-sdk/credential-provider-node@3.972.62)(@smithy/signature-v4@5.6.2)(undici@6.29.1)(ws@8.22.1)(zod@4.6.7)
+        version: 7.30.0(@aws-sdk/credential-provider-node@3.972.62)(@smithy/signature-v4@5.6.2)(undici@6.29.1)(ws@8.23.1)(zod@4.6.7)
       openid-client:
         specifier: 5.6.4
         version: 5.6.4
@@ -12944,7 +12945,7 @@ packages:
     resolution: {integrity: sha512-+6+bbXFwbIE88foZsBEt36bPkgZPdyFN82clAXG61gnHb2gXdZApDyRrcAHqEtpYICywpqaNo57kOm9dtnb7Cw==}
     hasBin: true
     peerDependencies:
-      ws: ^8.21.0
+      ws: ^8.23.0
       zod: ^3.23.8
     peerDependenciesMeta:
       ws:
@@ -12960,7 +12961,7 @@ packages:
       '@smithy/hash-node': '>=4.3.0 <5'
       '@smithy/signature-v4': '>=5.4.0 <6'
       undici: 6.29.1
-      ws: ^8.21.0
+      ws: ^8.23.0
       zod: ^3.25 || ^4.0
     peerDependenciesMeta:
       '@aws-sdk/credential-provider-node':
@@ -16252,8 +16253,8 @@ packages:
       utf-8-validate:
         optional: true
 
-  ws@8.22.1:
-    resolution: {integrity: sha512-oyL6OPYme/CmiFvNuGzeoxCJ4nOrZE2O1FwM9MWM1AsGri6nLXB2pg+lNA8aLeXMSav0J6eIVS1j6vUPzUtK9g==}
+  ws@8.23.1:
+    resolution: {integrity: sha512-1rzWDSN0NOi3tpwgHsQExjWRoKUGtjCkJ2gZRaaRtzhYLboMytOI9pj9PU7yCgY37auqdd4OyLofZDbkeuZmPA==}
     engines: {node: '>=10.0.0'}
     peerDependencies:
       bufferutil: ^4.0.1
@@ -24257,7 +24258,7 @@ snapshots:
 
   asynckit@0.4.0: {}
 
-  autoevals@0.0.130(encoding@0.1.13)(ws@8.22.1):
+  autoevals@0.0.130(encoding@0.1.13)(ws@8.23.1):
     dependencies:
       ajv: 8.18.0
       compute-cosine-similarity: 1.1.0
@@ -24265,7 +24266,7 @@ snapshots:
       js-yaml: 4.3.2
       linear-sum-assignment: 1.0.7
       mustache: 4.2.0
-      openai: 4.80.1(encoding@0.1.13)(ws@8.22.1)(zod@3.25.55)
+      openai: 4.80.1(encoding@0.1.13)(ws@8.23.1)(zod@3.25.55)
       zod: 3.25.55
       zod-to-json-schema: 3.25.1(zod@3.25.55)
     transitivePeerDependencies:
@@ -27869,7 +27870,7 @@ snapshots:
       whatwg-encoding: 3.1.1
       whatwg-mimetype: 4.0.0
       whatwg-url: 14.2.0
-      ws: 8.22.1
+      ws: 8.23.1
       xml-name-validator: 5.0.0
     optionalDependencies:
       canvas: 3.2.1
@@ -27899,7 +27900,7 @@ snapshots:
       whatwg-encoding: 3.1.1
       whatwg-mimetype: 4.0.0
       whatwg-url: 14.2.0
-      ws: 8.22.1
+      ws: 8.23.1
       xml-name-validator: 5.0.0
     optionalDependencies:
       canvas: 3.2.1
@@ -27928,7 +27929,7 @@ snapshots:
       whatwg-encoding: 3.1.1
       whatwg-mimetype: 4.0.0
       whatwg-url: 14.2.0
-      ws: 8.22.1
+      ws: 8.23.1
       xml-name-validator: 5.0.0
     optionalDependencies:
       canvas: 3.2.1
@@ -29523,7 +29524,7 @@ snapshots:
       is-docker: 2.2.1
       is-wsl: 2.2.0
 
-  openai@4.80.1(encoding@0.1.13)(ws@8.22.1)(zod@3.25.55):
+  openai@4.80.1(encoding@0.1.13)(ws@8.23.1)(zod@3.25.55):
     dependencies:
       '@types/node': 18.18.8
       '@types/node-fetch': 2.6.13
@@ -29533,25 +29534,25 @@ snapshots:
       formdata-node: 4.4.1
       node-fetch: 2.7.0(encoding@0.1.13)
     optionalDependencies:
-      ws: 8.22.1
+      ws: 8.23.1
       zod: 3.25.55
     transitivePeerDependencies:
       - encoding
 
-  openai@7.30.0(@aws-sdk/credential-provider-node@3.972.62)(@smithy/signature-v4@5.6.2)(undici@6.29.1)(ws@8.22.1)(zod@4.6.7):
+  openai@7.30.0(@aws-sdk/credential-provider-node@3.972.62)(@smithy/signature-v4@5.6.2)(undici@6.29.1)(ws@8.23.1)(zod@4.6.7):
     optionalDependencies:
       '@aws-sdk/credential-provider-node': 3.972.62
       '@smithy/signature-v4': 5.6.2
       undici: 6.29.1
-      ws: 8.22.1
+      ws: 8.23.1
       zod: 4.6.7
 
-  openai@7.30.0(@aws-sdk/credential-provider-node@3.972.94)(@smithy/signature-v4@5.7.5)(undici@6.29.1)(ws@8.22.1)(zod@4.6.7):
+  openai@7.30.0(@aws-sdk/credential-provider-node@3.972.94)(@smithy/signature-v4@5.7.5)(undici@6.29.1)(ws@8.23.1)(zod@4.6.7):
     optionalDependencies:
       '@aws-sdk/credential-provider-node': 3.972.94
       '@smithy/signature-v4': 5.7.5
       undici: 6.29.1
-      ws: 8.22.1
+      ws: 8.23.1
       zod: 4.6.7
 
   openapi-fetch@0.14.1:
@@ -30106,7 +30107,7 @@ snapshots:
       proxy-agent: 6.5.0(supports-color@9.1.0)
       semver: 7.7.2
       vizion: 2.2.1
-      ws: 8.22.1
+      ws: 8.23.1
     optionalDependencies:
       pm2-sysmonit: 1.2.8(supports-color@9.1.0)
     transitivePeerDependencies:
@@ -31983,7 +31984,7 @@ snapshots:
       recast: 0.23.11
       semver: 7.8.5
       use-sync-external-store: 1.6.0(react@19.3.0)
-      ws: 8.22.1
+      ws: 8.23.1
     optionalDependencies:
       '@types/react': 19.3.0
       prettier: 3.7.4
@@ -33741,7 +33742,7 @@ snapshots:
 
   ws@7.5.14: {}
 
-  ws@8.22.1: {}
+  ws@8.23.1: {}
 
   wsl-utils@0.1.0:
     dependencies:
