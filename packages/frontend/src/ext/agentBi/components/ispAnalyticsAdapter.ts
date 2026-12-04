@@ -167,16 +167,16 @@ const buildFromCosapiExplores = (
     );
 
     const tareoDetByName = sourceExplores.find((e) =>
-        /tareo_parte_diario_det/i.test(e.exploreName),
+        /^fct_tareo$|tareo_parte_diario_det/i.test(e.exploreName),
     );
     const tareoFaseByName = sourceExplores.find((e) =>
-        /^tareo_fase$/i.test(e.exploreName),
+        /^(dim_fase|tareo_fase)$/i.test(e.exploreName),
     );
     const tareoCrewByName = sourceExplores.find((e) =>
-        /^tareo_cuadrilla$/i.test(e.exploreName),
+        /^(dim_cuadrilla|tareo_cuadrilla)$/i.test(e.exploreName),
     );
     const tareoDiscByName = sourceExplores.find((e) =>
-        /^tareo_disciplina$/i.test(e.exploreName),
+        /^(dim_disciplina|tareo_disciplina)$/i.test(e.exploreName),
     );
 
     const rawWeekly = weeklyByName?.preview.rows ?? [];
@@ -443,27 +443,51 @@ const buildFromCosapiExplores = (
         let accGast = 0;
 
         rawTareoDet.forEach((row, idx) => {
-            const fase = toStr(pickCol(row, [/fase/]), 'General');
-            const subfase = toStr(pickCol(row, [/sub_fase/]), 'General');
+            const fase = toStr(
+                pickCol(row, [/descripcion_fase/, /fase/]),
+                'General',
+            );
+            const subfase = toStr(
+                pickCol(row, [/descripcion_sub_fase/, /sub_fase/]),
+                'General',
+            );
             const frente = toStr(
-                pickCol(row, [/frente/]),
+                pickCol(row, [/descripcion_frente/, /frente/]),
                 `F00${(idx % 3) + 1}`,
             );
             const hhGastadas = Math.max(
                 0,
-                toNum(pickCol(row, [/total_horas/, /horas/]), 0),
+                toNum(
+                    pickCol(row, [/total_horas/, /cantidad_horas/, /horas/]),
+                    0,
+                ),
             );
             const hhGanadas = hhGastadas * (0.9 + (idx % 5) * 0.04);
-            const rawDate = toStr(
-                pickCol(row, [/fecha_creacion/, /fecha/]),
+            const rawWeek = toStr(
+                pickCol(row, [/numero_semana/, /codigo_periodo/]),
                 '',
             );
-            const week = rawDate
-                ? rawDate.slice(0, 10)
-                : `S${String((idx % 10) + 1).padStart(2, '0')}`;
-            const disciplina =
-                discLabels[idx % Math.max(1, discLabels.length)] ?? 'Civil';
-            const proyecto = idx % 3 === 0 ? 'Área Húmeda' : 'Área Seca';
+            const rawDate = toStr(
+                pickCol(row, [
+                    /fecha_creacion/,
+                    /fecha_actualizacion/,
+                    /fecha/,
+                ]),
+                '',
+            );
+            const week = rawWeek
+                ? `S${rawWeek.padStart(2, '0')}`
+                : rawDate
+                  ? rawDate.slice(0, 10)
+                  : `S${String((idx % 10) + 1).padStart(2, '0')}`;
+            const disciplina = toStr(
+                pickCol(row, [/descripcion_disciplina/, /disciplina/]),
+                discLabels[idx % Math.max(1, discLabels.length)] ?? 'Civil',
+            );
+            const proyecto = toStr(
+                pickCol(row, [/descripcion_proyecto/, /proyecto_bk/]),
+                idx % 3 === 0 ? 'Área Húmeda' : 'Área Seca',
+            );
             accGan += hhGanadas;
             accGast += hhGastadas;
             weeklyPoints.push({
@@ -683,15 +707,16 @@ export const loadIspAnalyticsDataset = async (
     const prioritized = [...explores].sort((a, b) => {
         const score = (n: string) => {
             if (
-                /tareo_parte_diario_det|tareo_fase|avance_horas_semana|isp_ejecucion|resumen_fase/i.test(
+                /^fct_tareo$|tareo_parte_diario_det|^(dim_fase|tareo_fase)$|avance_horas_semana|isp_ejecucion|resumen_fase/i.test(
                     n,
                 )
             )
                 return 0;
             if (
-                /tareo_cuadrilla|tareo_disciplina|tareo_frente|horas_cuadrilla|downtime_reports/i.test(
+                /^(dim_cuadrilla|dim_disciplina|dim_frente|dim_periodo|dim_proyecto|tareo_cuadrilla|tareo_disciplina|tareo_frente)$/i.test(
                     n,
-                )
+                ) ||
+                /horas_cuadrilla|downtime_reports/i.test(n)
             )
                 return 1;
             return 2;

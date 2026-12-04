@@ -128,6 +128,25 @@ const AgentBiFocusedView: FC<Props> = ({
 }) => {
     const { t } = useAgentBiLocale();
     const { data: explores } = useProjectExplores(projectUuid);
+    const isGoldClickHouse = useMemo(
+        () => (explores ?? []).some((e) => /^fct_tareo$/i.test(e.name)),
+        [explores],
+    );
+    const focusedDefaultConfig = useMemo<ProjectViewConfig>(() => {
+        if (!isGoldClickHouse) return DEFAULT_FOCUSED_TABS_CONFIG;
+        return {
+            tabs: DEFAULT_FOCUSED_TABS_CONFIG.tabs.map((tab) => ({
+                ...tab,
+                widgets: tab.widgets.map((w) => ({
+                    ...w,
+                    dimensions: ['dim_periodo_numero_semana'],
+                    exploreName: 'fct_tareo',
+                    metrics: ['fct_tareo_total_horas'],
+                    sortField: 'dim_periodo_numero_semana',
+                })),
+            })),
+        };
+    }, [isGoldClickHouse]);
     const [dataset, setDataset] = useState<IspAnalyticsDataset | null>(null);
     const [loadingData, setLoadingData] = useState(false);
 
@@ -422,7 +441,8 @@ const AgentBiFocusedView: FC<Props> = ({
                     </Text>
                     <Text className={classes.darkSubtitle}>
                         {projectFilter} · {weeklySeries.length} períodos ·
-                        Fuente en vivo: bronze
+                        Fuente en vivo:{' '}
+                        {isGoldClickHouse ? 'gold (ClickHouse)' : 'bronze'}
                     </Text>
                 </div>
                 <Group gap="xs" wrap="wrap">
@@ -1052,7 +1072,7 @@ const AgentBiFocusedView: FC<Props> = ({
             </Drawer>
 
             <ConfigurableTabsSection
-                defaultConfig={DEFAULT_FOCUSED_TABS_CONFIG}
+                defaultConfig={focusedDefaultConfig}
                 projectUuid={projectUuid}
                 scope="focused"
             />
