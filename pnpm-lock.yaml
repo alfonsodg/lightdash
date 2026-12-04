@@ -240,6 +240,7 @@ overrides:
   thrift@<0.23.0: ^0.23.0
   toml@<5.0.1: ^5.0.1
   ws@<5.2.8: ^5.2.8
+  ws@>=7.0.0 <7.5.14: ^7.5.14
   cross-spawn@>=7.0.0 <7.1.0: ^7.1.0
   react-router@>=7.0.0 <7.18.5: ^7.18.5
   ws@>=7.0.0 <7.5.11: ^7.5.11
@@ -16239,8 +16240,8 @@ packages:
       utf-8-validate:
         optional: true
 
-  ws@7.5.13:
-    resolution: {integrity: sha512-rsKI6xDBFVf4r/x8XyChGK04QR/XHroxs/jUcoWvtEZM8TPU/X/uIY9B1CsSzYws9ZJb/6bbBu7dPhFW00CAoA==}
+  ws@7.5.14:
+    resolution: {integrity: sha512-u9Oi2nQ8SZnTUAf6spLLKF5TyqoG3Nbbrd4ai6Sjo4P24bycDewhQqtNMIg4bFpnpH/TD4qk4IuAVhT0HIIqug==}
     engines: {node: '>=8.3.0'}
     peerDependencies:
       bufferutil: ^4.0.1
@@ -20980,7 +20981,7 @@ snapshots:
       debug: 4.3.7(supports-color@9.1.0)
       eventemitter2: 6.4.9
       extrareqp2: 1.0.0(debug@4.3.7(supports-color@9.1.0))
-      ws: 7.5.13
+      ws: 7.5.14
     transitivePeerDependencies:
       - bufferutil
       - supports-color
@@ -21592,7 +21593,7 @@ snapshots:
       '@types/ws': 7.4.7
       eventemitter3: 5.0.1
       finity: 0.5.4
-      ws: 7.5.13
+      ws: 7.5.14
     transitivePeerDependencies:
       - bufferutil
       - debug
@@ -33738,7 +33739,7 @@ snapshots:
     dependencies:
       async-limiter: 1.0.1
 
-  ws@7.5.13: {}
+  ws@7.5.14: {}
 
   ws@8.22.1: {}
 
