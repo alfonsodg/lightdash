@@ -440,11 +440,6 @@ const AgentBiFocusedView: FC<Props> = ({
                         onExplainCard(buildCurrentExplainTarget(), q)
                     }
                 />
-                <ConfigurableTabsSection
-                    defaultConfig={focusedDefaultConfig}
-                    projectUuid={projectUuid}
-                    scope="focused"
-                />
                 <AgentBiFloatingAssistant
                     contextLabel="Detallado · ClickHouse bi_gold"
                     explaining={explaining}
