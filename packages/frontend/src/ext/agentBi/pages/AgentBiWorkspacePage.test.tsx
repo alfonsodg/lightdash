@@ -312,7 +312,7 @@ describe('AgentBiWorkspacePage', () => {
         expect(screen.getByLabelText('Ask a question')).toBeInTheDocument();
     });
 
-    it('switches between General, Detallado, and Personalizado and opens metric builder', () => {
+    it('switches between General, Detallado, and Personalizado and opens metric builder', async () => {
         localStorage.clear();
         render(
             <MantineBaseProvider env="test">
@@ -334,7 +334,9 @@ describe('AgentBiWorkspacePage', () => {
 
         fireEvent.click(screen.getByText('Detallado'));
         expect(screen.getByTestId('agent-bi-focused-view')).toBeInTheDocument();
-        expect(screen.getByText('Resumen gerencial')).toBeInTheDocument();
+        expect(
+            await screen.findByText('Resumen gerencial'),
+        ).toBeInTheDocument();
         expect(screen.getByText('HH obreras')).toBeInTheDocument();
 
         fireEvent.click(screen.getByText('Crear métrica'));

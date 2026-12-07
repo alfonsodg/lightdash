@@ -128,7 +128,8 @@ const AgentBiFocusedView: FC<Props> = ({
     projectUuid,
 }) => {
     const { t } = useAgentBiLocale();
-    const { data: explores } = useProjectExplores(projectUuid);
+    const { data: explores, isLoading: loadingExplores } =
+        useProjectExplores(projectUuid);
     const isGoldClickHouse = useMemo(
         () => (explores ?? []).some((e) => /^fct_tareo$/i.test(e.name)),
         [explores],
@@ -160,7 +161,7 @@ const AgentBiFocusedView: FC<Props> = ({
     const [followUp, setFollowUp] = useState('');
 
     useEffect(() => {
-        if (!explores || explores.length === 0) return;
+        if (!explores || explores.length === 0 || isGoldClickHouse) return;
         let cancelled = false;
         setLoadingData(true);
         void loadIspAnalyticsDataset(projectUuid, explores)
@@ -173,7 +174,7 @@ const AgentBiFocusedView: FC<Props> = ({
         return () => {
             cancelled = true;
         };
-    }, [explores, projectUuid]);
+    }, [explores, isGoldClickHouse, projectUuid]);
 
     const filteredWeeks = useMemo(() => {
         if (!dataset) return [];
@@ -453,8 +454,8 @@ const AgentBiFocusedView: FC<Props> = ({
         );
     }
 
-    if (loadingData && !dataset) {
-        return <EmptyStateLoader title="Cargando Auditoría ISP…" />;
+    if (loadingExplores || (loadingData && !dataset)) {
+        return <EmptyStateLoader title="Cargando Detallado…" />;
     }
 
     return (
