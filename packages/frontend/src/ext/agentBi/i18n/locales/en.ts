@@ -125,9 +125,9 @@ export const enMessages: Record<AgentBiMessageKey, string> = {
 
     // Top-level 3-view navigation (#33, #34, #35)
     'viewMode.aria': 'BI view mode',
-    'viewMode.overview': 'Overview BI',
-    'viewMode.focused': 'Focused View',
-    'viewMode.workspace': 'Metrics Workspace',
+    'viewMode.overview': 'General',
+    'viewMode.focused': 'Detailed',
+    'viewMode.workspace': 'Custom',
 
     // Vista General (#33)
     'overview.title': 'Executive Overview',

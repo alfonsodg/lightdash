@@ -123,9 +123,9 @@ export const esMessages = {
 
     // Top-level 3-view navigation (#33, #34, #35)
     'viewMode.aria': 'Modo de vista BI',
-    'viewMode.overview': 'Vista General',
-    'viewMode.focused': 'Vista Enfocada',
-    'viewMode.workspace': 'Espacio de Métricas',
+    'viewMode.overview': 'General',
+    'viewMode.focused': 'Detallado',
+    'viewMode.workspace': 'Personalizado',
 
     // Vista General (#33)
     'overview.title': 'Vista General Ejecutiva',

@@ -20,6 +20,7 @@ import EmptyStateLoader from '../../../components/common/EmptyStateLoader';
 import EChartsReact from '../../../components/EChartsReactWrapper';
 import { useProjectExplores } from '../hooks/useProjectExplores';
 import { useAgentBiLocale } from '../i18n/agentBiLocale';
+import { AgentBiDetalladoView } from './AgentBiDetalladoView';
 import { AgentBiFloatingAssistant } from './AgentBiFloatingAssistant';
 import classes from './AgentBiFocusedView.module.css';
 import {
@@ -427,6 +428,35 @@ const AgentBiFocusedView: FC<Props> = ({
         setFollowUp('');
         onExplainCard(buildCurrentExplainTarget(), trimmed);
     };
+
+    if (isGoldClickHouse) {
+        return (
+            <Stack gap="md">
+                <AgentBiDetalladoView
+                    explaining={explaining}
+                    projectUuid={projectUuid}
+                    onBackToGeneral={onBackToOverview}
+                    onExplainSummary={(q) =>
+                        onExplainCard(buildCurrentExplainTarget(), q)
+                    }
+                />
+                <ConfigurableTabsSection
+                    defaultConfig={focusedDefaultConfig}
+                    projectUuid={projectUuid}
+                    scope="focused"
+                />
+                <AgentBiFloatingAssistant
+                    contextLabel="Detallado · ClickHouse bi_gold"
+                    explaining={explaining}
+                    messages={messages}
+                    onSendMessage={(q) =>
+                        onExplainCard(buildCurrentExplainTarget(), q)
+                    }
+                    projectUuid={projectUuid}
+                />
+            </Stack>
+        );
+    }
 
     if (loadingData && !dataset) {
         return <EmptyStateLoader title="Cargando Auditoría ISP…" />;

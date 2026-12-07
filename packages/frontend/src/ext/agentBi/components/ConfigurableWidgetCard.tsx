@@ -370,7 +370,7 @@ export const ConfigurableWidgetCard: FC<Props> = ({
                             </ActionIcon>
                         </Tooltip>
                         {onFocus && (
-                            <Tooltip label="Ver en Vista Enfocada">
+                            <Tooltip label="Ver en Detallado">
                                 <ActionIcon
                                     size="sm"
                                     variant="subtle"

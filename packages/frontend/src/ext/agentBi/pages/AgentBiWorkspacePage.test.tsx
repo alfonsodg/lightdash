@@ -64,7 +64,7 @@ describe('AgentBiWorkspacePage', () => {
         expect(
             screen.getByTestId('agent-bi-overview-board'),
         ).toBeInTheDocument();
-        fireEvent.click(screen.getByText('Espacio de Métricas'));
+        fireEvent.click(screen.getByText('Personalizado'));
         expect(
             screen.getByLabelText('Escribe tu consulta'),
         ).toBeInTheDocument();
@@ -99,7 +99,7 @@ describe('AgentBiWorkspacePage', () => {
                 </MemoryRouter>
             </MantineBaseProvider>,
         );
-        fireEvent.click(screen.getByText('Espacio de Métricas'));
+        fireEvent.click(screen.getByText('Personalizado'));
         fireEvent.change(screen.getByLabelText('Escribe tu consulta'), {
             target: { value: 'What changed?' },
         });
@@ -165,7 +165,7 @@ describe('AgentBiWorkspacePage', () => {
                 </MemoryRouter>
             </MantineBaseProvider>,
         );
-        fireEvent.click(screen.getByText('Espacio de Métricas'));
+        fireEvent.click(screen.getByText('Personalizado'));
         fireEvent.change(screen.getByLabelText('Escribe tu consulta'), {
             target: { value: 'Count orders by status.' },
         });
@@ -210,7 +210,7 @@ describe('AgentBiWorkspacePage', () => {
             </MantineBaseProvider>
         );
         const { rerender } = render(view('revenue'));
-        fireEvent.click(screen.getByText('Espacio de Métricas'));
+        fireEvent.click(screen.getByText('Personalizado'));
         fireEvent.change(screen.getByLabelText('Escribe tu consulta'), {
             target: { value: 'Run it' },
         });
@@ -247,7 +247,7 @@ describe('AgentBiWorkspacePage', () => {
             </MantineBaseProvider>,
         );
 
-        fireEvent.click(screen.getByText('Espacio de Métricas'));
+        fireEvent.click(screen.getByText('Personalizado'));
         expect(screen.getByTestId('agent-bi-left-sidebar')).toBeInTheDocument();
         expect(screen.getByText('Esquemas de sesión')).toBeInTheDocument();
         expect(
@@ -304,7 +304,7 @@ describe('AgentBiWorkspacePage', () => {
             </MantineBaseProvider>,
         );
 
-        fireEvent.click(screen.getByText('Espacio de Métricas'));
+        fireEvent.click(screen.getByText('Personalizado'));
         expect(screen.getByText('Espacios de trabajo')).toBeInTheDocument();
         fireEvent.click(screen.getByText('EN'));
         expect(screen.getByText('Workspaces')).toBeInTheDocument();
@@ -312,7 +312,7 @@ describe('AgentBiWorkspacePage', () => {
         expect(screen.getByLabelText('Ask a question')).toBeInTheDocument();
     });
 
-    it('switches between Vista General, Vista Enfocada, and Espacio de Métricas and opens metric builder', () => {
+    it('switches between General, Detallado, and Personalizado and opens metric builder', () => {
         localStorage.clear();
         render(
             <MantineBaseProvider env="test">
@@ -324,7 +324,7 @@ describe('AgentBiWorkspacePage', () => {
             </MantineBaseProvider>,
         );
 
-        fireEvent.click(screen.getByText('Vista General'));
+        fireEvent.click(screen.getByText('General'));
         expect(
             screen.getByTestId('agent-bi-overview-board'),
         ).toBeInTheDocument();
@@ -332,7 +332,7 @@ describe('AgentBiWorkspacePage', () => {
             screen.getByText('INFORME SEMANAL DE PRODUCCIÓN (ISP)'),
         ).toBeInTheDocument();
 
-        fireEvent.click(screen.getByText('Vista Enfocada'));
+        fireEvent.click(screen.getByText('Detallado'));
         expect(screen.getByTestId('agent-bi-focused-view')).toBeInTheDocument();
         expect(screen.getByText('Resumen gerencial')).toBeInTheDocument();
         expect(screen.getByText('HH obreras')).toBeInTheDocument();
