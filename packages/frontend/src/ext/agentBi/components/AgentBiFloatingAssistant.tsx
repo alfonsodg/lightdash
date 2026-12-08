@@ -36,7 +36,7 @@ type Props = {
 };
 
 const QUICK_PROMPTS = [
-    { label: 'Explica los resultados', prompt: undefined },
+    { label: 'Explica lo que se muestra', prompt: undefined },
     {
         label: 'Alertas y refaseo',
         prompt: 'Analiza las cuadrillas con alerta, las HH no directas y los principales cambios de refaseo visibles.',
