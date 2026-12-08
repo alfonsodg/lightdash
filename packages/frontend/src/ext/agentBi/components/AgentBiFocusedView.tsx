@@ -383,9 +383,11 @@ const AgentBiFocusedView: FC<Props> = ({
         if (focusedCard) return focusedCard;
         if (isGoldClickHouse && detalladoContext) {
             return {
-                exploreName: detalladoContext.exploreName,
                 id: 'detallado-active',
-                metadata: { title: detalladoContext.title },
+                metadata: {
+                    exploreName: detalladoContext.exploreName,
+                    title: detalladoContext.title,
+                },
                 mode: 'bar',
                 preview: {
                     columns: {},
