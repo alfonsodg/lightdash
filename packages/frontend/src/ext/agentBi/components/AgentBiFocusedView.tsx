@@ -131,7 +131,10 @@ const AgentBiFocusedView: FC<Props> = ({
     const { data: explores, isLoading: loadingExplores } =
         useProjectExplores(projectUuid);
     const isGoldClickHouse = useMemo(
-        () => (explores ?? []).some((e) => /^fct_tareo$/i.test(e.name)),
+        () =>
+            (explores ?? []).some((e) =>
+                /^(fct_tareo|tareo_parte_diario_det)$/i.test(e.name),
+            ),
         [explores],
     );
     const focusedDefaultConfig = useMemo<ProjectViewConfig>(() => {

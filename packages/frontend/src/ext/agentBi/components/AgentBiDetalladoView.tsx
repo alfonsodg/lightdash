@@ -78,8 +78,8 @@ export const AgentBiDetalladoView: FC<Props> = ({
     const [weekTo, setWeekTo] = useState<number | null>(null);
 
     useEffect(() => {
-        setConfig(loadDetalladoConfig(projectUuid));
-    }, [projectUuid]);
+        setConfig(loadDetalladoConfig(projectUuid, explores));
+    }, [explores, projectUuid]);
 
     useEffect(() => {
         if (explores.length === 0) return;
@@ -1294,7 +1294,9 @@ export const AgentBiDetalladoView: FC<Props> = ({
                 explores={explores}
                 opened={configOpen}
                 onClose={() => setConfigOpen(false)}
-                onReset={() => setConfig(resetDetalladoConfig(projectUuid))}
+                onReset={() =>
+                    setConfig(resetDetalladoConfig(projectUuid, explores))
+                }
                 onSave={(next) => {
                     saveDetalladoConfig(projectUuid, next);
                     setConfig(next);
