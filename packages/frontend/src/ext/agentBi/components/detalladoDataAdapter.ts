@@ -136,8 +136,12 @@ async function runConfiguredQuery(
 ): Promise<Array<Record<string, unknown>>> {
     const validDims = new Set(explore.dimensions.map((d) => d.id));
     const validMetrics = new Set(explore.metrics.map((m) => m.id));
-    const dimensions = requestedDims.filter((d) => validDims.has(d));
-    const metrics = requestedMetrics.filter((m) => validMetrics.has(m));
+    const dimensions = Array.from(
+        new Set(requestedDims.filter((d) => validDims.has(d))),
+    );
+    const metrics = Array.from(
+        new Set(requestedMetrics.filter((m) => validMetrics.has(m))),
+    );
     if (dimensions.length === 0 || metrics.length === 0) return [];
     try {
         const raw = await fetchMetricPreview(projectUuid, {

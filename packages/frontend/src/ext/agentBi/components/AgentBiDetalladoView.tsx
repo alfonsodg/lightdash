@@ -62,9 +62,10 @@ export const AgentBiDetalladoView: FC<Props> = ({
     onExplainSummary,
     onBackToGeneral,
 }) => {
-    const { data: explores = [] } = useProjectExplores(projectUuid);
+    const { data: explores } = useProjectExplores(projectUuid);
+    const stableExplores = useMemo(() => explores ?? [], [explores]);
     const [config, setConfig] = useState<DetalladoGoldConfig>(() =>
-        loadDetalladoConfig(projectUuid),
+        loadDetalladoConfig(projectUuid, explores),
     );
     const [configOpen, setConfigOpen] = useState(false);
     const [loading, setLoading] = useState(true);
@@ -78,28 +79,36 @@ export const AgentBiDetalladoView: FC<Props> = ({
     const [weekTo, setWeekTo] = useState<number | null>(null);
 
     useEffect(() => {
-        setConfig(loadDetalladoConfig(projectUuid, explores));
-    }, [explores, projectUuid]);
+        if (stableExplores.length === 0) return;
+        const next = loadDetalladoConfig(projectUuid, stableExplores);
+        setConfig((prev) =>
+            JSON.stringify(prev) === JSON.stringify(next) ? prev : next,
+        );
+    }, [projectUuid, stableExplores]);
 
     useEffect(() => {
-        if (explores.length === 0) return;
+        if (stableExplores.length === 0) return;
         let cancelled = false;
         setLoading(true);
-        void loadDetalladoGoldDataset(projectUuid, explores, config).then(
-            (res) => {
+        void loadDetalladoGoldDataset(projectUuid, stableExplores, config)
+            .then((res) => {
                 if (cancelled) return;
                 setDataset(res);
                 if (res.weeks.length > 0) {
                     setWeekTo(res.weeks[res.weeks.length - 1]);
                     setWeekFrom(res.weeks[Math.max(0, res.weeks.length - 8)]);
                 }
-                setLoading(false);
-            },
-        );
+            })
+            .catch(() => {
+                // Keep empty dataset fallback rather than spinning forever
+            })
+            .finally(() => {
+                if (!cancelled) setLoading(false);
+            });
         return () => {
             cancelled = true;
         };
-    }, [config, explores, projectUuid]);
+    }, [config, projectUuid, stableExplores]);
 
     const weeks = dataset?.weeks ?? [];
     const w0 = weekFrom ?? weeks[0] ?? 0;
@@ -1291,11 +1300,11 @@ export const AgentBiDetalladoView: FC<Props> = ({
 
             <DetalladoConfigModal
                 config={config}
-                explores={explores}
+                explores={stableExplores}
                 opened={configOpen}
                 onClose={() => setConfigOpen(false)}
                 onReset={() =>
-                    setConfig(resetDetalladoConfig(projectUuid, explores))
+                    setConfig(resetDetalladoConfig(projectUuid, stableExplores))
                 }
                 onSave={(next) => {
                     saveDetalladoConfig(projectUuid, next);
