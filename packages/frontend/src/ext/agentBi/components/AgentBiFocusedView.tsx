@@ -385,7 +385,7 @@ const AgentBiFocusedView: FC<Props> = ({
             return {
                 id: 'detallado-active',
                 metadata: {
-                    exploreName: detalladoContext.exploreName,
+                    subtitle: `Explore: ${detalladoContext.exploreName}`,
                     title: detalladoContext.title,
                 },
                 mode: 'bar',
