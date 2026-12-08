@@ -18,7 +18,7 @@ import { IconArrowLeft, IconSparkles } from '@tabler/icons-react';
 import { useEffect, useMemo, useState, type FC } from 'react';
 import EmptyStateLoader from '../../../components/common/EmptyStateLoader';
 import EChartsReact from '../../../components/EChartsReactWrapper';
-import { useProjectExplores } from '../hooks/useProjectExplores';
+import { useGoldProjectUuid } from '../hooks/useGoldProjectUuid';
 import { useAgentBiLocale } from '../i18n/agentBiLocale';
 import { AgentBiDetalladoView } from './AgentBiDetalladoView';
 import { AgentBiFloatingAssistant } from './AgentBiFloatingAssistant';
@@ -90,26 +90,26 @@ const DEFAULT_FOCUSED_TABS_CONFIG: ProjectViewConfig = {
             widgets: [
                 createDefaultWidget({
                     chartType: 'bar',
-                    dimensions: ['tareo_periodo_semana'],
-                    exploreName: 'tareo_parte_diario_det',
+                    dimensions: ['dim_periodo_numero_semana'],
+                    exploreName: 'fct_tareo',
                     id: 'fc_anomalies_week',
                     limit: 24,
-                    metrics: ['tareo_parte_diario_det_total_horas'],
+                    metrics: ['fct_tareo_total_horas'],
                     sortDescending: false,
-                    sortField: 'tareo_periodo_semana',
+                    sortField: 'dim_periodo_numero_semana',
                     title: 'Detección de Anomalías Semanales (Z-Score)',
                     transform: 'anomaly_zscore',
                     zThreshold: 1.5,
                 }),
                 createDefaultWidget({
                     chartType: 'line',
-                    dimensions: ['tareo_periodo_semana'],
-                    exploreName: 'tareo_parte_diario_det',
+                    dimensions: ['dim_periodo_numero_semana'],
+                    exploreName: 'fct_tareo',
                     id: 'fc_ma_week',
                     limit: 24,
-                    metrics: ['tareo_parte_diario_det_total_horas'],
+                    metrics: ['fct_tareo_total_horas'],
                     sortDescending: false,
-                    sortField: 'tareo_periodo_semana',
+                    sortField: 'dim_periodo_numero_semana',
                     title: 'Tendencia con Media Móvil (3 semanas)',
                     transform: 'moving_average',
                     windowSize: 3,
@@ -128,15 +128,12 @@ const AgentBiFocusedView: FC<Props> = ({
     projectUuid,
 }) => {
     const { t } = useAgentBiLocale();
-    const { data: explores, isLoading: loadingExplores } =
-        useProjectExplores(projectUuid);
-    const isGoldClickHouse = useMemo(
-        () =>
-            (explores ?? []).some((e) =>
-                /^(fct_tareo|tareo_parte_diario_det)$/i.test(e.name),
-            ),
-        [explores],
-    );
+    const {
+        explores,
+        goldProjectUuid,
+        hasGold: isGoldClickHouse,
+        isLoading: loadingExplores,
+    } = useGoldProjectUuid(projectUuid);
     const focusedDefaultConfig = useMemo<ProjectViewConfig>(() => {
         if (!isGoldClickHouse) return DEFAULT_FOCUSED_TABS_CONFIG;
         return {
@@ -167,7 +164,7 @@ const AgentBiFocusedView: FC<Props> = ({
         if (!explores || explores.length === 0 || isGoldClickHouse) return;
         let cancelled = false;
         setLoadingData(true);
-        void loadIspAnalyticsDataset(projectUuid, explores)
+        void loadIspAnalyticsDataset(goldProjectUuid, explores)
             .then((res) => {
                 if (!cancelled) setDataset(res);
             })
@@ -177,7 +174,7 @@ const AgentBiFocusedView: FC<Props> = ({
         return () => {
             cancelled = true;
         };
-    }, [explores, isGoldClickHouse, projectUuid]);
+    }, [explores, goldProjectUuid, isGoldClickHouse]);
 
     const filteredWeeks = useMemo(() => {
         if (!dataset) return [];
@@ -470,8 +467,7 @@ const AgentBiFocusedView: FC<Props> = ({
                     </Text>
                     <Text className={classes.darkSubtitle}>
                         {projectFilter} · {weeklySeries.length} períodos ·
-                        Fuente en vivo:{' '}
-                        {isGoldClickHouse ? 'gold (ClickHouse)' : 'bronze'}
+                        Fuente en vivo: gold (ClickHouse)
                     </Text>
                 </div>
                 <Group gap="xs" wrap="wrap">

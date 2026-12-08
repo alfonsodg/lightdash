@@ -167,7 +167,7 @@ const buildFromCosapiExplores = (
     );
 
     const tareoDetByName = sourceExplores.find((e) =>
-        /^fct_tareo$|tareo_parte_diario_det/i.test(e.exploreName),
+        /^fct_tareo$/i.test(e.exploreName),
     );
     const tareoFaseByName = sourceExplores.find((e) =>
         /^(dim_fase|tareo_fase)$/i.test(e.exploreName),
@@ -707,7 +707,7 @@ export const loadIspAnalyticsDataset = async (
     const prioritized = [...explores].sort((a, b) => {
         const score = (n: string) => {
             if (
-                /^fct_tareo$|tareo_parte_diario_det|^(dim_fase|tareo_fase)$|avance_horas_semana|isp_ejecucion|resumen_fase/i.test(
+                /^fct_tareo$|^(dim_fase|tareo_fase)$|avance_horas_semana|isp_ejecucion|resumen_fase/i.test(
                     n,
                 )
             )

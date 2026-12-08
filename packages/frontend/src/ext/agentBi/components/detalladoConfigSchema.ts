@@ -29,6 +29,7 @@ export type DetalladoClassificationRules = {
 };
 
 export type DetalladoGoldConfig = {
+    sourceProjectUuid?: string;
     exploreName: string;
     fields: DetalladoFieldMapping;
     thresholds: DetalladoThresholds;
@@ -36,6 +37,7 @@ export type DetalladoGoldConfig = {
 };
 
 export const DEFAULT_DETALLADO_GOLD_CONFIG: DetalladoGoldConfig = {
+    sourceProjectUuid: '',
     exploreName: 'fct_tareo',
     fields: {
         proyectoCode: 'dim_proyecto_proyecto_bk',
@@ -67,55 +69,19 @@ export const DEFAULT_DETALLADO_GOLD_CONFIG: DetalladoGoldConfig = {
     },
 };
 
-const DEFAULT_DETALLADO_BRONZE_CONFIG: DetalladoGoldConfig = {
-    exploreName: 'tareo_parte_diario_det',
-    fields: {
-        proyectoCode: 'externo_frente_maestro_proyecto',
-        proyectoName: 'externo_frente_maestro_proyecto',
-        semana: 'tareo_periodo_semana',
-        disciplina: 'tareo_disciplina_descripcion',
-        cuadrilla: 'tareo_cuadrilla_descripcion',
-        categoriaObrero: 'tareo_empleado_categoria',
-        faseOrigen: 'tareo_fase_descripcion',
-        faseFinal: 'externo_fases_maestro_descripcion_fase',
-        frente: 'tareo_frente_descripcion',
-        totalHoras: 'tareo_parte_diario_det_total_horas',
-        empleadosCount: 'tareo_parte_diario_det_empleados_count',
-        partesCount: 'tareo_parte_diario_det_partes_count',
-    },
-    thresholds: DEFAULT_DETALLADO_GOLD_CONFIG.thresholds,
-    classification: DEFAULT_DETALLADO_GOLD_CONFIG.classification,
-};
-
-/** Resolves the default Detallado config from available project explores (Gold fct_tareo vs Bronze tareo_parte_diario_det). */
-function resolveDefaultDetalladoConfig(
-    explores?: Array<{ name: string }>,
-): DetalladoGoldConfig {
-    const names = explores ?? [];
-    if (
-        !names.some((e) => /^fct_tareo$/i.test(e.name)) &&
-        names.some((e) => /^tareo_parte_diario_det$/i.test(e.name))
-    ) {
-        return DEFAULT_DETALLADO_BRONZE_CONFIG;
-    }
-    return DEFAULT_DETALLADO_GOLD_CONFIG;
-}
-
 const storageKey = (projectUuid: string) =>
     `agentbi:detallado-config:${projectUuid}`;
 
-/** Loads per-project configurable Gold/Bronze mapping, thresholds, and classification rules. */
-export function loadDetalladoConfig(
-    projectUuid: string,
-    explores?: Array<{ name: string }>,
-): DetalladoGoldConfig {
-    const fallback = resolveDefaultDetalladoConfig(explores);
+/** Loads per-project configurable Gold (ClickHouse) mapping, thresholds, and classification rules. */
+export function loadDetalladoConfig(projectUuid: string): DetalladoGoldConfig {
+    const fallback = DEFAULT_DETALLADO_GOLD_CONFIG;
     if (typeof window === 'undefined') return fallback;
     try {
         const raw = window.localStorage.getItem(storageKey(projectUuid));
         if (!raw) return fallback;
         const parsed = JSON.parse(raw) as Partial<DetalladoGoldConfig>;
         return {
+            sourceProjectUuid: parsed.sourceProjectUuid?.trim() ?? '',
             exploreName: parsed.exploreName?.trim() || fallback.exploreName,
             fields: {
                 ...fallback.fields,
@@ -147,13 +113,10 @@ export function saveDetalladoConfig(
     );
 }
 
-/** Resets per-project configurable mapping back to defaults. */
-export function resetDetalladoConfig(
-    projectUuid: string,
-    explores?: Array<{ name: string }>,
-): DetalladoGoldConfig {
+/** Resets per-project configurable Gold mapping back to defaults. */
+export function resetDetalladoConfig(projectUuid: string): DetalladoGoldConfig {
     if (typeof window !== 'undefined') {
         window.localStorage.removeItem(storageKey(projectUuid));
     }
-    return resolveDefaultDetalladoConfig(explores);
+    return DEFAULT_DETALLADO_GOLD_CONFIG;
 }

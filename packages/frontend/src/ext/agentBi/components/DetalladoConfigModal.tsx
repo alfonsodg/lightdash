@@ -90,6 +90,19 @@ export const DetalladoConfigModal: FC<Props> = ({
                     Ajusta el explore de ClickHouse, el mapeo de columnas y los
                     umbrales de semáforo/refaseo usados en la vista Detallado.
                 </Text>
+                <TextInput
+                    description="Opcional: UUID del proyecto ClickHouse Gold (vacío = autodetección)"
+                    label="Proyecto fuente Gold (UUID)"
+                    placeholder="Auto-detectado (Cosapi Gold ClickHouse)"
+                    size="xs"
+                    value={draft.sourceProjectUuid ?? ''}
+                    onChange={(e) =>
+                        setDraft({
+                            ...draft,
+                            sourceProjectUuid: e.currentTarget.value,
+                        })
+                    }
+                />
                 <Select
                     data={exploreOptions}
                     label="Explore principal (Gold)"

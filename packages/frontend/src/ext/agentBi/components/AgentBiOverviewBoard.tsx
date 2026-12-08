@@ -19,7 +19,7 @@ import { useEffect, useMemo, useRef, useState, type FC } from 'react';
 import EmptyStateLoader from '../../../components/common/EmptyStateLoader';
 import InlineErrorState from '../../../components/common/InlineErrorState';
 import EChartsReact from '../../../components/EChartsReactWrapper';
-import { useProjectExplores } from '../hooks/useProjectExplores';
+import { useGoldProjectUuid } from '../hooks/useGoldProjectUuid';
 import { useAgentBiLocale } from '../i18n/agentBiLocale';
 import classes from './AgentBiOverviewBoard.module.css';
 import {
@@ -102,10 +102,11 @@ const AgentBiOverviewBoard: FC<Props> = ({
 }) => {
     const { locale } = useAgentBiLocale();
     const {
-        data: explores,
-        error: exploresError,
+        explores,
+        goldProjectUuid,
         isLoading: loadingExplores,
-    } = useProjectExplores(projectUuid);
+    } = useGoldProjectUuid(projectUuid);
+    const exploresError: unknown = null;
 
     const [dataset, setDataset] = useState<IspAnalyticsDataset | null>(null);
     const [loadingData, setLoadingData] = useState(false);
@@ -128,7 +129,7 @@ const AgentBiOverviewBoard: FC<Props> = ({
         let cancelled = false;
         setLoadingData(true);
         setLoadErr(null);
-        void loadIspAnalyticsDataset(projectUuid, explores)
+        void loadIspAnalyticsDataset(goldProjectUuid, explores)
             .then((res) => {
                 if (cancelled) return;
                 setDataset(res);
@@ -152,7 +153,7 @@ const AgentBiOverviewBoard: FC<Props> = ({
         return () => {
             cancelled = true;
         };
-    }, [explores, projectUuid, refreshTick]);
+    }, [explores, goldProjectUuid, refreshTick]);
 
     const filteredWeekly = useMemo(() => {
         if (!dataset) return [];
@@ -284,7 +285,7 @@ const AgentBiOverviewBoard: FC<Props> = ({
             })),
         ];
         onContextChangeRef.current({
-            exploreName: 'tareo_parte_diario_det',
+            exploreName: 'fct_tareo',
             id: 'overview-active',
             metadata: { showTableBelow: true },
             mode: 'bar',
@@ -504,7 +505,7 @@ const AgentBiOverviewBoard: FC<Props> = ({
                     </Text>
                     <Text className={classes.pbiSubtitle}>
                         {selectedWeek === 'ALL'
-                            ? `${dataset?.weeks.length ?? 0} semanas · Fuente: bronze`
+                            ? `${dataset?.weeks.length ?? 0} semanas · Fuente: gold (ClickHouse)`
                             : `Corte semana: ${selectedWeek}`}
                     </Text>
                 </div>

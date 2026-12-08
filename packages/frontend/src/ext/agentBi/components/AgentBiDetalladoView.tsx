@@ -14,7 +14,7 @@ import {
 } from '@mantine/core';
 import { IconDownload, IconSettings, IconSparkles } from '@tabler/icons-react';
 import { useEffect, useMemo, useState, type FC } from 'react';
-import { useProjectExplores } from '../hooks/useProjectExplores';
+import { useGoldProjectUuid } from '../hooks/useGoldProjectUuid';
 import classes from './AgentBiDetalladoView.module.css';
 import {
     ObrerasStackedBarChart,
@@ -62,11 +62,14 @@ export const AgentBiDetalladoView: FC<Props> = ({
     onExplainSummary,
     onBackToGeneral,
 }) => {
-    const { data: explores } = useProjectExplores(projectUuid);
-    const stableExplores = useMemo(() => explores ?? [], [explores]);
     const [config, setConfig] = useState<DetalladoGoldConfig>(() =>
-        loadDetalladoConfig(projectUuid, explores),
+        loadDetalladoConfig(projectUuid),
     );
+    const { explores, goldProjectUuid } = useGoldProjectUuid(
+        projectUuid,
+        config.sourceProjectUuid,
+    );
+    const stableExplores = useMemo(() => explores ?? [], [explores]);
     const [configOpen, setConfigOpen] = useState(false);
     const [loading, setLoading] = useState(true);
     const [dataset, setDataset] = useState<DetalladoGoldDataset | null>(null);
@@ -79,18 +82,17 @@ export const AgentBiDetalladoView: FC<Props> = ({
     const [weekTo, setWeekTo] = useState<number | null>(null);
 
     useEffect(() => {
-        if (stableExplores.length === 0) return;
-        const next = loadDetalladoConfig(projectUuid, stableExplores);
+        const next = loadDetalladoConfig(projectUuid);
         setConfig((prev) =>
             JSON.stringify(prev) === JSON.stringify(next) ? prev : next,
         );
-    }, [projectUuid, stableExplores]);
+    }, [projectUuid]);
 
     useEffect(() => {
         if (stableExplores.length === 0) return;
         let cancelled = false;
         setLoading(true);
-        void loadDetalladoGoldDataset(projectUuid, stableExplores, config)
+        void loadDetalladoGoldDataset(goldProjectUuid, stableExplores, config)
             .then((res) => {
                 if (cancelled) return;
                 setDataset(res);
@@ -108,7 +110,7 @@ export const AgentBiDetalladoView: FC<Props> = ({
         return () => {
             cancelled = true;
         };
-    }, [config, projectUuid, stableExplores]);
+    }, [config, goldProjectUuid, stableExplores]);
 
     const weeks = dataset?.weeks ?? [];
     const w0 = weekFrom ?? weeks[0] ?? 0;
@@ -1303,9 +1305,7 @@ export const AgentBiDetalladoView: FC<Props> = ({
                 explores={stableExplores}
                 opened={configOpen}
                 onClose={() => setConfigOpen(false)}
-                onReset={() =>
-                    setConfig(resetDetalladoConfig(projectUuid, stableExplores))
-                }
+                onReset={() => setConfig(resetDetalladoConfig(projectUuid))}
                 onSave={(next) => {
                     saveDetalladoConfig(projectUuid, next);
                     setConfig(next);
