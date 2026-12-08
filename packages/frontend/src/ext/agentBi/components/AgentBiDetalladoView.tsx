@@ -42,6 +42,11 @@ type Props = {
     explaining: boolean;
     onExplainSummary: (summaryPrompt: string) => void;
     onBackToGeneral: () => void;
+    onContextChange?: (ctx: {
+        exploreName: string;
+        rows: Array<Record<string, unknown>>;
+        title: string;
+    }) => void;
 };
 
 const fmtInt = (n: number) =>
@@ -61,6 +66,7 @@ export const AgentBiDetalladoView: FC<Props> = ({
     explaining,
     onExplainSummary,
     onBackToGeneral,
+    onContextChange,
 }) => {
     const [config, setConfig] = useState<DetalladoGoldConfig>(() =>
         loadDetalladoConfig(projectUuid),
@@ -387,6 +393,74 @@ export const AgentBiDetalladoView: FC<Props> = ({
             topCrews,
         };
     }, [config.thresholds.minHhCuadrilla, dataset, selectedCr, w0, w1]);
+
+    useEffect(() => {
+        if (!onContextChange || !dataset) return;
+        const label = selectedCr || 'Portafolio (Todos los CR)';
+        const rows: Array<Record<string, unknown>> = [
+            {
+                bloque: '1_Detalle_por_cuadrillas',
+                proyecto: label,
+                partes_diarios: Math.round(b1Totals.partes),
+                hh_totales: Math.round(b1Totals.horas),
+                trabajadores: Math.round(b1Totals.empleados),
+                cuadrillas_alerta: b1Totals.alertas,
+            },
+            {
+                bloque: '2_HH_obreras',
+                periodo: `S${w0}-S${w1}`,
+                hh_obreras: Math.round(obrerasTotals.tot),
+                hh_directas: Math.round(obrerasTotals.directos),
+                pct_directas:
+                    obrerasTotals.tot > 0
+                        ? Number(
+                              (
+                                  (obrerasTotals.directos / obrerasTotals.tot) *
+                                  100
+                              ).toFixed(1),
+                          )
+                        : 0,
+                hh_no_directas: Math.round(obrerasTotals.noDirectas),
+            },
+            {
+                bloque: '3_Refaseo_HH',
+                periodo: `S${w0}-S${w1}`,
+                pct_refaseado: Number(refaseoData.pctRef.toFixed(1)),
+                hh_refaseadas: Math.round(refaseoData.hhRef),
+                salida_neta_directas: Math.round(refaseoData.netOut),
+            },
+            ...filteredCrews.slice(0, 5).map((c) => ({
+                bloque: 'Top_cuadrilla',
+                cuadrilla: c.cuadrilla,
+                especialidad: c.disciplina,
+                horas: Math.round(c.horas),
+                estado: c.status,
+            })),
+            ...refaseoData.topTransitions.slice(0, 5).map((tr) => ({
+                bloque: 'Top_refaseo',
+                fase_origen: tr.origen,
+                fase_final: tr.final,
+                horas: Math.round(tr.horas),
+                tipo: tr.tipo,
+            })),
+        ];
+        onContextChange({
+            exploreName: config.exploreName,
+            rows,
+            title: `Detallado · ${label} (S${w0}-S${w1})`,
+        });
+    }, [
+        b1Totals,
+        config.exploreName,
+        dataset,
+        filteredCrews,
+        obrerasTotals,
+        onContextChange,
+        refaseoData,
+        selectedCr,
+        w0,
+        w1,
+    ]);
 
     const downloadCsv = () => {
         const header =

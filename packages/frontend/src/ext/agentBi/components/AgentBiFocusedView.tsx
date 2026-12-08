@@ -158,6 +158,11 @@ const AgentBiFocusedView: FC<Props> = ({
     const [weekFrom, setWeekFrom] = useState<string>('ALL');
     const [weekTo, setWeekTo] = useState<string>('ALL');
     const [showExplainer, setShowExplainer] = useState(false);
+    const [detalladoContext, setDetalladoContext] = useState<{
+        exploreName: string;
+        rows: Array<Record<string, unknown>>;
+        title: string;
+    } | null>(null);
     const [followUp, setFollowUp] = useState('');
 
     useEffect(() => {
@@ -376,6 +381,21 @@ const AgentBiFocusedView: FC<Props> = ({
 
     const buildCurrentExplainTarget = (): FocusedCardTarget => {
         if (focusedCard) return focusedCard;
+        if (isGoldClickHouse && detalladoContext) {
+            return {
+                exploreName: detalladoContext.exploreName,
+                id: 'detallado-active',
+                metadata: { title: detalladoContext.title },
+                mode: 'bar',
+                preview: {
+                    columns: {},
+                    dimensions: ['bloque'],
+                    metrics: ['hh_totales'],
+                    rows: detalladoContext.rows,
+                },
+                title: detalladoContext.title,
+            };
+        }
         return {
             id: `audit-${activeTab}`,
             metadata: { title: `Auditoría ISP — ${activeTab}` },
@@ -437,18 +457,22 @@ const AgentBiFocusedView: FC<Props> = ({
                     explaining={explaining}
                     projectUuid={projectUuid}
                     onBackToGeneral={onBackToOverview}
+                    onContextChange={setDetalladoContext}
                     onExplainSummary={(q) =>
                         onExplainCard(buildCurrentExplainTarget(), q)
                     }
                 />
                 <AgentBiFloatingAssistant
-                    contextLabel="Detallado · ClickHouse bi_gold"
+                    contextLabel={
+                        detalladoContext?.title ??
+                        'Detallado · ClickHouse bi_gold'
+                    }
                     explaining={explaining}
                     messages={messages}
                     onSendMessage={(q) =>
                         onExplainCard(buildCurrentExplainTarget(), q)
                     }
-                    projectUuid={projectUuid}
+                    projectUuid={goldProjectUuid}
                 />
             </Stack>
         );

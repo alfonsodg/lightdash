@@ -36,14 +36,14 @@ type Props = {
 };
 
 const QUICK_PROMPTS = [
-    { label: 'Explica lo que se muestra', prompt: undefined },
+    { label: 'Explica los resultados', prompt: undefined },
     {
-        label: 'Cuellos de botella',
-        prompt: 'Identifica los principales cuellos de botella o valores críticos en lo que se muestra.',
+        label: 'Alertas y refaseo',
+        prompt: 'Analiza las cuadrillas con alerta, las HH no directas y los principales cambios de refaseo visibles.',
     },
     {
         label: 'Resumen ejecutivo',
-        prompt: 'Resume en 3 puntos clave las métricas y tablas visibles.',
+        prompt: 'Resume en 3 puntos clave los resultados de cuadrillas, HH obreras y refaseo de HH que se muestran.',
     },
 ] as const;
 
