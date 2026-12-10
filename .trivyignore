@@ -1,5 +1,7 @@
 # Ref #46: @mapbox/node-pre-gyp@2.0.3 (used by duckdb@1.4.2) is incompatible with tar@8.x
 # ("dest.on is not a function"). Pinned to latest tar@7.5.24 until node-pre-gyp supports tar@8.
+CVE-2026-140118
+CVE-2026-140119
 CVE-2026-140229
 CVE-2026-140230
 CVE-2026-140231
