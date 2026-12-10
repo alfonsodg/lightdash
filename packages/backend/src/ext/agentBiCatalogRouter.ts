@@ -29,7 +29,7 @@ export interface AgentBiExploreSummary {
 const metricPreviewSchema = z.object({
     dimensions: z.array(z.string()).max(10).default([]),
     exploreName: z.string().min(1),
-    limit: z.number().int().min(1).max(200).optional(),
+    limit: z.number().int().min(1).max(2500).optional(),
     metrics: z.array(z.string()).max(10).default([]),
 });
 
