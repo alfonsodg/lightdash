@@ -167,17 +167,19 @@ const loadSavedSchemas = (
 
 const AgentBiWorkspacePage: FC<Props> = ({ dashboardContext = null }) => {
     const { projectUuid = '' } = useParams();
-    const { goldProjectUuid } = useGoldProjectUuid(projectUuid);
+    const { goldProjectUuid, isLoading: loadingGold } =
+        useGoldProjectUuid(projectUuid);
+    const activeProjectUuid = loadingGold ? '' : goldProjectUuid;
     const { locale, setLocale, t } = useAgentBiLocale();
     const {
         data: threads,
         isLoading,
         error,
         create,
-    } = useAgentBiThreads(goldProjectUuid);
+    } = useAgentBiThreads(activeProjectUuid);
     const [selectedThread, setSelectedThread] = useState<string | null>(null);
     const { data: storedMessages } = useAgentBiMessages(
-        goldProjectUuid,
+        activeProjectUuid,
         selectedThread,
     );
     const turnHasArtifactRef = useRef(false);
@@ -222,12 +224,12 @@ const AgentBiWorkspacePage: FC<Props> = ({ dashboardContext = null }) => {
     );
 
     useEffect(() => {
-        if (!goldProjectUuid) {
+        if (!activeProjectUuid) {
             setAvailableSchemas([]);
             return;
         }
         let cancelled = false;
-        void fetchProjectSchemas(goldProjectUuid)
+        void fetchProjectSchemas(activeProjectUuid)
             .then((schemas) => {
                 if (!cancelled) {
                     setAvailableSchemas(schemas);
@@ -241,7 +243,7 @@ const AgentBiWorkspacePage: FC<Props> = ({ dashboardContext = null }) => {
         return () => {
             cancelled = true;
         };
-    }, [goldProjectUuid]);
+    }, [activeProjectUuid]);
 
     useEffect(() => {
         setSelectedSchemas(loadSavedSchemas(projectUuid, activeThread));

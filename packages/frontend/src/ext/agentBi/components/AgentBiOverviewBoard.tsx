@@ -125,7 +125,7 @@ const AgentBiOverviewBoard: FC<Props> = ({
     );
 
     useEffect(() => {
-        if (!explores || explores.length === 0) return;
+        if (loadingExplores || !explores || explores.length === 0) return;
         let cancelled = false;
         setLoadingData(true);
         setLoadErr(null);
@@ -153,7 +153,7 @@ const AgentBiOverviewBoard: FC<Props> = ({
         return () => {
             cancelled = true;
         };
-    }, [explores, goldProjectUuid, refreshTick]);
+    }, [explores, goldProjectUuid, loadingExplores, refreshTick]);
 
     const filteredWeekly = useMemo(() => {
         if (!dataset) return [];
