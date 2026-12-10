@@ -16,7 +16,7 @@ import {
     IconPlus,
     IconSparkles,
 } from '@tabler/icons-react';
-import { useEffect, useState, type FC } from 'react';
+import { useEffect, useRef, useState, type FC } from 'react';
 import { type Layout } from 'react-grid-layout';
 import { useParams } from 'react-router';
 import { decideApproval, fetchProjectSchemas } from '../api';
@@ -53,6 +53,7 @@ import {
     type StreamInput,
 } from '../hooks/useAgentBiStream';
 import { useAgentBiThreads } from '../hooks/useAgentBiThreads';
+import { useGoldProjectUuid } from '../hooks/useGoldProjectUuid';
 import { useAgentBiLocale } from '../i18n/agentBiLocale';
 import classes from './AgentBiWorkspacePage.module.css';
 
@@ -91,6 +92,59 @@ const loadSavedTabs = (projectUuid: string): CanvasTab[] => {
     return DEFAULT_TABS;
 };
 
+const parseMarkdownTableToPreview = (
+    text: string,
+): AgentBiQueryPreview | null => {
+    const tableLines = text
+        .split('\n')
+        .map((l) => l.trim())
+        .filter((l) => l.startsWith('|') && l.endsWith('|'));
+    if (tableLines.length < 3) return null;
+    const splitRow = (line: string) =>
+        line
+            .slice(1, -1)
+            .split('|')
+            .map((cell) => cell.trim());
+    const headers = splitRow(tableLines[0]);
+    if (headers.length < 2) return null;
+    if (!/^[:\-\s|]+$/.test(tableLines[1].slice(1, -1))) return null;
+
+    const rawRows = tableLines.slice(2).map(splitRow);
+    const dimKey = headers[0];
+    const metricKeys = headers.slice(1);
+    const rows: Array<Record<string, unknown>> = [];
+    for (const cells of rawRows) {
+        if (cells.length !== headers.length) continue;
+        const row: Record<string, unknown> = { [dimKey]: cells[0] };
+        let hasNumber = false;
+        metricKeys.forEach((mk, idx) => {
+            const rawVal = cells[idx + 1].replace(/,/g, '').replace(/%$/, '');
+            const num = Number(rawVal);
+            if (rawVal.length > 0 && Number.isFinite(num)) {
+                row[mk] = num;
+                hasNumber = true;
+            } else {
+                row[mk] = cells[idx + 1];
+            }
+        });
+        if (hasNumber) rows.push(row);
+    }
+    if (rows.length < 2) return null;
+
+    const columns: AgentBiQueryPreview['columns'] = {
+        [dimKey]: { format: null, label: dimKey, type: 'string' },
+    };
+    metricKeys.forEach((mk) => {
+        columns[mk] = { format: null, label: mk, type: 'number' };
+    });
+    return {
+        columns,
+        dimensions: [dimKey],
+        metrics: metricKeys,
+        rows,
+    };
+};
+
 const loadSavedSchemas = (
     projectUuid: string,
     threadUuid: string | null,
@@ -113,18 +167,20 @@ const loadSavedSchemas = (
 
 const AgentBiWorkspacePage: FC<Props> = ({ dashboardContext = null }) => {
     const { projectUuid = '' } = useParams();
+    const { goldProjectUuid } = useGoldProjectUuid(projectUuid);
     const { locale, setLocale, t } = useAgentBiLocale();
     const {
         data: threads,
         isLoading,
         error,
         create,
-    } = useAgentBiThreads(projectUuid);
+    } = useAgentBiThreads(goldProjectUuid);
     const [selectedThread, setSelectedThread] = useState<string | null>(null);
     const { data: storedMessages } = useAgentBiMessages(
-        projectUuid,
+        goldProjectUuid,
         selectedThread,
     );
+    const turnHasArtifactRef = useRef(false);
     const [title, setTitle] = useState('');
     const [draft, setDraft] = useState('');
     const [lines, setLines] = useState<ChatLine[]>([]);
@@ -166,12 +222,12 @@ const AgentBiWorkspacePage: FC<Props> = ({ dashboardContext = null }) => {
     );
 
     useEffect(() => {
-        if (!projectUuid) {
+        if (!goldProjectUuid) {
             setAvailableSchemas([]);
             return;
         }
         let cancelled = false;
-        void fetchProjectSchemas(projectUuid)
+        void fetchProjectSchemas(goldProjectUuid)
             .then((schemas) => {
                 if (!cancelled) {
                     setAvailableSchemas(schemas);
@@ -185,7 +241,7 @@ const AgentBiWorkspacePage: FC<Props> = ({ dashboardContext = null }) => {
         return () => {
             cancelled = true;
         };
-    }, [projectUuid]);
+    }, [goldProjectUuid]);
 
     useEffect(() => {
         setSelectedSchemas(loadSavedSchemas(projectUuid, activeThread));
@@ -220,9 +276,12 @@ const AgentBiWorkspacePage: FC<Props> = ({ dashboardContext = null }) => {
         mode?: AgentBiChartViewMode;
         preview: AgentBiQueryPreview;
     }) => {
-        setTabs((current) =>
-            current.map((tab) => {
-                if (tab.id !== activeTabId) return tab;
+        setTabs((current) => {
+            const targetTabId = current.some((t) => t.id === activeTabId)
+                ? activeTabId
+                : current[0]?.id;
+            return current.map((tab) => {
+                if (tab.id !== targetTabId) return tab;
                 const count = tab.cards.length;
                 const nextCard: CanvasCard = {
                     h: 9,
@@ -238,8 +297,8 @@ const AgentBiWorkspacePage: FC<Props> = ({ dashboardContext = null }) => {
                     y: Math.floor(count / 2) * 9,
                 };
                 return { ...tab, cards: [...tab.cards, nextCard] };
-            }),
-        );
+            });
+        });
     };
 
     const handleAddTab = (name: string) => {
@@ -377,8 +436,11 @@ const AgentBiWorkspacePage: FC<Props> = ({ dashboardContext = null }) => {
                 typeof event.data === 'object' && event.data !== null
                     ? (event.data as Record<string, unknown>)
                     : null;
-            const preview = parseAgentBiQueryPreview(data?.preview);
+            const preview = parseAgentBiQueryPreview(
+                data?.preview ?? data?.artifact ?? data,
+            );
             if (preview !== null) {
+                turnHasArtifactRef.current = true;
                 setLines((current) => [
                     ...current,
                     {
@@ -388,6 +450,27 @@ const AgentBiWorkspacePage: FC<Props> = ({ dashboardContext = null }) => {
                     },
                 ]);
                 pinCardToTab({ preview });
+            }
+        } else if (event.type === 'done') {
+            const data =
+                typeof event.data === 'object' && event.data !== null
+                    ? (event.data as Record<string, unknown>)
+                    : null;
+            const finalText = typeof data?.text === 'string' ? data.text : '';
+            if (!turnHasArtifactRef.current && finalText.length > 0) {
+                const mdPreview = parseMarkdownTableToPreview(finalText);
+                if (mdPreview !== null) {
+                    turnHasArtifactRef.current = true;
+                    setLines((current) => [
+                        ...current,
+                        {
+                            id: `line-${current.length}`,
+                            kind: 'query-artifact',
+                            preview: mdPreview,
+                        },
+                    ]);
+                    pinCardToTab({ preview: mdPreview });
+                }
             }
         } else if (event.type === 'error') {
             appendLine('error', t('rightSidebar.turnFailed'));
@@ -434,11 +517,12 @@ const AgentBiWorkspacePage: FC<Props> = ({ dashboardContext = null }) => {
               };
         setDraft('');
         setStreaming(true);
+        turnHasArtifactRef.current = false;
         appendLine('user', text);
         try {
             await streamThreadTurn(
                 {
-                    projectUuid,
+                    projectUuid: goldProjectUuid,
                     threadUuid: activeThread,
                     userText: text,
                     ...context,
@@ -455,7 +539,7 @@ const AgentBiWorkspacePage: FC<Props> = ({ dashboardContext = null }) => {
             return;
         }
         await decideApproval(
-            projectUuid,
+            goldProjectUuid,
             activeThread,
             pending.approvalUuid,
             decision,
@@ -467,7 +551,7 @@ const AgentBiWorkspacePage: FC<Props> = ({ dashboardContext = null }) => {
             try {
                 await streamThreadTurn(
                     {
-                        projectUuid,
+                        projectUuid: goldProjectUuid,
                         resumeApproved: {
                             approvalUuid: approved.approvalUuid,
                             input: approved.input,
@@ -556,7 +640,7 @@ const AgentBiWorkspacePage: FC<Props> = ({ dashboardContext = null }) => {
         try {
             await streamThreadTurn(
                 {
-                    projectUuid,
+                    projectUuid: goldProjectUuid,
                     runtimeOverrides: { locale },
                     threadUuid: targetThread,
                     userText: promptText,
@@ -989,12 +1073,12 @@ const AgentBiWorkspacePage: FC<Props> = ({ dashboardContext = null }) => {
             <ProjectSkillsModal
                 opened={skillsOpen}
                 onClose={() => setSkillsOpen(false)}
-                projectUuid={projectUuid}
+                projectUuid={goldProjectUuid}
             />
             <AgentBiMetricBuilderModal
                 opened={builderOpen}
                 onClose={() => setBuilderOpen(false)}
-                projectUuid={projectUuid}
+                projectUuid={goldProjectUuid}
                 onPinMetric={(payload) => {
                     pinCardToTab(payload);
                     setViewMode('workspace');
