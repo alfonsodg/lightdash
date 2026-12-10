@@ -329,7 +329,9 @@ describe('AgentBiWorkspacePage', () => {
             screen.getByTestId('agent-bi-overview-board'),
         ).toBeInTheDocument();
         expect(
-            screen.getByText('KPIs generales · Mano de obra'),
+            screen.getByText(
+                'Vista portafolio · Seguimiento del parte diario de mano de obra',
+            ),
         ).toBeInTheDocument();
 
         fireEvent.click(screen.getByText('Detallado'));
