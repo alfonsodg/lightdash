@@ -1,49 +1,43 @@
 import {
-    ActionIcon,
+    Accordion,
+    Badge,
     Button,
-    Checkbox,
     Group,
+    Loader,
+    Paper,
+    SegmentedControl,
     Select,
+    SimpleGrid,
     Stack,
     Table,
     Text,
+    TextInput,
 } from '@mantine/core';
-import {
-    IconChevronDown,
-    IconChevronRight,
-    IconFocus2,
-    IconPin,
-    IconRefresh,
-} from '@tabler/icons-react';
+import { IconRefresh } from '@tabler/icons-react';
 import { useEffect, useMemo, useRef, useState, type FC } from 'react';
-import EmptyStateLoader from '../../../components/common/EmptyStateLoader';
-import InlineErrorState from '../../../components/common/InlineErrorState';
-import EChartsReact from '../../../components/EChartsReactWrapper';
 import { useGoldProjectUuid } from '../hooks/useGoldProjectUuid';
-import { useAgentBiLocale } from '../i18n/agentBiLocale';
-import classes from './AgentBiOverviewBoard.module.css';
+import classes from './AgentBiDetalladoView.module.css';
 import {
     type AgentBiChartMetadata,
     type AgentBiChartViewMode,
     type AgentBiQueryPreview,
 } from './agentBiQueryArtifact';
 import {
-    formatCompactNumber,
-    formatDecimal,
-    loadIspAnalyticsDataset,
-    type IspAnalyticsDataset,
-    type IspHierarchyRow,
-} from './ispAnalyticsAdapter';
+    loadGeneralGoldDataset,
+    type GeneralBreakBy,
+    type GeneralGoldDataset,
+    type GeneralHourBucket,
+} from './generalGoldAdapter';
+import { GeneralStackedBarChart } from './GeneralGoldCharts';
 
 export type OverviewSubTab =
     | 'tracking'
     | 'detail'
-    | 'subphase'
-    | 'hours'
-    | 'performance';
+    | 'productivity'
+    | 'loss'
+    | 'forecast';
 
 export type OverviewCardItem = {
-    exploreName: string;
     id: string;
     metadata: AgentBiChartMetadata;
     mode: AgentBiChartViewMode;
@@ -59,92 +53,74 @@ type Props = {
     projectUuid: string;
 };
 
-type PbiSubView = 'inicio' | 'sin_factor' | 'pf_diario' | 'indicadores';
+const fmtInt = (n: number) =>
+    Math.round(n).toLocaleString('es-PE', { maximumFractionDigits: 0 });
 
-const pfDotClass = (pf: number): string => {
-    if (pf >= 1.0) return classes.pfDotGreen;
-    if (pf >= 0.85) return classes.pfDotAmber;
-    return classes.pfDotRed;
-};
+const fmtPct = (n: number) =>
+    `${n.toLocaleString('es-PE', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} %`;
 
-const buildSyntheticComboPreview = (
-    points: {
-        hhGanadas: number;
-        hhGastadas: number;
-        pfAcum: number;
-        pfSem: number;
-        week: string;
-    }[],
-): AgentBiQueryPreview => ({
-    columns: {
-        Semana: { format: null, label: 'Semana', type: 'string' },
-        hh_ganadas: { format: null, label: 'HH Ganadas', type: 'number' },
-        hh_gastadas: { format: null, label: 'HH Gastadas', type: 'number' },
-        pf_actual: { format: null, label: 'PF Actual', type: 'number' },
-        pf_acumulado: { format: null, label: 'PF Acumulado', type: 'number' },
-    },
-    dimensions: ['Semana'],
-    metrics: ['hh_ganadas', 'hh_gastadas', 'pf_actual', 'pf_acumulado'],
-    rows: points.map((p) => ({
-        Semana: p.week,
-        hh_ganadas: Math.round(p.hhGanadas),
-        hh_gastadas: Math.round(p.hhGastadas),
-        pf_actual: Number(p.pfSem.toFixed(2)),
-        pf_acumulado: Number(p.pfAcum.toFixed(2)),
-    })),
-});
+const BUCKETS: GeneralHourBucket[] = [
+    '< 8 h',
+    '8 a 10 h',
+    '10 a 12 h',
+    '> 12 h',
+];
+
+const LEGEND_COLORS = [
+    '#2f5d8a',
+    '#d9822b',
+    '#2e7d4f',
+    '#6d4c9c',
+    '#c0413f',
+    '#7a9a3b',
+    '#0284c7',
+    '#64748b',
+];
 
 const AgentBiOverviewBoard: FC<Props> = ({
     onContextChange,
     onFocusCard,
-    onPinCard,
     projectUuid,
 }) => {
-    const { locale } = useAgentBiLocale();
     const {
         explores,
         goldProjectUuid,
         isLoading: loadingExplores,
     } = useGoldProjectUuid(projectUuid);
-    const exploresError: unknown = null;
+    const stableExplores = useMemo(() => explores ?? [], [explores]);
 
-    const [dataset, setDataset] = useState<IspAnalyticsDataset | null>(null);
+    const [dataset, setDataset] = useState<GeneralGoldDataset | null>(null);
     const [loadingData, setLoadingData] = useState(false);
-    const [loadErr, setLoadErr] = useState<string | null>(null);
     const [refreshTick, setRefreshTick] = useState(0);
 
-    const [pbiView, setPbiView] = useState<PbiSubView>('inicio');
-    const [selectedWeek, setSelectedWeek] = useState<string>('ALL');
-    const [selectedArea, setSelectedArea] = useState<string>('ALL');
-    const [selectedFrente, setSelectedFrente] = useState<string>('ALL');
-    const [selectedDisciplines, setSelectedDisciplines] = useState<string[]>(
-        [],
-    );
-    const [expandedAreas, setExpandedAreas] = useState<Record<string, boolean>>(
-        {},
-    );
+    const [selectedCr, setSelectedCr] = useState<string>('');
+    const [weekFrom, setWeekFrom] = useState<number | null>(null);
+    const [weekTo, setWeekTo] = useState<number | null>(null);
+    const [disciplineFilter, setDisciplineFilter] = useState<string>('');
+    const [statusFilter, setStatusFilter] = useState<string>('');
+    const [searchCr, setSearchCr] = useState<string>('');
+    const [breakBy, setBreakBy] = useState<GeneralBreakBy>('disciplina');
+
+    const onContextChangeRef = useRef(onContextChange);
+    onContextChangeRef.current = onContextChange;
 
     useEffect(() => {
-        if (loadingExplores || !explores || explores.length === 0) return;
+        if (
+            loadingExplores ||
+            stableExplores.length === 0 ||
+            !goldProjectUuid
+        ) {
+            return;
+        }
         let cancelled = false;
         setLoadingData(true);
-        setLoadErr(null);
-        void loadIspAnalyticsDataset(goldProjectUuid, explores)
+        void loadGeneralGoldDataset(goldProjectUuid, stableExplores)
             .then((res) => {
                 if (cancelled) return;
                 setDataset(res);
-                const firstArea = res.areas[0];
-                if (firstArea) {
-                    setExpandedAreas({ [firstArea]: true });
-                }
-            })
-            .catch((err) => {
-                if (!cancelled) {
-                    setLoadErr(
-                        err instanceof Error
-                            ? err.message
-                            : 'Error loading BI data',
-                    );
+                if (res.weeks.length > 0) {
+                    setWeekTo(res.weeks[res.weeks.length - 1]);
+                    setWeekFrom(res.weeks[Math.max(0, res.weeks.length - 8)]);
                 }
             })
             .finally(() => {
@@ -153,840 +129,732 @@ const AgentBiOverviewBoard: FC<Props> = ({
         return () => {
             cancelled = true;
         };
-    }, [explores, goldProjectUuid, loadingExplores, refreshTick]);
+    }, [goldProjectUuid, loadingExplores, refreshTick, stableExplores]);
 
-    const filteredWeekly = useMemo(() => {
-        if (!dataset) return [];
-        return dataset.weeklyPoints.filter((w) => {
-            if (selectedWeek !== 'ALL' && w.week !== selectedWeek) return false;
-            if (selectedArea !== 'ALL' && w.area !== selectedArea) return false;
-            if (selectedFrente !== 'ALL' && w.frente !== selectedFrente) {
-                return false;
-            }
-            if (
-                selectedDisciplines.length > 0 &&
-                !selectedDisciplines.includes(w.disciplina)
-            ) {
-                return false;
-            }
-            return true;
-        });
-    }, [
-        dataset,
-        selectedArea,
-        selectedDisciplines,
-        selectedFrente,
-        selectedWeek,
-    ]);
+    const weeks = useMemo(() => dataset?.weeks ?? [], [dataset?.weeks]);
+    const w0 = weekFrom ?? weeks[0] ?? 0;
+    const w1 = weekTo ?? weeks[weeks.length - 1] ?? 999;
 
-    const filteredHierarchy = useMemo(() => {
-        if (!dataset) return [];
-        return dataset.hierarchyRows.filter((h) => {
-            if (selectedWeek !== 'ALL' && h.week !== selectedWeek) return false;
-            if (selectedArea !== 'ALL' && h.area !== selectedArea) return false;
-            if (selectedFrente !== 'ALL' && h.frente !== selectedFrente) {
-                return false;
-            }
-            if (
-                selectedDisciplines.length > 0 &&
-                !selectedDisciplines.includes(h.disciplina)
-            ) {
-                return false;
-            }
-            return true;
-        });
-    }, [
-        dataset,
-        selectedArea,
-        selectedDisciplines,
-        selectedFrente,
-        selectedWeek,
-    ]);
+    const visibleWeeks = useMemo(
+        () => weeks.filter((w) => w >= w0 && w <= w1),
+        [w0, w1, weeks],
+    );
 
-    const aggregatedWeekly = useMemo(() => {
-        const byWeek = new Map<string, { hhGan: number; hhGast: number }>();
-        for (const p of filteredWeekly) {
-            const cur = byWeek.get(p.week) ?? { hhGan: 0, hhGast: 0 };
-            cur.hhGan += p.hhGanadas;
-            cur.hhGast += p.hhGastadas;
-            byWeek.set(p.week, cur);
-        }
-        let accGan = 0;
-        let accGast = 0;
-        return Array.from(byWeek.entries()).map(([week, val]) => {
-            accGan += val.hhGan;
-            accGast += val.hhGast;
-            const pfSem = val.hhGast > 0 ? val.hhGan / val.hhGast : 1;
-            const pfAcum = accGast > 0 ? accGan / accGast : 1;
-            return {
-                hhGanadas: val.hhGan,
-                hhGastadas: val.hhGast,
-                pfAcum,
-                pfSem,
-                week,
-            };
-        });
-    }, [filteredWeekly]);
+    const filteredProjectPeriods = useMemo(() => {
+        return (dataset?.projectPeriods ?? []).filter(
+            (r) =>
+                r.semanaNum >= w0 &&
+                r.semanaNum <= w1 &&
+                (!selectedCr || r.proyectoCode === selectedCr),
+        );
+    }, [dataset, selectedCr, w0, w1]);
 
     const kpis = useMemo(() => {
-        const latest = aggregatedWeekly[aggregatedWeekly.length - 1];
-        const hhGanSem = latest
-            ? latest.hhGanadas
-            : filteredHierarchy.reduce((s, r) => s + r.hhGanadasSem, 0);
-        const hhGastSem = latest
-            ? latest.hhGastadas
-            : filteredHierarchy.reduce((s, r) => s + r.hhGastadasSem, 0);
-        const pfSem = hhGastSem > 0 ? hhGanSem / hhGastSem : 1;
-
-        const hhGanAcum =
-            aggregatedWeekly.length > 0
-                ? aggregatedWeekly.reduce((s, r) => s + r.hhGanadas, 0)
-                : filteredHierarchy.reduce((s, r) => s + r.hhGanadasAcum, 0);
-        const hhGastAcum =
-            aggregatedWeekly.length > 0
-                ? aggregatedWeekly.reduce((s, r) => s + r.hhGastadas, 0)
-                : filteredHierarchy.reduce((s, r) => s + r.hhGastadasAcum, 0);
-        const pfAcum = hhGastAcum > 0 ? hhGanAcum / hhGastAcum : 1;
-
+        const hh = filteredProjectPeriods.reduce((s, r) => s + r.horas, 0);
+        const partes = filteredProjectPeriods.reduce((s, r) => s + r.partes, 0);
+        const okCount = filteredProjectPeriods
+            .filter((r) => r.status === 'OK')
+            .reduce((s, r) => s + r.partes, 0);
+        const pendCount = filteredProjectPeriods
+            .filter((r) => r.status === 'Pendiente')
+            .reduce((s, r) => s + r.partes, 0);
+        const revCount = filteredProjectPeriods
+            .filter((r) => r.status === 'Revisar')
+            .reduce((s, r) => s + r.partes, 0);
+        const emps = filteredProjectPeriods.map((r) => r.empleados);
+        const avgPersonas =
+            emps.length > 0 ? emps.reduce((a, b) => a + b, 0) / emps.length : 0;
+        const peakPersonas = emps.length > 0 ? Math.max(...emps) : 0;
         return {
-            hhGanAcum,
-            hhGanSem,
-            hhGastAcum,
-            hhGastSem,
-            pfAcum,
-            pfSem,
+            hh,
+            partes,
+            okPct: partes > 0 ? (okCount / partes) * 100 : 0,
+            okCount,
+            pendCount,
+            revCount,
+            avgPersonas,
+            peakPersonas,
+            nProjects: new Set(
+                filteredProjectPeriods.map((r) => r.proyectoCode),
+            ).size,
         };
-    }, [aggregatedWeekly, filteredHierarchy]);
+    }, [filteredProjectPeriods]);
 
-    const onContextChangeRef = useRef(onContextChange);
-    onContextChangeRef.current = onContextChange;
-
-    useEffect(() => {
-        if (!onContextChangeRef.current) return;
-        const rows: Record<string, unknown>[] = [
-            {
-                filtros: `${selectedArea} / ${selectedFrente} / ${selectedWeek}`,
-                hh_ganadas_acum: Math.round(kpis.hhGanAcum),
-                hh_ganadas_sem: Math.round(kpis.hhGanSem),
-                hh_gastadas_acum: Math.round(kpis.hhGastAcum),
-                hh_gastadas_sem: Math.round(kpis.hhGastSem),
-                pf_acumulado: Number(kpis.pfAcum.toFixed(2)),
-                pf_semanal: Number(kpis.pfSem.toFixed(2)),
-                vista_actual: pbiView,
-            },
-            ...filteredHierarchy.slice(0, 8).map((r) => ({
-                area: r.area,
-                avance_pct: r.avancePct,
-                disciplina: r.disciplina,
-                frente: r.frente,
-                hh_ganadas_acum: r.hhGanadasAcum,
-                hh_gastadas_acum: r.hhGastadasAcum,
-                pf_acum: r.pfAcum,
-            })),
-        ];
-        onContextChangeRef.current({
-            exploreName: 'fct_tareo',
-            id: 'overview-active',
-            metadata: { showTableBelow: true },
-            mode: 'bar',
-            preview: { columns: {}, dimensions: [], metrics: [], rows },
-            tab: 'tracking',
-            title: `Vista General · ${pbiView}`,
+    const periodChartData = useMemo(() => {
+        const pts = (dataset?.byPeriod[breakBy] ?? []).filter(
+            (p) =>
+                p.periodNum >= w0 &&
+                p.periodNum <= w1 &&
+                (breakBy !== 'disciplina' ||
+                    !disciplineFilter ||
+                    p.category === disciplineFilter),
+        );
+        const catTotals = new Map<string, number>();
+        pts.forEach((p) => {
+            catTotals.set(
+                p.category,
+                (catTotals.get(p.category) ?? 0) + p.horas,
+            );
         });
+        const topCats = Array.from(catTotals.entries())
+            .sort((a, b) => b[1] - a[1])
+            .slice(0, 6)
+            .map(([c]) => c);
+
+        const labels = visibleWeeks.map((w) => `S${w}`);
+        const hhValues: Record<string, number[]> = {};
+        const perValues: Record<string, number[]> = {};
+        topCats.forEach((cat) => {
+            hhValues[cat] = visibleWeeks.map((w) =>
+                pts
+                    .filter((p) => p.periodNum === w && p.category === cat)
+                    .reduce((s, p) => s + p.horas, 0),
+            );
+            perValues[cat] = visibleWeeks.map((w) =>
+                pts
+                    .filter((p) => p.periodNum === w && p.category === cat)
+                    .reduce((s, p) => s + p.personas, 0),
+            );
+        });
+        return { labels, categories: topCats, hhValues, perValues };
+    }, [breakBy, dataset, disciplineFilter, visibleWeeks, w0, w1]);
+
+    const bucketChartData = useMemo(() => {
+        const rows = (dataset?.buckets ?? []).filter(
+            (b) => !disciplineFilter || b.category === disciplineFilter,
+        );
+        const catTotals = new Map<string, number>();
+        rows.forEach((r) => {
+            catTotals.set(
+                r.category,
+                (catTotals.get(r.category) ?? 0) + r.horas,
+            );
+        });
+        const topCats = Array.from(catTotals.entries())
+            .sort((a, b) => b[1] - a[1])
+            .slice(0, 6)
+            .map(([c]) => c);
+
+        const persValues: Record<string, number[]> = {};
+        const hhValues: Record<string, number[]> = {};
+        topCats.forEach((cat) => {
+            persValues[cat] = BUCKETS.map((b) =>
+                rows
+                    .filter((r) => r.bucket === b && r.category === cat)
+                    .reduce((s, r) => s + r.personasDia, 0),
+            );
+            hhValues[cat] = BUCKETS.map((b) =>
+                rows
+                    .filter((r) => r.bucket === b && r.category === cat)
+                    .reduce((s, r) => s + r.horas, 0),
+            );
+        });
+        const totalPersDia = rows.reduce((s, r) => s + r.personasDia, 0);
+        const over12Pers = rows
+            .filter((r) => r.bucket === '> 12 h')
+            .reduce((s, r) => s + r.personasDia, 0);
+        return {
+            categories: topCats,
+            persValues,
+            hhValues,
+            totalPersDia,
+            over12Pers,
+            over12Pct: totalPersDia > 0 ? (over12Pers / totalPersDia) * 100 : 0,
+        };
+    }, [dataset, disciplineFilter]);
+
+    const matrixRows = useMemo(() => {
+        const projects = (dataset?.projects ?? []).filter(
+            (p) =>
+                (!selectedCr || p.code === selectedCr) &&
+                (!searchCr ||
+                    `${p.code} ${p.name}`
+                        .toLowerCase()
+                        .includes(searchCr.toLowerCase())),
+        );
+        return projects
+            .map((p) => {
+                const cells = new Map<
+                    number,
+                    { horas: number; status: 'OK' | 'Revisar' | 'Pendiente' }
+                >();
+                let totalHoras = 0;
+                let hasAlert = false;
+                visibleWeeks.forEach((w) => {
+                    const match = filteredProjectPeriods.find(
+                        (r) => r.proyectoCode === p.code && r.semanaNum === w,
+                    );
+                    if (match) {
+                        cells.set(w, {
+                            horas: match.horas,
+                            status: match.status,
+                        });
+                        totalHoras += match.horas;
+                        if (match.status !== 'OK') hasAlert = true;
+                    }
+                });
+                return {
+                    ...p,
+                    cells,
+                    totalHoras,
+                    hasAlert,
+                };
+            })
+            .filter((row) => {
+                if (statusFilter === 'alert') return row.hasAlert;
+                if (statusFilter === 'ok') return !row.hasAlert;
+                return true;
+            })
+            .sort((a, b) => b.totalHoras - a.totalHoras);
     }, [
-        filteredHierarchy,
-        kpis,
-        pbiView,
-        selectedArea,
-        selectedFrente,
-        selectedWeek,
+        dataset,
+        filteredProjectPeriods,
+        searchCr,
+        selectedCr,
+        statusFilter,
+        visibleWeeks,
     ]);
 
-    const groupedMatrix = useMemo(() => {
-        const map = new Map<string, IspHierarchyRow[]>();
-        for (const row of filteredHierarchy) {
-            const list = map.get(row.area) ?? [];
-            list.push(row);
-            map.set(row.area, list);
-        }
-        return Array.from(map.entries()).map(([area, children]) => {
-            const cantFisicoSem = children.reduce(
-                (s, c) => s + c.cantFisicoSem,
-                0,
-            );
-            const hhGastadasSem = children.reduce(
-                (s, c) => s + c.hhGastadasSem,
-                0,
-            );
-            const hhGanadasSem = children.reduce(
-                (s, c) => s + c.hhGanadasSem,
-                0,
-            );
-            const modSem = children.reduce((s, c) => s + c.modSem, 0);
-            const hhGastadasAcum = children.reduce(
-                (s, c) => s + c.hhGastadasAcum,
-                0,
-            );
-            const hhGanadasAcum = children.reduce(
-                (s, c) => s + c.hhGanadasAcum,
-                0,
-            );
-            return {
-                area,
-                cantFisicoSem,
-                children,
-                hhGanadasAcum,
-                hhGanadasSem,
-                hhGastadasAcum,
-                hhGastadasSem,
-                modSem,
-                pfAcum: hhGastadasAcum > 0 ? hhGanadasAcum / hhGastadasAcum : 1,
-                pfSem: hhGastadasSem > 0 ? hhGanadasSem / hhGastadasSem : 1,
-            };
-        });
-    }, [filteredHierarchy]);
-
-    const comboChartOption = useMemo(() => {
-        const xLabels = aggregatedWeekly.map((p) => p.week);
-        const pfValues = aggregatedWeekly.flatMap((p) => [p.pfSem, p.pfAcum]);
-        const pfMin = pfValues.length > 0 ? Math.min(...pfValues) : 0.7;
-        const pfMax = pfValues.length > 0 ? Math.max(...pfValues) : 1.1;
-        const y2Min = Number(Math.max(0, pfMin - 0.12).toFixed(2));
-        const y2Max = Number((pfMax + 0.15).toFixed(2));
-        const formatBarK = (val: number) =>
-            Math.abs(val) >= 1000
-                ? `${Math.round(val / 1000)}K`
-                : `${Math.round(val)}`;
-
-        return {
-            backgroundColor: 'transparent',
-            grid: { bottom: 28, left: 46, right: 44, top: 44 },
-            legend: {
-                data: [
-                    'HH GANADAS',
-                    'HH GASTADAS',
-                    'PF Actual',
-                    'PF Acumulado',
+    useEffect(() => {
+        if (!dataset || !onContextChangeRef.current) return;
+        const scopeLabel = selectedCr || 'Portafolio';
+        onContextChangeRef.current({
+            id: 'general-gold-active',
+            metadata: { title: `General · ${scopeLabel} (S${w0}-S${w1})` },
+            mode: 'bar',
+            preview: {
+                columns: {},
+                dimensions: ['proyecto'],
+                metrics: ['hh_en_rango', 'partes_diarios'],
+                rows: [
+                    {
+                        proyecto: scopeLabel,
+                        periodo: `S${w0}-S${w1}`,
+                        hh_en_rango: Math.round(kpis.hh),
+                        partes_diarios: Math.round(kpis.partes),
+                        partes_ok_pct: Number(kpis.okPct.toFixed(1)),
+                        partes_pendientes: Math.round(kpis.pendCount),
+                        partes_revisar: Math.round(kpis.revCount),
+                        personas_promedio: Math.round(kpis.avgPersonas),
+                    },
+                    ...matrixRows.slice(0, 8).map((r) => ({
+                        proyecto: `${r.code} · ${r.name}`,
+                        total_hh: Math.round(r.totalHoras),
+                        con_alerta: r.hasAlert,
+                    })),
                 ],
-                top: 6,
             },
-            series: [
-                {
-                    data: aggregatedWeekly.map((p) => Math.round(p.hhGanadas)),
-                    itemStyle: { borderRadius: [2, 2, 0, 0], color: '#93c5fd' },
-                    label: {
-                        backgroundColor: 'rgba(255,255,255,0.85)',
-                        borderRadius: 3,
-                        color: '#1e3a8a',
-                        fontSize: 10,
-                        fontWeight: 'bold',
-                        formatter: (params: { value: number }) =>
-                            formatBarK(params.value),
-                        padding: [2, 4],
-                        position: 'insideTop',
-                        show: true,
-                    },
-                    name: 'HH GANADAS',
-                    type: 'bar',
-                },
-                {
-                    data: aggregatedWeekly.map((p) => Math.round(p.hhGastadas)),
-                    itemStyle: { borderRadius: [2, 2, 0, 0], color: '#6366f1' },
-                    label: {
-                        backgroundColor: 'rgba(255,255,255,0.85)',
-                        borderRadius: 3,
-                        color: '#1e3a8a',
-                        fontSize: 10,
-                        fontWeight: 'bold',
-                        formatter: (params: { value: number }) =>
-                            formatBarK(params.value),
-                        padding: [2, 4],
-                        position: 'insideTop',
-                        show: true,
-                    },
-                    name: 'HH GASTADAS',
-                    type: 'bar',
-                },
-                {
-                    data: aggregatedWeekly.map((p) =>
-                        Number(p.pfSem.toFixed(2)),
-                    ),
-                    itemStyle: { color: '#b91c1c' },
-                    label: {
-                        backgroundColor: '#b91c1c',
-                        borderRadius: 4,
-                        color: '#ffffff',
-                        fontSize: 10,
-                        fontWeight: 'bold',
-                        padding: [2, 5],
-                        position: 'top',
-                        show: true,
-                    },
-                    lineStyle: { width: 2.5 },
-                    name: 'PF Actual',
-                    smooth: true,
-                    symbolSize: 6,
-                    type: 'line',
-                    yAxisIndex: 1,
-                },
-                {
-                    data: aggregatedWeekly.map((p) =>
-                        Number(p.pfAcum.toFixed(2)),
-                    ),
-                    itemStyle: { color: '#1e40af' },
-                    label: {
-                        backgroundColor: '#1e40af',
-                        borderRadius: 4,
-                        color: '#ffffff',
-                        fontSize: 10,
-                        fontWeight: 'bold',
-                        padding: [2, 5],
-                        position: 'bottom',
-                        show: true,
-                    },
-                    lineStyle: { width: 2.5 },
-                    name: 'PF Acumulado',
-                    smooth: true,
-                    symbolSize: 6,
-                    type: 'line',
-                    yAxisIndex: 1,
-                },
-            ],
-            tooltip: { trigger: 'axis' },
-            xAxis: { data: xLabels, type: 'category' },
-            yAxis: [
-                { name: 'HH', type: 'value' },
-                { max: y2Max, min: y2Min, name: 'PF', type: 'value' },
-            ],
-        };
-    }, [aggregatedWeekly]);
+            tab: 'tracking',
+            title: `General · ${scopeLabel} (S${w0}-S${w1})`,
+        });
+    }, [dataset, kpis, matrixRows, selectedCr, w0, w1]);
 
-    const toggleDiscipline = (disc: string) => {
-        setSelectedDisciplines((prev) =>
-            prev.includes(disc)
-                ? prev.filter((d) => d !== disc)
-                : [...prev, disc],
-        );
+    const openProjectDetallado = (code: string, name: string) => {
+        onFocusCard({
+            id: `detallado-${code}`,
+            metadata: { title: `${code} · ${name}` },
+            mode: 'bar',
+            preview: { columns: {}, dimensions: [], metrics: [], rows: [] },
+            tab: 'detail',
+            title: `${code} · ${name}`,
+        });
     };
 
-    const currentCardPayload = (): OverviewCardItem => ({
-        exploreName:
-            dataset?.sourceExplores[0]?.exploreName ??
-            'analitica_avance_horas_semana',
-        id: `pbi-isp-${pbiView}`,
-        metadata: {
-            title: 'INFORME SEMANAL DE PRODUCCIÓN (ISP)',
-        },
-        mode: 'bar',
-        preview: buildSyntheticComboPreview(aggregatedWeekly),
-        tab: 'tracking',
-        title: 'INFORME SEMANAL DE PRODUCCIÓN (ISP)',
-    });
-
-    if (loadingExplores || (loadingData && !dataset)) {
-        return <EmptyStateLoader title="Cargando Informe Semanal ISP…" />;
-    }
-
-    if (exploresError || loadErr) {
-        const errMsg =
-            loadErr ??
-            (exploresError instanceof Error ? exploresError.message : 'Error');
-        return <InlineErrorState message={errMsg} />;
-    }
+    const activeProject = dataset?.projects.find((p) => p.code === selectedCr);
 
     return (
-        <div className={classes.root} data-testid="agent-bi-overview-board">
-            <div className={classes.pbiHeader}>
-                <div className={classes.pbiTitleBlock}>
-                    <Text className={classes.pbiTitle}>
-                        {locale === 'en'
-                            ? 'WEEKLY PRODUCTION REPORT (ISP)'
-                            : 'INFORME SEMANAL DE PRODUCCIÓN (ISP)'}
-                    </Text>
-                    <Text className={classes.pbiSubtitle}>
-                        {selectedWeek === 'ALL'
-                            ? `${dataset?.weeks.length ?? 0} semanas · Fuente: gold (ClickHouse)`
-                            : `Corte semana: ${selectedWeek}`}
-                    </Text>
-                </div>
-                <Group gap="xs" wrap="wrap">
-                    {(
-                        [
-                            ['inicio', 'Inicio'],
-                            ['sin_factor', 'AS sin factor'],
-                            ['pf_diario', 'AS PF Diario'],
-                            ['indicadores', 'AS Indicadores'],
-                        ] as const
-                    ).map(([key, label]) => (
-                        <Button
-                            key={key}
-                            size="compact-xs"
-                            variant={pbiView === key ? 'white' : 'subtle'}
-                            color={pbiView === key ? 'indigo' : 'gray'}
-                            onClick={() => setPbiView(key)}
-                        >
-                            {label}
-                        </Button>
-                    ))}
-                    <Button
-                        size="compact-xs"
-                        variant="light"
-                        color="cyan"
-                        leftSection={<IconFocus2 size={14} />}
-                        onClick={() => onFocusCard(currentCardPayload())}
-                    >
-                        Enfocar y explicar
-                    </Button>
-                    <Button
-                        size="compact-xs"
-                        variant="light"
-                        color="teal"
-                        leftSection={<IconPin size={14} />}
-                        onClick={() => onPinCard(currentCardPayload())}
-                    >
-                        Enviar al espacio
-                    </Button>
-                    <ActionIcon
-                        size="sm"
-                        variant="subtle"
-                        color="gray"
-                        aria-label="Actualizar"
-                        onClick={() => setRefreshTick((n) => n + 1)}
-                    >
-                        <IconRefresh size={14} />
-                    </ActionIcon>
-                </Group>
-            </div>
-
-            <div className={classes.slicerRow}>
-                <div className={classes.slicerCard}>
-                    <div className={classes.slicerLabel}>SEMANA</div>
-                    <Select
-                        size="xs"
-                        aria-label="Semana"
-                        value={selectedWeek}
-                        onChange={(v) => setSelectedWeek(v ?? 'ALL')}
-                        data={[
-                            { label: 'Todas', value: 'ALL' },
-                            ...(dataset?.weeks ?? []).map((w) => ({
-                                label: w,
-                                value: w,
-                            })),
-                        ]}
-                    />
-                </div>
-                <div className={classes.slicerCard}>
-                    <div className={classes.slicerLabel}>ÁREA</div>
-                    <Group gap={4} wrap="wrap">
-                        <button
-                            type="button"
-                            className={
-                                selectedArea === 'ALL'
-                                    ? classes.areaTileActive
-                                    : classes.areaTile
-                            }
-                            onClick={() => setSelectedArea('ALL')}
-                        >
-                            Todas
-                        </button>
-                        {(dataset?.areas ?? []).slice(0, 10).map((area) => (
-                            <button
-                                key={area}
-                                type="button"
-                                className={
-                                    selectedArea === area
-                                        ? classes.areaTileActive
-                                        : classes.areaTile
-                                }
-                                onClick={() =>
-                                    setSelectedArea((prev) =>
-                                        prev === area ? 'ALL' : area,
-                                    )
-                                }
-                            >
-                                {area}
-                            </button>
-                        ))}
-                    </Group>
-                </div>
-                <div className={classes.slicerCard}>
-                    <div className={classes.slicerLabel}>FRENTE</div>
-                    <Group gap={4} wrap="wrap">
-                        <button
-                            type="button"
-                            className={
-                                selectedFrente === 'ALL'
-                                    ? classes.frenteTileActive
-                                    : classes.frenteTile
-                            }
-                            onClick={() => setSelectedFrente('ALL')}
-                        >
-                            Todos
-                        </button>
-                        {(dataset?.frentes ?? []).map((fr) => (
-                            <button
-                                key={fr}
-                                type="button"
-                                className={
-                                    selectedFrente === fr
-                                        ? classes.frenteTileActive
-                                        : classes.frenteTile
-                                }
-                                onClick={() =>
-                                    setSelectedFrente((prev) =>
-                                        prev === fr ? 'ALL' : fr,
-                                    )
-                                }
-                            >
-                                {fr}
-                            </button>
-                        ))}
-                    </Group>
-                </div>
-            </div>
-
-            <div className={classes.mainSplit}>
-                <Stack gap="sm">
-                    <div className={classes.kpiGrid}>
-                        <div className={classes.kpiCard}>
-                            <div className={classes.kpiHeaderBlue}>
-                                HH Gan. Semanal
-                            </div>
-                            <div className={classes.kpiValue}>
-                                {formatCompactNumber(kpis.hhGanSem)}
-                            </div>
-                        </div>
-                        <div className={classes.kpiCard}>
-                            <div className={classes.kpiHeaderBlue}>
-                                HH Gast. Semanal
-                            </div>
-                            <div className={classes.kpiValue}>
-                                {formatCompactNumber(kpis.hhGastSem)}
-                            </div>
-                        </div>
-                        <div className={classes.kpiCard}>
-                            <div className={classes.kpiHeaderBlue}>
-                                PF Semanal
-                            </div>
-                            <div className={classes.kpiValue}>
-                                {formatDecimal(kpis.pfSem)}
-                            </div>
-                        </div>
-                        <div className={classes.kpiCard}>
-                            <div className={classes.kpiHeaderPurple}>
-                                HH Gan. Acumulado
-                            </div>
-                            <div className={classes.kpiValuePurple}>
-                                {formatCompactNumber(kpis.hhGanAcum)}
-                            </div>
-                        </div>
-                        <div className={classes.kpiCard}>
-                            <div className={classes.kpiHeaderPurple}>
-                                HH Gast. Acumulado
-                            </div>
-                            <div className={classes.kpiValuePurple}>
-                                {formatCompactNumber(kpis.hhGastAcum)}
-                            </div>
-                        </div>
-                        <div className={classes.kpiCard}>
-                            <div className={classes.kpiHeaderPurple}>
-                                PF Acumulado
-                            </div>
-                            <div className={classes.kpiValuePurple}>
-                                {formatDecimal(kpis.pfAcum)}
-                            </div>
-                        </div>
+        <div className={classes.shell} data-testid="agent-bi-overview-board">
+            <div className={classes.hero}>
+                <div className={classes.heroTop}>
+                    <div>
+                        <Text className={classes.heroTitle}>
+                            {activeProject
+                                ? `${activeProject.code} · ${activeProject.name}`
+                                : 'Vista portafolio · Seguimiento del parte diario de mano de obra'}
+                        </Text>
+                        <Text className={classes.heroSub}>
+                            Fuente en vivo: gold (ClickHouse) · Explore
+                            fct_tareo · {weeks.length} semanas ·{' '}
+                            {dataset?.projects.length ?? 0} proyecto(s)
+                        </Text>
                     </div>
+                    <Group gap="xs" wrap="wrap">
+                        <Select
+                            aria-label="Seleccionar CR"
+                            clearable
+                            data={(dataset?.projects ?? []).map((p) => ({
+                                value: p.code,
+                                label: `${p.code} · ${p.name}`,
+                            }))}
+                            placeholder="Portafolio (Todos los CR)"
+                            size="xs"
+                            value={selectedCr || null}
+                            onChange={(v) => setSelectedCr(v ?? '')}
+                        />
+                        <Button
+                            color="indigo"
+                            leftSection={<IconRefresh size={14} />}
+                            size="xs"
+                            variant="light"
+                            onClick={() => setRefreshTick((t) => t + 1)}
+                        >
+                            Actualizar
+                        </Button>
+                    </Group>
+                </div>
+            </div>
 
-                    <div className={classes.chartPanel}>
-                        <div className={classes.chartPanelBar}>
-                            <Text className={classes.chartPanelTitle}>
-                                PF: HH DIRECTAS + AFECTACIÓN CLIMA (
-                                {pbiView.toUpperCase()})
+            <Paper p="sm" radius="md" withBorder>
+                <Group gap="sm" justify="space-between" wrap="wrap">
+                    <Group gap="xs" wrap="wrap">
+                        <Text fw={700} size="xs">
+                            PERÍODO
+                        </Text>
+                        <Select
+                            data={weeks.map((w) => ({
+                                value: String(w),
+                                label: `S${w}`,
+                            }))}
+                            size="xs"
+                            value={String(w0)}
+                            onChange={(v) => v && setWeekFrom(Number(v))}
+                        />
+                        <Text c="dimmed" size="xs">
+                            hasta
+                        </Text>
+                        <Select
+                            data={weeks.map((w) => ({
+                                value: String(w),
+                                label: `S${w}`,
+                            }))}
+                            size="xs"
+                            value={String(w1)}
+                            onChange={(v) => v && setWeekTo(Number(v))}
+                        />
+                        <Button
+                            size="xs"
+                            variant="default"
+                            onClick={() => {
+                                if (weeks.length === 0) return;
+                                setWeekTo(weeks[weeks.length - 1]);
+                                setWeekFrom(
+                                    weeks[Math.max(0, weeks.length - 4)],
+                                );
+                            }}
+                        >
+                            Últimas 4
+                        </Button>
+                        <Button
+                            size="xs"
+                            variant="default"
+                            onClick={() => {
+                                if (weeks.length === 0) return;
+                                setWeekTo(weeks[weeks.length - 1]);
+                                setWeekFrom(
+                                    weeks[Math.max(0, weeks.length - 8)],
+                                );
+                            }}
+                        >
+                            Últimas 8
+                        </Button>
+                        <Button
+                            size="xs"
+                            variant="default"
+                            onClick={() => {
+                                if (weeks.length === 0) return;
+                                setWeekFrom(weeks[0]);
+                                setWeekTo(weeks[weeks.length - 1]);
+                            }}
+                        >
+                            Todo
+                        </Button>
+                    </Group>
+                    <Group gap="xs" wrap="wrap">
+                        <Select
+                            clearable
+                            data={(dataset?.disciplines ?? []).map((d) => ({
+                                value: d,
+                                label: d,
+                            }))}
+                            placeholder="Todas las disciplinas"
+                            size="xs"
+                            value={disciplineFilter || null}
+                            onChange={(v) => setDisciplineFilter(v ?? '')}
+                        />
+                        <Select
+                            clearable
+                            data={[
+                                { value: 'ok', label: 'Solo OK' },
+                                { value: 'alert', label: 'Con alertas' },
+                            ]}
+                            placeholder="Todas las filas"
+                            size="xs"
+                            value={statusFilter || null}
+                            onChange={(v) => setStatusFilter(v ?? '')}
+                        />
+                        <TextInput
+                            placeholder="Buscar CR o proyecto…"
+                            size="xs"
+                            value={searchCr}
+                            onChange={(e) => setSearchCr(e.currentTarget.value)}
+                        />
+                    </Group>
+                </Group>
+            </Paper>
+
+            {loadingData && !dataset ? (
+                <Paper p="xl" withBorder>
+                    <Group justify="center" gap="sm">
+                        <Loader size="sm" />
+                        <Text size="sm">
+                            Consultando datos reales de ClickHouse bi_gold...
+                        </Text>
+                    </Group>
+                </Paper>
+            ) : (
+                <>
+                    <SimpleGrid cols={{ base: 2, sm: 3, lg: 6 }} spacing="sm">
+                        <div className={classes.kpiCard}>
+                            <Text className={classes.kpiLabel}>
+                                HH EN EL RANGO
+                            </Text>
+                            <Text className={classes.kpiVal}>
+                                {fmtInt(kpis.hh)}
+                            </Text>
+                            <Text className={classes.kpiSub}>
+                                S{w0} – S{w1} · ClickHouse bi_gold
                             </Text>
                         </div>
-                        <EChartsReact
-                            option={comboChartOption}
-                            notMerge
-                            lazyUpdate
-                        />
-                    </div>
+                        <div className={classes.kpiCard}>
+                            <Text className={classes.kpiLabel}>
+                                PARTES DIARIOS
+                            </Text>
+                            <Text className={classes.kpiVal}>
+                                {fmtInt(kpis.partes)}
+                            </Text>
+                            <Text className={classes.kpiSub}>
+                                {kpis.nProjects} proyecto(s)
+                            </Text>
+                        </div>
+                        <div className={`${classes.kpiCard} ${classes.kpiOk}`}>
+                            <Text className={classes.kpiLabel}>PARTES OK</Text>
+                            <Text className={classes.kpiVal}>
+                                {fmtPct(kpis.okPct)}
+                            </Text>
+                            <Text className={classes.kpiSub}>
+                                {fmtInt(kpis.okCount)} sin observaciones
+                            </Text>
+                        </div>
+                        <div className={`${classes.kpiCard} ${classes.kpiBad}`}>
+                            <Text className={classes.kpiLabel}>
+                                PARTES PENDIENTES
+                            </Text>
+                            <Text className={classes.kpiVal}>
+                                {fmtInt(kpis.pendCount)}
+                            </Text>
+                            <Text className={classes.kpiSub}>
+                                sin partes registrados
+                            </Text>
+                        </div>
+                        <div
+                            className={`${classes.kpiCard} ${classes.kpiWarn}`}
+                        >
+                            <Text className={classes.kpiLabel}>
+                                PARTES A REVISAR
+                            </Text>
+                            <Text className={classes.kpiVal}>
+                                {fmtInt(kpis.revCount)}
+                            </Text>
+                            <Text className={classes.kpiSub}>
+                                con jornada &gt; 12 h/persona
+                            </Text>
+                        </div>
+                        <div className={classes.kpiCard}>
+                            <Text className={classes.kpiLabel}>
+                                PERSONAS POR PERÍODO
+                            </Text>
+                            <Text className={classes.kpiVal}>
+                                {fmtInt(kpis.avgPersonas)}
+                            </Text>
+                            <Text className={classes.kpiSub}>
+                                pico {fmtInt(kpis.peakPersonas)} trabajadores
+                            </Text>
+                        </div>
+                    </SimpleGrid>
 
-                    <div className={classes.matrixPanel}>
-                        <div className={classes.matrixTableWrap}>
+                    <Paper p="md" radius="md" withBorder>
+                        <Group justify="space-between" mb="sm" wrap="wrap">
+                            <div>
+                                <Text fw={700} size="md">
+                                    Cantidad de HH y de personas ·{' '}
+                                    {selectedCr || 'portafolio'}
+                                </Text>
+                                <Group gap="sm" mt={4} wrap="wrap">
+                                    {periodChartData.categories.map(
+                                        (cat, i) => (
+                                            <Group key={cat} gap={4}>
+                                                <Badge
+                                                    circle
+                                                    color={
+                                                        LEGEND_COLORS[
+                                                            i %
+                                                                LEGEND_COLORS.length
+                                                        ]
+                                                    }
+                                                    size="xs"
+                                                />
+                                                <Text c="dimmed" size="xs">
+                                                    {cat}
+                                                </Text>
+                                            </Group>
+                                        ),
+                                    )}
+                                </Group>
+                            </div>
+                            <Group gap="xs">
+                                <Text c="dimmed" fw={700} size="xs">
+                                    VER POR
+                                </Text>
+                                <SegmentedControl
+                                    data={[
+                                        {
+                                            label: 'Disciplina',
+                                            value: 'disciplina',
+                                        },
+                                        { label: 'Cargo', value: 'cargo' },
+                                        { label: 'Frente', value: 'frente' },
+                                    ]}
+                                    size="xs"
+                                    value={breakBy}
+                                    onChange={(v) =>
+                                        setBreakBy(v as GeneralBreakBy)
+                                    }
+                                />
+                            </Group>
+                        </Group>
+
+                        <SimpleGrid cols={{ base: 1, lg: 2 }} spacing="md">
+                            <Paper p="sm" radius="sm" withBorder>
+                                <Text fw={700} mb="xs" size="sm">
+                                    Cantidad de HH por semana
+                                </Text>
+                                <GeneralStackedBarChart
+                                    categories={periodChartData.categories}
+                                    labels={periodChartData.labels}
+                                    unitLabel="HH"
+                                    values={periodChartData.hhValues}
+                                />
+                            </Paper>
+                            <Paper p="sm" radius="sm" withBorder>
+                                <Text fw={700} mb="xs" size="sm">
+                                    Cantidad de personas por semana
+                                </Text>
+                                <GeneralStackedBarChart
+                                    categories={periodChartData.categories}
+                                    labels={periodChartData.labels}
+                                    unitLabel="pers."
+                                    values={periodChartData.perValues}
+                                />
+                            </Paper>
+                            <Paper p="sm" radius="sm" withBorder>
+                                <Text fw={700} size="sm">
+                                    Personas-día por horas trabajadas al día
+                                </Text>
+                                <Text c="dimmed" mb="xs" size="xs">
+                                    {fmtInt(bucketChartData.totalPersDia)}{' '}
+                                    personas-día en el rango ·{' '}
+                                    {fmtInt(bucketChartData.over12Pers)} sobre
+                                    12 h ({fmtPct(bucketChartData.over12Pct)})
+                                </Text>
+                                <GeneralStackedBarChart
+                                    categories={bucketChartData.categories}
+                                    labels={BUCKETS}
+                                    unitLabel="pers.-día"
+                                    values={bucketChartData.persValues}
+                                />
+                            </Paper>
+                            <Paper p="sm" radius="sm" withBorder>
+                                <Text fw={700} size="sm">
+                                    HH por horas trabajadas al día
+                                </Text>
+                                <Text c="dimmed" mb="xs" size="xs">
+                                    Rangos por persona y día: menos de 8 h, 8 a
+                                    10 h, 10 a 12 h y más de 12 h.
+                                </Text>
+                                <GeneralStackedBarChart
+                                    categories={bucketChartData.categories}
+                                    labels={BUCKETS}
+                                    unitLabel="HH"
+                                    values={bucketChartData.hhValues}
+                                />
+                            </Paper>
+                        </SimpleGrid>
+                    </Paper>
+
+                    <Paper p="md" radius="md" withBorder>
+                        <Group justify="space-between" mb="sm" wrap="wrap">
+                            <Text fw={700} size="md">
+                                Reporte de seguimiento del parte diario por
+                                proyecto
+                            </Text>
+                            <Group gap="sm">
+                                <Badge color="red" size="xs" variant="dot">
+                                    Pendiente
+                                </Badge>
+                                <Badge color="yellow" size="xs" variant="dot">
+                                    Revisar
+                                </Badge>
+                                <Badge color="green" size="xs" variant="dot">
+                                    OK
+                                </Badge>
+                                <Text c="dimmed" size="xs">
+                                    Clic en el CR: ir a Detallado
+                                </Text>
+                            </Group>
+                        </Group>
+                        <div className={classes.scrollTable}>
                             <Table
-                                striped
-                                highlightOnHover
-                                withTableBorder
-                                withColumnBorders
                                 fz="xs"
+                                highlightOnHover
+                                striped
+                                withTableBorder
                             >
                                 <Table.Thead>
-                                    <Table.Tr
-                                        className={classes.matrixHeaderRow}
-                                    >
-                                        <Table.Th>
-                                            Área / Disciplina / Commoditie
-                                        </Table.Th>
-                                        <Table.Th>Cant. Físico Sem.</Table.Th>
-                                        <Table.Th>HH Gastadas Semana</Table.Th>
-                                        <Table.Th>HH Ganadas Semana</Table.Th>
-                                        <Table.Th>PF Semana</Table.Th>
-                                        <Table.Th>MOD Sem.</Table.Th>
-                                        <Table.Th>
-                                            HH Gastadas Acumulado
-                                        </Table.Th>
-                                        <Table.Th>
-                                            HH Ganadas Acumulado
-                                        </Table.Th>
-                                        <Table.Th>PF Acum.</Table.Th>
+                                    <Table.Tr>
+                                        <Table.Th>CR / Proyecto</Table.Th>
+                                        {visibleWeeks.map((w) => (
+                                            <Table.Th key={w} ta="right">
+                                                S{w}
+                                            </Table.Th>
+                                        ))}
+                                        <Table.Th ta="right">Total</Table.Th>
                                     </Table.Tr>
                                 </Table.Thead>
                                 <Table.Tbody>
-                                    {groupedMatrix.map((grp) => {
-                                        const isOpen = Boolean(
-                                            expandedAreas[grp.area],
-                                        );
-                                        return (
-                                            <>
-                                                <Table.Tr
-                                                    key={grp.area}
-                                                    className={
-                                                        classes.matrixParentRow
+                                    {matrixRows.map((row) => (
+                                        <Table.Tr key={row.code}>
+                                            <Table.Td>
+                                                <Button
+                                                    p={0}
+                                                    size="xs"
+                                                    variant="subtle"
+                                                    onClick={() =>
+                                                        openProjectDetallado(
+                                                            row.code,
+                                                            row.name,
+                                                        )
                                                     }
                                                 >
-                                                    <Table.Td>
-                                                        <Button
-                                                            size="compact-xs"
-                                                            variant="subtle"
-                                                            color="dark"
-                                                            leftSection={
-                                                                isOpen ? (
-                                                                    <IconChevronDown
-                                                                        size={
-                                                                            12
-                                                                        }
-                                                                    />
-                                                                ) : (
-                                                                    <IconChevronRight
-                                                                        size={
-                                                                            12
-                                                                        }
-                                                                    />
-                                                                )
-                                                            }
-                                                            onClick={() =>
-                                                                setExpandedAreas(
-                                                                    (prev) => ({
-                                                                        ...prev,
-                                                                        [grp.area]:
-                                                                            !prev[
-                                                                                grp
-                                                                                    .area
-                                                                            ],
-                                                                    }),
-                                                                )
-                                                            }
-                                                        >
-                                                            {grp.area}
-                                                        </Button>
-                                                    </Table.Td>
-                                                    <Table.Td>
-                                                        {formatCompactNumber(
-                                                            grp.cantFisicoSem,
-                                                        )}
-                                                    </Table.Td>
-                                                    <Table.Td>
-                                                        {formatCompactNumber(
-                                                            grp.hhGastadasSem,
-                                                        )}
-                                                    </Table.Td>
-                                                    <Table.Td>
-                                                        {formatCompactNumber(
-                                                            grp.hhGanadasSem,
-                                                        )}
-                                                    </Table.Td>
-                                                    <Table.Td>
-                                                        <span
-                                                            className={pfDotClass(
-                                                                grp.pfSem,
-                                                            )}
-                                                        />
-                                                        {formatDecimal(
-                                                            grp.pfSem,
-                                                        )}
-                                                    </Table.Td>
-                                                    <Table.Td>
-                                                        {grp.modSem}
-                                                    </Table.Td>
-                                                    <Table.Td>
-                                                        {formatCompactNumber(
-                                                            grp.hhGastadasAcum,
-                                                        )}
-                                                    </Table.Td>
-                                                    <Table.Td>
-                                                        {formatCompactNumber(
-                                                            grp.hhGanadasAcum,
-                                                        )}
-                                                    </Table.Td>
-                                                    <Table.Td>
-                                                        <span
-                                                            className={pfDotClass(
-                                                                grp.pfAcum,
-                                                            )}
-                                                        />
-                                                        {formatDecimal(
-                                                            grp.pfAcum,
-                                                        )}
-                                                    </Table.Td>
-                                                </Table.Tr>
-                                                {isOpen &&
-                                                    grp.children.map((ch) => (
-                                                        <Table.Tr key={ch.id}>
-                                                            <Table.Td pl="xl">
-                                                                {ch.disciplina}{' '}
-                                                                ·{' '}
-                                                                {ch.commoditie}
-                                                            </Table.Td>
-                                                            <Table.Td>
-                                                                {formatCompactNumber(
-                                                                    ch.cantFisicoSem,
-                                                                )}
-                                                            </Table.Td>
-                                                            <Table.Td>
-                                                                {formatCompactNumber(
-                                                                    ch.hhGastadasSem,
-                                                                )}
-                                                            </Table.Td>
-                                                            <Table.Td>
-                                                                {formatCompactNumber(
-                                                                    ch.hhGanadasSem,
-                                                                )}
-                                                            </Table.Td>
-                                                            <Table.Td>
-                                                                <span
-                                                                    className={pfDotClass(
-                                                                        ch.pfSem,
+                                                    {row.code} · {row.name}
+                                                </Button>
+                                            </Table.Td>
+                                            {visibleWeeks.map((w) => {
+                                                const cell = row.cells.get(w);
+                                                return (
+                                                    <Table.Td
+                                                        key={w}
+                                                        ta="right"
+                                                    >
+                                                        {cell ? (
+                                                            <Group
+                                                                gap={4}
+                                                                justify="flex-end"
+                                                                wrap="nowrap"
+                                                            >
+                                                                <Badge
+                                                                    color={
+                                                                        cell.status ===
+                                                                        'OK'
+                                                                            ? 'green'
+                                                                            : cell.status ===
+                                                                                'Revisar'
+                                                                              ? 'yellow'
+                                                                              : 'red'
+                                                                    }
+                                                                    size="xs"
+                                                                    variant="dot"
+                                                                >
+                                                                    {fmtInt(
+                                                                        cell.horas,
                                                                     )}
-                                                                />
-                                                                {formatDecimal(
-                                                                    ch.pfSem,
-                                                                )}
-                                                            </Table.Td>
-                                                            <Table.Td>
-                                                                {ch.modSem}
-                                                            </Table.Td>
-                                                            <Table.Td>
-                                                                {formatCompactNumber(
-                                                                    ch.hhGastadasAcum,
-                                                                )}
-                                                            </Table.Td>
-                                                            <Table.Td>
-                                                                {formatCompactNumber(
-                                                                    ch.hhGanadasAcum,
-                                                                )}
-                                                            </Table.Td>
-                                                            <Table.Td>
-                                                                <span
-                                                                    className={pfDotClass(
-                                                                        ch.pfAcum,
-                                                                    )}
-                                                                />
-                                                                {formatDecimal(
-                                                                    ch.pfAcum,
-                                                                )}
-                                                            </Table.Td>
-                                                        </Table.Tr>
-                                                    ))}
-                                            </>
-                                        );
-                                    })}
-                                    <Table.Tr
-                                        className={classes.matrixTotalRow}
-                                    >
-                                        <Table.Td>Total</Table.Td>
-                                        <Table.Td>—</Table.Td>
-                                        <Table.Td>
-                                            {formatCompactNumber(
-                                                groupedMatrix.reduce(
-                                                    (s, g) =>
-                                                        s + g.hhGastadasSem,
-                                                    0,
-                                                ),
-                                            )}
-                                        </Table.Td>
-                                        <Table.Td>
-                                            {formatCompactNumber(
-                                                groupedMatrix.reduce(
-                                                    (s, g) =>
-                                                        s + g.hhGanadasSem,
-                                                    0,
-                                                ),
-                                            )}
-                                        </Table.Td>
-                                        <Table.Td>
-                                            {formatDecimal(kpis.pfSem)}
-                                        </Table.Td>
-                                        <Table.Td>
-                                            {groupedMatrix.reduce(
-                                                (s, g) => s + g.modSem,
+                                                                </Badge>
+                                                            </Group>
+                                                        ) : (
+                                                            '—'
+                                                        )}
+                                                    </Table.Td>
+                                                );
+                                            })}
+                                            <Table.Td fw={700} ta="right">
+                                                {fmtInt(row.totalHoras)}
+                                            </Table.Td>
+                                        </Table.Tr>
+                                    ))}
+                                    <Table.Tr>
+                                        <Table.Td fw={700}>Total HH</Table.Td>
+                                        {visibleWeeks.map((w) => {
+                                            const colSum = matrixRows.reduce(
+                                                (s, r) =>
+                                                    s +
+                                                    (r.cells.get(w)?.horas ??
+                                                        0),
                                                 0,
-                                            )}
-                                        </Table.Td>
-                                        <Table.Td>
-                                            {formatCompactNumber(
-                                                groupedMatrix.reduce(
-                                                    (s, g) =>
-                                                        s + g.hhGastadasAcum,
-                                                    0,
-                                                ),
-                                            )}
-                                        </Table.Td>
-                                        <Table.Td>
-                                            {formatCompactNumber(
-                                                groupedMatrix.reduce(
-                                                    (s, g) =>
-                                                        s + g.hhGanadasAcum,
-                                                    0,
-                                                ),
-                                            )}
-                                        </Table.Td>
-                                        <Table.Td>
-                                            {formatDecimal(kpis.pfAcum)}
+                                            );
+                                            return (
+                                                <Table.Td
+                                                    key={w}
+                                                    fw={700}
+                                                    ta="right"
+                                                >
+                                                    {fmtInt(colSum)}
+                                                </Table.Td>
+                                            );
+                                        })}
+                                        <Table.Td fw={700} ta="right">
+                                            {fmtInt(kpis.hh)}
                                         </Table.Td>
                                     </Table.Tr>
                                 </Table.Tbody>
                             </Table>
                         </div>
-                    </div>
-                </Stack>
+                    </Paper>
 
-                <div className={classes.disciplinePanel}>
-                    <Group justify="space-between" mb="xs">
-                        <Text className={classes.slicerLabel}>DISCIPLINA</Text>
-                        {selectedDisciplines.length > 0 ? (
-                            <Button
-                                size="compact-xs"
-                                variant="subtle"
-                                onClick={() => setSelectedDisciplines([])}
-                            >
-                                Todas
-                            </Button>
-                        ) : null}
-                    </Group>
-                    <Stack gap={6}>
-                        {(dataset?.disciplinas ?? []).map((disc) => (
-                            <Checkbox
-                                key={disc}
-                                size="xs"
-                                label={disc}
-                                checked={selectedDisciplines.includes(disc)}
-                                onChange={() => toggleDiscipline(disc)}
-                            />
-                        ))}
-                    </Stack>
-                </div>
-            </div>
+                    <Paper radius="md" withBorder>
+                        <Accordion>
+                            <Accordion.Item value="semaforo">
+                                <Accordion.Control>
+                                    <Text fw={600} size="sm">
+                                        ¿Cómo se calcula el semáforo? (propuesta
+                                        estándar, valores configurables por
+                                        proyecto)
+                                    </Text>
+                                </Accordion.Control>
+                                <Accordion.Panel>
+                                    <Stack gap={4}>
+                                        <Text size="xs">
+                                            • <strong>OK (verde)</strong>:
+                                            partes diarios registrados sin
+                                            jornadas atípicas (&le; 12 h
+                                            promedio por trabajador).
+                                        </Text>
+                                        <Text size="xs">
+                                            • <strong>Revisar (ámbar)</strong>:
+                                            promedio mayor a 12 h por trabajador
+                                            o cuadrillas con alerta sobre el
+                                            umbral configurado.
+                                        </Text>
+                                        <Text size="xs">
+                                            • <strong>Pendiente (rojo)</strong>:
+                                            período sin partes registrados para
+                                            el proyecto.
+                                        </Text>
+                                    </Stack>
+                                </Accordion.Panel>
+                            </Accordion.Item>
+                        </Accordion>
+                    </Paper>
+                </>
+            )}
         </div>
     );
 };

@@ -38,6 +38,7 @@ import AgentBiMetricBuilderModal from '../components/AgentBiMetricBuilderModal';
 import AgentBiOverviewBoard, {
     type OverviewCardItem,
 } from '../components/AgentBiOverviewBoard';
+import { AgentBiPersonalizadoView } from '../components/AgentBiPersonalizadoView';
 import {
     deriveChartTitle,
     parseAgentBiQueryPreview,
@@ -167,8 +168,12 @@ const loadSavedSchemas = (
 
 const AgentBiWorkspacePage: FC<Props> = ({ dashboardContext = null }) => {
     const { projectUuid = '' } = useParams();
-    const { goldProjectUuid, isLoading: loadingGold } =
-        useGoldProjectUuid(projectUuid);
+    const {
+        explores: goldExplores,
+        goldProjectUuid,
+        hasGold,
+        isLoading: loadingGold,
+    } = useGoldProjectUuid(projectUuid);
     const activeProjectUuid = loadingGold ? '' : goldProjectUuid;
     const { locale, setLocale, t } = useAgentBiLocale();
     const {
@@ -479,11 +484,18 @@ const AgentBiWorkspacePage: FC<Props> = ({ dashboardContext = null }) => {
         }
     };
 
-    const handleSend = async () => {
-        if (activeThread === null || draft.trim().length === 0 || streaming) {
+    const sendPromptText = async (rawText: string) => {
+        const text = rawText.trim();
+        if (text.length === 0 || streaming || !goldProjectUuid) {
             return;
         }
-        const text = draft.trim();
+        let targetThread = activeThread;
+        if (targetThread === null) {
+            const created = await create(text.slice(0, 60));
+            targetThread = created.threadUuid;
+            setSelectedThread(targetThread);
+            setLines([]);
+        }
         const pinnedContext = dashboardContext?.dashboardSlug
             ? {
                   kind: 'dashboard' as const,
@@ -517,7 +529,6 @@ const AgentBiWorkspacePage: FC<Props> = ({ dashboardContext = null }) => {
                       locale,
                   },
               };
-        setDraft('');
         setStreaming(true);
         turnHasArtifactRef.current = false;
         appendLine('user', text);
@@ -525,7 +536,7 @@ const AgentBiWorkspacePage: FC<Props> = ({ dashboardContext = null }) => {
             await streamThreadTurn(
                 {
                     projectUuid: goldProjectUuid,
-                    threadUuid: activeThread,
+                    threadUuid: targetThread,
                     userText: text,
                     ...context,
                 },
@@ -534,6 +545,15 @@ const AgentBiWorkspacePage: FC<Props> = ({ dashboardContext = null }) => {
         } finally {
             setStreaming(false);
         }
+    };
+
+    const handleSend = async () => {
+        if (activeThread === null || draft.trim().length === 0 || streaming) {
+            return;
+        }
+        const text = draft.trim();
+        setDraft('');
+        await sendPromptText(text);
     };
 
     const handleDecide = async (decision: 'approved' | 'rejected') => {
@@ -808,6 +828,43 @@ const AgentBiWorkspacePage: FC<Props> = ({ dashboardContext = null }) => {
                             void handleExplainCard(card, followUp)
                         }
                         projectUuid={projectUuid}
+                    />
+                </Stack>
+            ) : hasGold ? (
+                <Stack p="md" className={classes.canvas}>
+                    <AgentBiPersonalizadoView
+                        explores={goldExplores}
+                        externalPreview={
+                            [...lines]
+                                .reverse()
+                                .find(
+                                    (
+                                        line,
+                                    ): line is Extract<
+                                        ChatLine,
+                                        { kind: 'query-artifact' }
+                                    > => line.kind === 'query-artifact',
+                                )?.preview ?? null
+                        }
+                        goldProjectUuid={goldProjectUuid}
+                        lastAssistantText={
+                            [...lines]
+                                .reverse()
+                                .find(
+                                    (
+                                        line,
+                                    ): line is Extract<
+                                        ChatLine,
+                                        { kind: 'message' }
+                                    > =>
+                                        line.kind === 'message' &&
+                                        line.role === 'assistant',
+                                )?.text ?? null
+                        }
+                        onSendNaturalQuery={(prompt) => {
+                            void sendPromptText(prompt);
+                        }}
+                        streaming={streaming}
                     />
                 </Stack>
             ) : (
