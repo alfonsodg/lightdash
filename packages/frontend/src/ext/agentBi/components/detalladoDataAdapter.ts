@@ -194,14 +194,14 @@ export async function loadDetalladoGoldDataset(
                 explore,
                 [f.proyectoCode, f.disciplina, f.cuadrilla],
                 [f.totalHoras, f.empleadosCount, f.partesCount],
-                120,
+                1000,
             ),
             runConfiguredQuery(
                 projectUuid,
                 explore,
                 [f.proyectoCode, f.semana, f.categoriaObrero, f.faseFinal],
                 [f.totalHoras],
-                200,
+                2500,
             ),
             runConfiguredQuery(
                 projectUuid,
@@ -214,7 +214,7 @@ export async function loadDetalladoGoldDataset(
                     f.faseFinal,
                 ],
                 [f.totalHoras],
-                200,
+                2500,
             ),
         ]);
 

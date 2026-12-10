@@ -138,28 +138,28 @@ export async function loadGeneralGoldDataset(
                 explore,
                 [f.semana, f.disciplina],
                 [f.totalHoras, f.empleadosCount],
-                200,
+                2500,
             ),
             runGoldQuery(
                 projectUuid,
                 explore,
                 [f.semana, f.categoriaObrero],
                 [f.totalHoras, f.empleadosCount],
-                200,
+                2500,
             ),
             runGoldQuery(
                 projectUuid,
                 explore,
                 [f.semana, f.frente],
                 [f.totalHoras, f.empleadosCount],
-                200,
+                2500,
             ),
             runGoldQuery(
                 projectUuid,
                 explore,
                 ['fct_tareo_cantidad_horas', f.disciplina],
                 [f.totalHoras, 'fct_tareo_registros_count'],
-                200,
+                2500,
             ),
         ]);
 

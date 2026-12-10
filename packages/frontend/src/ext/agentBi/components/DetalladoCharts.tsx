@@ -249,21 +249,27 @@ export const ObrerasWaterfallChart: FC<{
                         return `<strong>${visible.name}</strong><br/>${fmtInt(visible.value)} HH / sem`;
                     },
                 },
-                grid: { left: 54, right: 16, top: 24, bottom: 48 },
+                grid: { left: 165, right: 70, top: 12, bottom: 26 },
                 xAxis: {
-                    type: 'category',
-                    data: labels,
-                    axisLine: { lineStyle: { color: '#cbd5e1' } },
-                    axisTick: { show: false },
-                    axisLabel: { fontSize: 10, rotate: 14, color: '#334155' },
-                },
-                yAxis: {
                     type: 'value',
                     splitLine: DASHED_SPLIT_LINE,
                     axisLabel: {
                         fontSize: 10,
                         color: '#64748b',
-                        formatter: (v: number) => fmtCompact(v),
+                        formatter: (v: number) => fmtInt(v),
+                    },
+                },
+                yAxis: {
+                    type: 'category',
+                    inverse: true,
+                    data: labels,
+                    axisLine: { show: false },
+                    axisTick: { show: false },
+                    axisLabel: {
+                        fontSize: 11,
+                        color: '#334155',
+                        width: 155,
+                        overflow: 'truncate',
                     },
                 },
                 series: [
@@ -280,13 +286,18 @@ export const ObrerasWaterfallChart: FC<{
                     {
                         type: 'bar',
                         stack: 'wf',
-                        barMaxWidth: 42,
+                        barMaxWidth: 22,
                         label: {
                             show: true,
-                            position: 'top',
-                            formatter: (p: { value: number }) =>
-                                fmtCompact(p.value),
-                            fontSize: 10,
+                            position: 'right',
+                            formatter: (p: {
+                                dataIndex: number;
+                                value: number;
+                            }) =>
+                                steps[p.dataIndex]?.isTotal
+                                    ? fmtInt(p.value)
+                                    : `-${fmtInt(p.value)}`,
+                            fontSize: 11,
                             fontWeight: 600,
                             color: '#1e293b',
                         },
@@ -394,7 +405,14 @@ export const ObrerasStackedBarChart: FC<{ weeks: DetalladoWeekObreras[] }> = ({
                 ...BASE_TOOLTIP,
                 valueFormatter: (val: number) => `${fmtInt(val)} HH`,
             },
-            legend: { top: 0, textStyle: { fontSize: 10, color: '#334155' } },
+            legend: {
+                top: 0,
+                left: 0,
+                icon: 'rect',
+                itemWidth: 10,
+                itemHeight: 10,
+                textStyle: { fontSize: 11, color: '#334155' },
+            },
             grid: { left: 54, right: 16, top: 38, bottom: 28 },
             xAxis: {
                 type: 'category',
@@ -474,7 +492,14 @@ export const RefaseoComboChart: FC<{
     <EChartsReact
         option={{
             tooltip: { ...BASE_TOOLTIP },
-            legend: { top: 0, textStyle: { fontSize: 10, color: '#334155' } },
+            legend: {
+                top: 0,
+                left: 0,
+                icon: 'rect',
+                itemWidth: 10,
+                itemHeight: 10,
+                textStyle: { fontSize: 11, color: '#334155' },
+            },
             grid: { left: 52, right: 48, top: 40, bottom: 28 },
             xAxis: {
                 type: 'category',
@@ -548,12 +573,7 @@ export const RefaseoComboChart: FC<{
                     lineStyle: { width: 2.5, color: '#0f172a' },
                     itemStyle: { color: '#0f172a' },
                     label: {
-                        show: true,
-                        position: 'top',
-                        fontSize: 10,
-                        color: '#0f172a',
-                        formatter: (p: { value: number }) =>
-                            p.value > 0 ? `${p.value}%` : '',
+                        show: false,
                     },
                     markLine: {
                         symbol: 'none',

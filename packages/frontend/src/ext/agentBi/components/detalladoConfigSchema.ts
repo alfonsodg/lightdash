@@ -43,7 +43,7 @@ export const DEFAULT_DETALLADO_GOLD_CONFIG: DetalladoGoldConfig = {
         proyectoCode: 'dim_proyecto_proyecto_bk',
         proyectoName: 'dim_proyecto_descripcion_proyecto',
         semana: 'dim_periodo_numero_semana',
-        disciplina: 'dim_disciplina_descripcion_disciplina',
+        disciplina: 'dim_cuadrilla_codigo_disciplina',
         cuadrilla: 'dim_cuadrilla_descripcion_cuadrilla',
         categoriaObrero: 'dim_categoria_obrero_descripcion_categoria_obrero',
         faseOrigen: 'dim_fase_origen_descripcion_fase',
@@ -61,11 +61,11 @@ export const DEFAULT_DETALLADO_GOLD_CONFIG: DetalladoGoldConfig = {
     },
     classification: {
         indirectosKeywords:
-            'indirect,soporte,supervis,seguridad,calidad,topograf,jefe',
+            'indirect,soporte,supervis,seguridad,calidad,topograf,jefe,gastos generales,administrac',
         campamentoKeywords: 'campamento,alojamiento,comedor',
         adicionalKeywords: 'adicional,retrabajo',
-        standByKeywords: 'stand by,standby,parada,espera',
-        otrosKeywords: 'no es obrero,preoper,otros',
+        standByKeywords: 'stand by,standby,parada,espera,paralizacion',
+        otrosKeywords: 'no es obrero,preoper,otros,sin clasificar,preliminar',
     },
 };
 
