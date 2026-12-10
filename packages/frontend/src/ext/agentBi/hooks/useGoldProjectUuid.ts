@@ -55,23 +55,26 @@ export const useGoldProjectUuid = (
     const [orgProjects, setOrgProjects] = useState<OrgProjectSummary[]>(
         () => orgProjectsCache ?? [],
     );
-    const [loadingOrg, setLoadingOrg] = useState(false);
+    const [orgLookupDone, setOrgLookupDone] = useState(
+        () => orgProjectsCache !== null,
+    );
 
     useEffect(() => {
-        if (!needsLookup || orgProjectsCache) return;
+        if (!needsLookup || orgProjectsCache !== null) return;
         let cancelled = false;
-        setLoadingOrg(true);
         void fetchOrgProjectsOnce()
             .then((list) => {
                 if (!cancelled) setOrgProjects(list);
             })
             .finally(() => {
-                if (!cancelled) setLoadingOrg(false);
+                if (!cancelled) setOrgLookupDone(true);
             });
         return () => {
             cancelled = true;
         };
     }, [needsLookup]);
+
+    const waitingForOrgLookup = needsLookup && !orgLookupDone;
 
     const resolvedProjectUuid = useMemo(() => {
         if (overrideProjectUuid?.trim()) return overrideProjectUuid.trim();
@@ -83,20 +86,24 @@ export const useGoldProjectUuid = (
     }, [currentHasGold, orgProjects, overrideProjectUuid, projectUuid]);
 
     const { data: resolvedExplores, isLoading: loadingResolved } =
-        useProjectExplores(resolvedProjectUuid);
+        useProjectExplores(waitingForOrgLookup ? '' : resolvedProjectUuid);
 
     const hasGold = useMemo(
         () => (resolvedExplores ?? []).some((e) => /^fct_tareo$/i.test(e.name)),
         [resolvedExplores],
     );
 
+    const isResolving =
+        loadingCurrent ||
+        waitingForOrgLookup ||
+        (resolvedProjectUuid !== projectUuid && loadingResolved);
+
     return {
-        explores: resolvedExplores ?? currentExplores ?? [],
-        goldProjectUuid: resolvedProjectUuid,
+        explores: isResolving
+            ? []
+            : (resolvedExplores ?? currentExplores ?? []),
+        goldProjectUuid: isResolving ? '' : resolvedProjectUuid,
         hasGold,
-        isLoading:
-            loadingCurrent ||
-            (needsLookup && loadingOrg) ||
-            (resolvedProjectUuid !== projectUuid && loadingResolved),
+        isLoading: isResolving,
     };
 };
