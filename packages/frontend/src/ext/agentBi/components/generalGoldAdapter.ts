@@ -1,8 +1,5 @@
-import { fetchMetricPreview } from '../api';
-import {
-    parseAgentBiQueryPreview,
-    type AgentBiExploreSummary,
-} from './agentBiQueryArtifact';
+import { fetchMetricPreview, type AgentBiExploreSummary } from '../api';
+import { parseAgentBiQueryPreview } from './agentBiQueryArtifact';
 import {
     DEFAULT_DETALLADO_GOLD_CONFIG,
     type DetalladoGoldConfig,
