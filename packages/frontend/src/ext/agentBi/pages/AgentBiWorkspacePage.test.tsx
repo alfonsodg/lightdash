@@ -329,7 +329,7 @@ describe('AgentBiWorkspacePage', () => {
             screen.getByTestId('agent-bi-overview-board'),
         ).toBeInTheDocument();
         expect(
-            screen.getByText('INFORME SEMANAL DE PRODUCCIÓN (ISP)'),
+            screen.getByText('KPIs generales · Mano de obra'),
         ).toBeInTheDocument();
 
         fireEvent.click(screen.getByText('Detallado'));

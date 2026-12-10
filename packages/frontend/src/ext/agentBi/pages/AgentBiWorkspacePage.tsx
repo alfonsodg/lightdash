@@ -486,11 +486,14 @@ const AgentBiWorkspacePage: FC<Props> = ({ dashboardContext = null }) => {
 
     const sendPromptText = async (rawText: string) => {
         const text = rawText.trim();
-        if (text.length === 0 || streaming || !goldProjectUuid) {
+        if (text.length === 0 || streaming) {
             return;
         }
         let targetThread = activeThread;
         if (targetThread === null) {
+            if (!goldProjectUuid) {
+                return;
+            }
             const created = await create(text.slice(0, 60));
             targetThread = created.threadUuid;
             setSelectedThread(targetThread);
