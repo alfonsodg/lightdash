@@ -164,7 +164,7 @@ const buildOrchestratorPromptAndContext = (
                   name: t.name,
                   parameters: t.inputSchema,
               })),
-          )}\nLightdash query rules:\n- For run_metric_query dimensions/metrics/sorts, ALWAYS use underscore fieldId "<tableName>_<fieldName>" (e.g. "tareo_parte_diario_det_total_horas"), NEVER dot notation ("table.field").\n- Pick an exploreName whose tables list includes ALL tables referenced in dimensions and metrics.\nRespond ONLY with valid JSON: either {"tool_call":{"name":"<tool>","arguments":{...}}} or {"final_answer":"<markdown_response>"}.`
+          )}\nLightdash query rules:\n- For run_metric_query dimensions/metrics/sorts, ALWAYS use underscore fieldId "<tableName>_<fieldName>" (e.g. "fct_tareo_total_horas", "fct_tareo_empleados_count", "dim_cuadrilla_descripcion_cuadrilla", "dim_cuadrilla_codigo_disciplina"), NEVER dot notation ("table.field").\n- Each joined dimension table uses its OWN table prefix (use "dim_cuadrilla_descripcion_cuadrilla", NOT "fct_tareo_descripcion_cuadrilla").\n- Pick an exploreName whose tables list includes ALL tables referenced in dimensions and metrics.\nRespond ONLY with valid JSON: either {"tool_call":{"name":"<tool>","arguments":{...}}} or {"final_answer":"<markdown_response>"}.`
         : '';
 
     const lastMsg = messages.at(-1);

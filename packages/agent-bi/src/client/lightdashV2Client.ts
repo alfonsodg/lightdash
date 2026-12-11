@@ -269,13 +269,99 @@ export const createLightdashV2Client = (
     return {
         executeMetricQuery: async (projectUuid, query, extra) => {
             assertNonEmpty(query.exploreName, 'explore name');
-            const body: Record<string, unknown> = { query };
-            if (extra?.limit !== undefined) {
-                body.limit = extra.limit;
+            const buildBody = (q: typeof query): Record<string, unknown> => {
+                const b: Record<string, unknown> = { query: q };
+                if (extra?.limit !== undefined) {
+                    b.limit = extra.limit;
+                }
+                return b;
+            };
+            try {
+                return parseExecuteResult(
+                    await postExecute(
+                        projectUuid,
+                        '/query/metric-query',
+                        buildBody(query),
+                    ),
+                );
+            } catch (err) {
+                if (
+                    !(err instanceof LightdashV2ClientError) ||
+                    err.kind !== 'bad_request'
+                ) {
+                    throw err;
+                }
+                const exploreRes = await requestJson(
+                    config,
+                    'GET',
+                    `/api/v1/projects/${encodeURIComponent(projectUuid)}/explores/${encodeURIComponent(query.exploreName)}`,
+                    undefined,
+                    undefined,
+                    undefined,
+                );
+                if (exploreRes.status < 200 || exploreRes.status >= 300) {
+                    throw err;
+                }
+                const tables = (
+                    (
+                        exploreRes.json as {
+                            results?: {
+                                tables?: Record<
+                                    string,
+                                    {
+                                        dimensions?: Record<string, unknown>;
+                                        metrics?: Record<string, unknown>;
+                                    }
+                                >;
+                            };
+                        }
+                    )?.results?.tables ?? {}
+                );
+                const validIds: string[] = [];
+                for (const [tName, tbl] of Object.entries(tables)) {
+                    for (const f of Object.keys(tbl.dimensions ?? {})) {
+                        validIds.push(`${tName}_${f}`);
+                    }
+                    for (const f of Object.keys(tbl.metrics ?? {})) {
+                        validIds.push(`${tName}_${f}`);
+                    }
+                }
+                const validSet = new Set(validIds);
+                const prefix = `${query.exploreName}_`;
+                const fixId = (id: string): string => {
+                    if (validSet.has(id)) return id;
+                    const suffix = id.startsWith(prefix)
+                        ? `_${id.slice(prefix.length)}`
+                        : `_${id}`;
+                    return validIds.find((v) => v.endsWith(suffix)) ?? id;
+                };
+                const fixedDims = (query.dimensions ?? []).map(fixId);
+                const fixedMetrics = (query.metrics ?? []).map(fixId);
+                const fixedSorts = (query.sorts ?? []).map((s) => ({
+                    ...s,
+                    fieldId: fixId(s.fieldId),
+                }));
+                const changed =
+                    fixedDims.some((d, i) => d !== query.dimensions?.[i]) ||
+                    fixedMetrics.some((m, i) => m !== query.metrics?.[i]) ||
+                    fixedSorts.some((s, i) => s.fieldId !== query.sorts?.[i]?.fieldId);
+                if (!changed) {
+                    throw err;
+                }
+                const fixedQuery: typeof query = {
+                    ...query,
+                    dimensions: fixedDims,
+                    metrics: fixedMetrics,
+                    sorts: fixedSorts,
+                };
+                return parseExecuteResult(
+                    await postExecute(
+                        projectUuid,
+                        '/query/metric-query',
+                        buildBody(fixedQuery),
+                    ),
+                );
             }
-            return parseExecuteResult(
-                await postExecute(projectUuid, '/query/metric-query', body),
-            );
         },
         executeFieldValueSearch: async (projectUuid, body) => {
             assertNonEmpty(body.table, 'table name');

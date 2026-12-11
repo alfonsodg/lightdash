@@ -836,6 +836,20 @@ const AgentBiWorkspacePage: FC<Props> = ({ dashboardContext = null }) => {
             ) : hasGold ? (
                 <Stack p="md" className={classes.canvas}>
                     <AgentBiPersonalizadoView
+                        chatMessages={lines
+                            .filter(
+                                (
+                                    line,
+                                ): line is Extract<
+                                    ChatLine,
+                                    { kind: 'message' }
+                                > => line.kind === 'message',
+                            )
+                            .map((line) => ({
+                                id: line.id,
+                                role: line.role,
+                                text: line.text,
+                            }))}
                         explores={goldExplores}
                         externalPreview={
                             [...lines]

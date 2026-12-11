@@ -7,6 +7,7 @@ import {
     Loader,
     NumberInput,
     Paper,
+    ScrollArea,
     SegmentedControl,
     Select,
     SimpleGrid,
@@ -18,9 +19,11 @@ import {
 import {
     IconCopy,
     IconDownload,
+    IconPlus,
     IconSend,
     IconStar,
     IconStarFilled,
+    IconX,
 } from '@tabler/icons-react';
 import EChartsReact from 'echarts-for-react';
 import { useEffect, useMemo, useState, type FC } from 'react';
@@ -53,12 +56,26 @@ type TemplateItem = {
     spec: BuilderSpec;
 };
 
+type PinnedBoardChart = {
+    id: string;
+    title: string;
+    xLabels: string[];
+    seriesData: Array<{
+        name: string;
+        type: 'bar' | 'line';
+        stack?: string;
+        data: number[];
+        itemStyle?: { color: string };
+    }>;
+};
+
 type Props = {
     goldProjectUuid: string;
     explores: AgentBiExploreSummary[];
     streaming: boolean;
     externalPreview: AgentBiQueryPreview | null;
     lastAssistantText: string | null;
+    chatMessages?: Array<{ id: string; role: string; text: string }>;
     onSendNaturalQuery: (text: string) => void;
 };
 
@@ -72,7 +89,7 @@ const METRIC_OPTIONS = [
 const DIM_OPTIONS = [
     { value: 'dim_periodo_numero_semana', label: 'Semana' },
     { value: 'dim_cuadrilla_descripcion_cuadrilla', label: 'Cuadrilla' },
-    { value: 'dim_disciplina_descripcion_disciplina', label: 'Disciplina' },
+    { value: 'dim_cuadrilla_codigo_disciplina', label: 'Disciplina' },
     { value: 'dim_frente_descripcion_frente', label: 'Frente' },
     {
         value: 'dim_categoria_obrero_descripcion_categoria_obrero',
@@ -84,7 +101,7 @@ const DIM_OPTIONS = [
 
 const SERIES_OPTIONS = [
     { value: '', label: 'Sin series' },
-    { value: 'dim_disciplina_descripcion_disciplina', label: 'Disciplina' },
+    { value: 'dim_cuadrilla_codigo_disciplina', label: 'Disciplina' },
     {
         value: 'dim_categoria_obrero_descripcion_categoria_obrero',
         label: 'Categoría obrera',
@@ -302,6 +319,7 @@ export const AgentBiPersonalizadoView: FC<Props> = ({
     streaming,
     externalPreview,
     lastAssistantText,
+    chatMessages = [],
     onSendNaturalQuery,
 }) => {
     const [spec, setSpec] = useState<BuilderSpec>(SUGGESTED_COMMANDS[4].spec);
@@ -311,6 +329,7 @@ export const AgentBiPersonalizadoView: FC<Props> = ({
         'builder',
     );
     const [naturalPrompt, setNaturalPrompt] = useState('');
+    const [pinnedBoard, setPinnedBoard] = useState<PinnedBoardChart[]>([]);
 
     const [galTab, setGalTab] = useState<string>('org');
     const [galSearch, setGalSearch] = useState('');
@@ -653,6 +672,29 @@ export const AgentBiPersonalizadoView: FC<Props> = ({
                         </div>
                         <Group gap="xs">
                             <Button
+                                leftSection={<IconPlus size={13} />}
+                                size="xs"
+                                variant="light"
+                                onClick={() => {
+                                    if (chartModel.xLabels.length === 0) return;
+                                    const cardTitle =
+                                        activeMode === 'agent'
+                                            ? 'Resultado del Agente IA'
+                                            : spec.title;
+                                    setPinnedBoard((cur) => [
+                                        {
+                                            id: `board-${Date.now()}`,
+                                            title: cardTitle,
+                                            xLabels: chartModel.xLabels,
+                                            seriesData: chartModel.seriesData,
+                                        },
+                                        ...cur,
+                                    ]);
+                                }}
+                            >
+                                Fijar al centro
+                            </Button>
+                            <Button
                                 size="xs"
                                 variant="default"
                                 onClick={() => {
@@ -725,7 +767,7 @@ export const AgentBiPersonalizadoView: FC<Props> = ({
                         </div>
                     ) : (
                         <EChartsReact
-                            className={classes.chart260}
+                            className={classes.chart340}
                             option={{
                                 tooltip: {
                                     trigger: 'axis',
@@ -798,6 +840,81 @@ export const AgentBiPersonalizadoView: FC<Props> = ({
                             </Accordion.Panel>
                         </Accordion.Item>
                     </Accordion>
+
+                    {pinnedBoard.length > 0 ? (
+                        <SimpleGrid
+                            cols={{ base: 1, lg: 2 }}
+                            mt="md"
+                            spacing="sm"
+                        >
+                            {pinnedBoard.map((item) => (
+                                <Paper
+                                    key={item.id}
+                                    p="sm"
+                                    radius="md"
+                                    withBorder
+                                >
+                                    <Group justify="space-between" mb={6}>
+                                        <Text fw={700} size="xs">
+                                            {item.title}
+                                        </Text>
+                                        <ActionIcon
+                                            aria-label="Quitar gráfica"
+                                            color="gray"
+                                            size="xs"
+                                            variant="subtle"
+                                            onClick={() =>
+                                                setPinnedBoard((cur) =>
+                                                    cur.filter(
+                                                        (c) => c.id !== item.id,
+                                                    ),
+                                                )
+                                            }
+                                        >
+                                            <IconX size={13} />
+                                        </ActionIcon>
+                                    </Group>
+                                    <EChartsReact
+                                        className={classes.chart240}
+                                        option={{
+                                            tooltip: {
+                                                trigger: 'axis',
+                                                backgroundColor:
+                                                    'rgba(15, 23, 42, 0.94)',
+                                                borderWidth: 0,
+                                                textStyle: {
+                                                    color: '#f8fafc',
+                                                    fontSize: 11,
+                                                },
+                                            },
+                                            grid: {
+                                                left: 48,
+                                                right: 14,
+                                                top: 22,
+                                                bottom: 34,
+                                            },
+                                            xAxis: {
+                                                type: 'category',
+                                                data: item.xLabels,
+                                                axisLabel: {
+                                                    fontSize: 9,
+                                                    rotate:
+                                                        item.xLabels.length > 6
+                                                            ? 20
+                                                            : 0,
+                                                },
+                                            },
+                                            yAxis: {
+                                                type: 'value',
+                                                axisLabel: { fontSize: 9 },
+                                            },
+                                            series: item.seriesData,
+                                        }}
+                                    />
+                                </Paper>
+                            ))}
+                        </SimpleGrid>
+                    ) : null}
                 </Paper>
 
                 {/* COLUMNA 3: PIDE UN GRÁFICO O TABLA */}
@@ -812,35 +929,88 @@ export const AgentBiPersonalizadoView: FC<Props> = ({
                     </Group>
                     <Text c="dimmed" mb="xs" size="xs">
                         Usa un comando sugerido o escribe en lenguaje natural.
-                        El constructor se actualiza y puedes guardar el
-                        resultado como plantilla.
                     </Text>
 
-                    <Stack gap={6} mb="sm">
-                        {SUGGESTED_COMMANDS.map((cmd) => (
-                            <Button
-                                key={cmd.label}
-                                fullWidth
-                                justify="flex-start"
-                                size="xs"
-                                variant="light"
-                                onClick={() => {
-                                    setActiveMode('builder');
-                                    setSpec(cmd.spec);
-                                }}
-                            >
-                                {cmd.label}
-                            </Button>
-                        ))}
-                    </Stack>
+                    <Accordion defaultValue="cmds" mb="xs" variant="contained">
+                        <Accordion.Item value="cmds">
+                            <Accordion.Control>
+                                <Text fw={600} size="xs">
+                                    Comandos sugeridos (
+                                    {SUGGESTED_COMMANDS.length})
+                                </Text>
+                            </Accordion.Control>
+                            <Accordion.Panel>
+                                <Stack gap={4}>
+                                    {SUGGESTED_COMMANDS.map((cmd) => (
+                                        <Button
+                                            key={cmd.label}
+                                            fullWidth
+                                            justify="flex-start"
+                                            size="xs"
+                                            variant="light"
+                                            onClick={() => {
+                                                setActiveMode('builder');
+                                                setSpec(cmd.spec);
+                                            }}
+                                        >
+                                            {cmd.label}
+                                        </Button>
+                                    ))}
+                                </Stack>
+                            </Accordion.Panel>
+                        </Accordion.Item>
+                    </Accordion>
 
-                    {lastAssistantText ? (
-                        <Paper bg="gray.0" mb="xs" p="xs" withBorder>
-                            <Text lineClamp={4} size="xs">
-                                {lastAssistantText}
-                            </Text>
-                        </Paper>
-                    ) : null}
+                    <ScrollArea h={210} mb="xs" offsetScrollbars>
+                        <Stack gap={6}>
+                            {chatMessages.length === 0 && !lastAssistantText ? (
+                                <Text c="dimmed" size="xs">
+                                    Tus prompts y respuestas aparecerán aquí.
+                                </Text>
+                            ) : chatMessages.length > 0 ? (
+                                chatMessages.map((msg) => (
+                                    <Paper
+                                        key={msg.id}
+                                        bg={
+                                            msg.role === 'user'
+                                                ? 'indigo.0'
+                                                : 'gray.0'
+                                        }
+                                        p="xs"
+                                        radius="sm"
+                                        withBorder
+                                    >
+                                        <Text
+                                            c={
+                                                msg.role === 'user'
+                                                    ? 'indigo.9'
+                                                    : 'dark.7'
+                                            }
+                                            fw={700}
+                                            size="10px"
+                                        >
+                                            {msg.role === 'user'
+                                                ? 'Tú'
+                                                : 'Asistente IA'}
+                                        </Text>
+                                        <Text size="xs">{msg.text}</Text>
+                                    </Paper>
+                                ))
+                            ) : lastAssistantText ? (
+                                <Paper bg="gray.0" p="xs" withBorder>
+                                    <Text size="xs">{lastAssistantText}</Text>
+                                </Paper>
+                            ) : null}
+                            {streaming ? (
+                                <Group gap={6} p={4}>
+                                    <Loader size={12} />
+                                    <Text c="dimmed" size="xs">
+                                        Consultando ClickHouse bi_gold...
+                                    </Text>
+                                </Group>
+                            ) : null}
+                        </Stack>
+                    </ScrollArea>
 
                     <Group gap="xs" wrap="nowrap">
                         <TextInput
