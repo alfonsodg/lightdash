@@ -381,16 +381,30 @@ export class AgentBiService extends BaseService {
         const { getCatalogVisibility } = input;
         const { catalogSearchLimit, model: configuredModel } =
             getAgentBiConfig();
+        const effectiveCatalogLimit = Math.min(catalogSearchLimit, 4);
+        let cachedMatches: CatalogDocument[] | null = null;
+        let cachedVisibilityKey: string | null = null;
         const getCatalogContext = getCatalogVisibility
             ? async () => {
                   const visibility = await getCatalogVisibility();
+                  const visKey = Array.from(visibility.allowedExplores)
+                      .sort()
+                      .join('|');
+                  if (
+                      cachedMatches !== null &&
+                      cachedVisibilityKey === visKey
+                  ) {
+                      return { catalogMatches: cachedMatches, visibility };
+                  }
+                  cachedMatches = await this.searchCatalogForProject(
+                      input.projectUuid,
+                      catalogQuery,
+                      effectiveCatalogLimit,
+                      visibility,
+                  );
+                  cachedVisibilityKey = visKey;
                   return {
-                      catalogMatches: await this.searchCatalogForProject(
-                          input.projectUuid,
-                          catalogQuery,
-                          catalogSearchLimit,
-                          visibility,
-                      ),
+                      catalogMatches: cachedMatches,
                       visibility,
                   };
               }

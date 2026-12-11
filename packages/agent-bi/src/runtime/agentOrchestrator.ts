@@ -111,6 +111,16 @@ export interface OrchestratorDeps {
 
 export type AgentToolDepsForOrchestrator = ToolCatalogAllDeps;
 
+const DATA_QUERY_TOOLS = new Set([
+    'list_explores',
+    'get_explore',
+    'search_catalog_fields',
+    'run_metric_query',
+]);
+
+const FULL_TOOLKIT_INTENT_RE =
+    /\b(crear|create|guardar|save|editar|edit|actualizar|update|borrar|delete|eliminar|dashboard|tablero|saved.?chart|export|csv|xlsx|sql|inspect|compose|underlying)\b/i;
+
 export const runAgentTurn = async (
     input: OrchestratorDeps & {
         onEvent: (event: OrchestratorEvent) => void;
@@ -133,8 +143,17 @@ export const runAgentTurn = async (
         usage.promptTokens += delta.promptTokens;
     };
 
+    const needsFullToolkit =
+        Boolean(input.resumeApproved) ||
+        FULL_TOOLKIT_INTENT_RE.test(input.userText);
+    const allowedDataTools = new Set(DATA_QUERY_TOOLS);
+    if (input.runtimeOverrides?.allowedSchemas?.length) {
+        allowedDataTools.add('run_sql');
+        allowedDataTools.add('inspect_warehouse_columns');
+    }
     const offered = TOOL_CATALOG.filter(
         (entry) =>
+            (needsFullToolkit || allowedDataTools.has(entry.name)) &&
             evaluateCapability(input.principal, entry.capability, {
                 toggles: input.policyToggles,
             }).allowed,
@@ -163,6 +182,9 @@ export const runAgentTurn = async (
     ];
     let catalogVisibilitySnapshot: CatalogVisibility | undefined;
     let catalogVisibilitySeen = false;
+    let lastCatalogContext:
+        | { catalogMatches: CatalogDocument[]; visibility: CatalogVisibility }
+        | undefined;
     const refreshCatalogContext = async () => {
         const current = await input.getCatalogContext?.();
         if (catalogVisibilitySeen) {
@@ -174,6 +196,7 @@ export const runAgentTurn = async (
         if (current !== undefined) {
             catalogVisibilitySnapshot = current.visibility;
             catalogVisibilitySeen = true;
+            lastCatalogContext = current;
         }
         return current;
     };
@@ -186,7 +209,8 @@ export const runAgentTurn = async (
         recordAssistantCall = false,
     ): Promise<{ ok: boolean }> => {
         await input.authorizeContext?.();
-        const catalogContext = await refreshCatalogContext();
+        const catalogContext =
+            lastCatalogContext ?? (await refreshCatalogContext());
         emit({ id: toolCallId, input: toolInput, tool, type: 'tool_call' });
         const pushAssistantCallIfNeeded = (): void => {
             if (!recordAssistantCall) {

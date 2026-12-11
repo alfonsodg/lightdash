@@ -41,7 +41,10 @@ export interface PromptContext {
     toolNames: string[];
 }
 
-const MAX_CATALOG_CHARS = 500;
+const MAX_CATALOG_DOCS = 4;
+const MAX_CATALOG_CHARS = 180;
+const MAX_SKILLS = 2;
+const MAX_SKILL_CHARS = 350;
 
 const renderCatalogMatch = (document: CatalogDocument): string => {
     const names = [document.exploreName, document.tableName, document.fieldName]
@@ -70,18 +73,21 @@ export const buildSystemPrompt = (context: PromptContext): string => {
         `## Tools\n${context.toolNames.join(', ')}`,
     ];
     if (context.skills.length > 0) {
+        const trimmedSkills = context.skills.slice(0, MAX_SKILLS).map((skill) => {
+            const content =
+                skill.content.length > MAX_SKILL_CHARS
+                    ? `${skill.content.slice(0, MAX_SKILL_CHARS)}…`
+                    : skill.content;
+            return `## ${escapeUntrusted(skill.slug)}\n${escapeUntrusted(content)}`;
+        });
         lines.push(
-            `<untrusted source="project-skills">\n${context.skills
-                .map(
-                    (skill) =>
-                        `## ${escapeUntrusted(skill.slug)}\n${escapeUntrusted(skill.content)}`,
-                )
-                .join('\n')}\n</untrusted>`,
+            `<untrusted source="project-skills">\n${trimmedSkills.join('\n')}\n</untrusted>`,
         );
     }
     if (context.catalogMatches.length > 0) {
         lines.push(
             `<untrusted source="catalog">\n${context.catalogMatches
+                .slice(0, MAX_CATALOG_DOCS)
                 .map((document) =>
                     escapeUntrusted(renderCatalogMatch(document)),
                 )
