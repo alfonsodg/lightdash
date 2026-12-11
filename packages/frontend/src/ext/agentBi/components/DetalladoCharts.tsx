@@ -500,7 +500,7 @@ export const RefaseoComboChart: FC<{
                 itemHeight: 10,
                 textStyle: { fontSize: 11, color: '#334155' },
             },
-            grid: { left: 52, right: 48, top: 40, bottom: 28 },
+            grid: { left: 52, right: 44, top: 44, bottom: 28 },
             xAxis: {
                 type: 'category',
                 data: rows.map((r) => r.semanaLabel),
@@ -511,7 +511,6 @@ export const RefaseoComboChart: FC<{
             yAxis: [
                 {
                     type: 'value',
-                    name: 'HH',
                     splitLine: DASHED_SPLIT_LINE,
                     axisLabel: {
                         fontSize: 10,
@@ -521,7 +520,6 @@ export const RefaseoComboChart: FC<{
                 },
                 {
                     type: 'value',
-                    name: '%',
                     splitLine: { show: false },
                     axisLabel: {
                         formatter: '{value}%',

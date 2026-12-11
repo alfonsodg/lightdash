@@ -102,6 +102,9 @@ export const AgentBiDetalladoView: FC<Props> = ({
             .then((res) => {
                 if (cancelled) return;
                 setDataset(res);
+                if (res.projects.length === 1) {
+                    setSelectedCr((cur) => cur || res.projects[0].code);
+                }
                 if (res.weeks.length > 0) {
                     setWeekTo(res.weeks[res.weeks.length - 1]);
                     setWeekFrom(res.weeks[Math.max(0, res.weeks.length - 8)]);

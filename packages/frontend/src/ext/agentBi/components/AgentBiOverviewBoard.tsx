@@ -2,6 +2,7 @@ import {
     Accordion,
     Badge,
     Button,
+    ColorSwatch,
     Group,
     Loader,
     Paper,
@@ -592,16 +593,17 @@ const AgentBiOverviewBoard: FC<Props> = ({
                                 <Group gap="sm" mt={4} wrap="wrap">
                                     {periodChartData.categories.map(
                                         (cat, i) => (
-                                            <Group key={cat} gap={4}>
-                                                <Badge
-                                                    circle
+                                            <Group key={cat} gap={5}>
+                                                <ColorSwatch
                                                     color={
                                                         LEGEND_COLORS[
                                                             i %
                                                                 LEGEND_COLORS.length
                                                         ]
                                                     }
-                                                    size="xs"
+                                                    radius="xs"
+                                                    size={10}
+                                                    withShadow={false}
                                                 />
                                                 <Text c="dimmed" size="xs">
                                                     {cat}
