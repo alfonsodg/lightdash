@@ -68,6 +68,21 @@ export class AgentBiService extends BaseService {
 
     private readonly validators: ContentValidators;
 
+    private readonly catalogDocsCache = new Map<
+        string,
+        { docs: CatalogDocument[]; expiresAt: number }
+    >();
+
+    private readonly turnResponseCache = new Map<
+        string,
+        {
+            events: OrchestratorEvent[];
+            text: string | null;
+            usage: { completionTokens: number; promptTokens: number };
+            expiresAt: number;
+        }
+    >();
+
     constructor({
         agentBiModel,
         projectModel,
@@ -270,17 +285,29 @@ export class AgentBiService extends BaseService {
         visibility: CatalogVisibility = { allowedExplores: new Set() },
     ): Promise<CatalogDocument[]> {
         const { catalogIndexLimit } = getAgentBiConfig();
-        const { rows } = await this.agentBiModel.query(
-            'SELECT project_uuid, resource_type, resource_uuid, content, explore_name, table_name, field_name, field_kind FROM agent_ext.catalog_index WHERE project_uuid = $1 LIMIT $2',
-            [projectUuid, catalogIndexLimit],
-        );
-        const documents = rows.map(toCatalogDocument);
-        return searchCatalogDocuments(
-            documents.filter((document) => document.fieldKind !== null),
-            query,
-            visibility,
-            { limit },
-        ).map((hit) => hit.document);
+        const cacheKey = `${projectUuid}::${catalogIndexLimit}`;
+        const cached = this.catalogDocsCache.get(cacheKey);
+        let documents: CatalogDocument[];
+        if (cached && cached.expiresAt > Date.now()) {
+            documents = cached.docs;
+        } else {
+            const { rows } = await this.agentBiModel.query(
+                'SELECT project_uuid, resource_type, resource_uuid, content, explore_name, table_name, field_name, field_kind FROM agent_ext.catalog_index WHERE project_uuid = $1 LIMIT $2',
+                [projectUuid, catalogIndexLimit],
+            );
+            documents = rows
+                .map(toCatalogDocument)
+                .filter((document) => document.fieldKind !== null);
+            if (documents.length > 0) {
+                this.catalogDocsCache.set(cacheKey, {
+                    docs: documents,
+                    expiresAt: Date.now() + 5 * 60 * 1000,
+                });
+            }
+        }
+        return searchCatalogDocuments(documents, query, visibility, {
+            limit,
+        }).map((hit) => hit.document);
     }
 
     async getCatalogExploreNames(projectUuid: string): Promise<string[]> {
@@ -366,6 +393,50 @@ export class AgentBiService extends BaseService {
                 access,
             );
         }
+        const normalizedUserText = (input.userText ?? '')
+            .trim()
+            .toLowerCase()
+            .replace(/\s+/g, ' ');
+        const canUseTurnCache =
+            input.resumeApproved === undefined &&
+            input.llm === undefined &&
+            normalizedUserText.length > 0;
+        const turnCacheKey = canUseTurnCache
+            ? [
+                  input.projectUuid,
+                  input.principal.userUuid,
+                  input.pinnedContext?.kind ?? '',
+                  input.pinnedContext?.slug ?? '',
+                  JSON.stringify(input.runtimeOverrides ?? null),
+                  normalizedUserText,
+              ].join('::')
+            : null;
+        if (turnCacheKey !== null) {
+            const cachedTurn = this.turnResponseCache.get(turnCacheKey);
+            if (cachedTurn && cachedTurn.expiresAt > Date.now()) {
+                await input.getCatalogVisibility?.();
+                for (const ev of cachedTurn.events) {
+                    input.onEvent(ev);
+                }
+                if (cachedTurn.text !== null) {
+                    await store.createMessage(
+                        {
+                            content: cachedTurn.text,
+                            role: 'assistant',
+                            threadUuid: thread.threadUuid,
+                        },
+                        access,
+                    );
+                }
+                return {
+                    status: 'completed',
+                    text: cachedTurn.text,
+                    usage: cachedTurn.usage,
+                    threadUuid: thread.threadUuid,
+                };
+            }
+        }
+
         const history = toThreadHistory(
             await store.listMessages(thread.threadUuid, access),
         );
@@ -420,6 +491,7 @@ export class AgentBiService extends BaseService {
         const catalog = createToolCatalog(
             this.buildToolDeps(input.headers ?? {}),
         );
+        const recordedEvents: OrchestratorEvent[] = [];
         const outcome = await runAgentTurn({
             approvals: {
                 requestApproval: (tool, toolInput) =>
@@ -452,9 +524,33 @@ export class AgentBiService extends BaseService {
             },
             getCatalogContext,
             userText: input.userText ?? '',
-            onEvent: input.onEvent,
+            onEvent: (event) => {
+                if (
+                    turnCacheKey !== null &&
+                    (event.type === 'chart_artifact' ||
+                        event.type === 'text_delta' ||
+                        event.type === 'done')
+                ) {
+                    recordedEvents.push(event);
+                }
+                input.onEvent(event);
+            },
         });
         if (outcome.status === 'completed' && outcome.text !== null) {
+            if (turnCacheKey !== null) {
+                if (this.turnResponseCache.size >= 100) {
+                    const firstKey = this.turnResponseCache.keys().next().value;
+                    if (firstKey !== undefined) {
+                        this.turnResponseCache.delete(firstKey);
+                    }
+                }
+                this.turnResponseCache.set(turnCacheKey, {
+                    events: recordedEvents,
+                    text: outcome.text,
+                    usage: outcome.usage,
+                    expiresAt: Date.now() + 5 * 60 * 1000,
+                });
+            }
             await store.createMessage(
                 {
                     content: outcome.text,
