@@ -89,7 +89,7 @@ const METRIC_OPTIONS = [
 const DIM_OPTIONS = [
     { value: 'dim_periodo_numero_semana', label: 'Semana' },
     { value: 'dim_cuadrilla_descripcion_cuadrilla', label: 'Cuadrilla' },
-    { value: 'dim_cuadrilla_codigo_especialidad', label: 'Disciplina' },
+    { value: 'dim_especialidad_descripcion_disciplina', label: 'Disciplina' },
     { value: 'dim_frente_descripcion_frente', label: 'Frente' },
     {
         value: 'dim_categoria_obrero_descripcion_categoria_obrero',
@@ -101,7 +101,7 @@ const DIM_OPTIONS = [
 
 const SERIES_OPTIONS = [
     { value: '', label: 'Sin series' },
-    { value: 'dim_cuadrilla_codigo_especialidad', label: 'Disciplina' },
+    { value: 'dim_especialidad_descripcion_disciplina', label: 'Disciplina' },
     {
         value: 'dim_categoria_obrero_descripcion_categoria_obrero',
         label: 'Categoría obrera',
@@ -128,7 +128,7 @@ const SUGGESTED_COMMANDS: Array<{ label: string; spec: BuilderSpec }> = [
             title: 'HH por semana y disciplina',
             metric: 'fct_tareo_total_horas',
             xAxis: 'dim_periodo_numero_semana',
-            seriesBy: 'dim_cuadrilla_codigo_especialidad',
+            seriesBy: 'dim_especialidad_descripcion_disciplina',
             chartType: 'stack',
             topN: 15,
         },
@@ -182,7 +182,7 @@ const SUGGESTED_COMMANDS: Array<{ label: string; spec: BuilderSpec }> = [
         spec: {
             title: 'Partes diarios por disciplina',
             metric: 'fct_tareo_partes_count',
-            xAxis: 'dim_cuadrilla_codigo_especialidad',
+            xAxis: 'dim_especialidad_descripcion_disciplina',
             seriesBy: '',
             chartType: 'bar',
             topN: 10,
