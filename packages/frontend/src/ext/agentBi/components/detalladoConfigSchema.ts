@@ -43,7 +43,7 @@ export const DEFAULT_DETALLADO_GOLD_CONFIG: DetalladoGoldConfig = {
         proyectoCode: 'dim_proyecto_proyecto_bk',
         proyectoName: 'dim_proyecto_descripcion_proyecto',
         semana: 'dim_periodo_numero_semana',
-        disciplina: 'dim_cuadrilla_codigo_disciplina',
+        disciplina: 'dim_cuadrilla_codigo_especialidad',
         cuadrilla: 'dim_cuadrilla_descripcion_cuadrilla',
         categoriaObrero: 'dim_categoria_obrero_descripcion_categoria_obrero',
         faseOrigen: 'dim_fase_origen_descripcion_fase',
