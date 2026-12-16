@@ -185,7 +185,11 @@ export const createCatalogExtRouter = (): Router => {
                         account: req.account!,
                         chartUuid: undefined,
                         context: QueryExecutionContext.EXPLORE,
-                        csvLimit: null,
+                        // Honor the requested limit (validated by the
+                        // schema and the configured max) instead of the
+                        // CSV cell cap, which silently truncates the
+                        // Agent BI Detallado aggregates.
+                        csvLimit: undefined,
                         exploreName,
                         metricQuery: {
                             dimensions,
