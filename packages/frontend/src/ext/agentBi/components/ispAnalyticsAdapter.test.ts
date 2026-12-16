@@ -15,9 +15,9 @@ describe('ispAnalyticsAdapter Gold ClickHouse mapping', () => {
                         columns: {},
                         dimensions: [
                             'dim_periodo_numero_semana',
-                            'dim_fase_descripcion_fase',
+                            'dim_sub_fase_descripcion_fase',
                             'dim_frente_descripcion_frente',
-                            'dim_disciplina_descripcion_disciplina',
+                            'dim_especialidad_descripcion_disciplina',
                             'dim_proyecto_descripcion_proyecto',
                         ],
                         metrics: [
@@ -27,10 +27,11 @@ describe('ispAnalyticsAdapter Gold ClickHouse mapping', () => {
                         rows: [
                             {
                                 dim_periodo_numero_semana: 12,
-                                dim_fase_descripcion_fase:
+                                dim_sub_fase_descripcion_fase:
                                     'Movimiento de Tierras',
                                 dim_frente_descripcion_frente: 'Frente Norte',
-                                dim_disciplina_descripcion_disciplina: 'Civil',
+                                dim_especialidad_descripcion_disciplina:
+                                    'Civil',
                                 dim_proyecto_descripcion_proyecto:
                                     'EPC PMTM - AREA SECA',
                                 fct_tareo_total_horas: 1240,
@@ -38,9 +39,10 @@ describe('ispAnalyticsAdapter Gold ClickHouse mapping', () => {
                             },
                             {
                                 dim_periodo_numero_semana: 13,
-                                dim_fase_descripcion_fase: 'Obras de Concreto',
+                                dim_sub_fase_descripcion_fase:
+                                    'Obras de Concreto',
                                 dim_frente_descripcion_frente: 'Frente Sur',
-                                dim_disciplina_descripcion_disciplina:
+                                dim_especialidad_descripcion_disciplina:
                                     'Estructuras',
                                 dim_proyecto_descripcion_proyecto:
                                     'EPC PMTM - AREA HUMEDA',
@@ -68,9 +70,9 @@ describe('ispAnalyticsAdapter Gold ClickHouse mapping', () => {
                         type: 'number',
                     },
                     {
-                        id: 'dim_fase_descripcion_fase',
+                        id: 'dim_sub_fase_descripcion_fase',
                         label: 'Fase',
-                        table: 'dim_fase',
+                        table: 'dim_sub_fase',
                         type: 'string',
                     },
                     {
@@ -80,9 +82,9 @@ describe('ispAnalyticsAdapter Gold ClickHouse mapping', () => {
                         type: 'string',
                     },
                     {
-                        id: 'dim_disciplina_descripcion_disciplina',
+                        id: 'dim_especialidad_descripcion_disciplina',
                         label: 'Disciplina',
-                        table: 'dim_disciplina',
+                        table: 'dim_especialidad',
                         type: 'string',
                     },
                     {

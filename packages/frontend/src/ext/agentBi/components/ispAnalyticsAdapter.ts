@@ -170,13 +170,13 @@ const buildFromCosapiExplores = (
         /^fct_tareo$/i.test(e.exploreName),
     );
     const tareoFaseByName = sourceExplores.find((e) =>
-        /^(dim_fase|tareo_fase)$/i.test(e.exploreName),
+        /^tareo_fase$/i.test(e.exploreName),
     );
     const tareoCrewByName = sourceExplores.find((e) =>
         /^(dim_cuadrilla|tareo_cuadrilla)$/i.test(e.exploreName),
     );
     const tareoDiscByName = sourceExplores.find((e) =>
-        /^(dim_disciplina|tareo_disciplina)$/i.test(e.exploreName),
+        /^(dim_especialidad|tareo_disciplina)$/i.test(e.exploreName),
     );
 
     const rawWeekly = weeklyByName?.preview.rows ?? [];
@@ -707,13 +707,13 @@ export const loadIspAnalyticsDataset = async (
     const prioritized = [...explores].sort((a, b) => {
         const score = (n: string) => {
             if (
-                /^fct_tareo$|^(dim_fase|tareo_fase)$|avance_horas_semana|isp_ejecucion|resumen_fase/i.test(
+                /^fct_tareo$|^tareo_fase$|avance_horas_semana|isp_ejecucion|resumen_fase/i.test(
                     n,
                 )
             )
                 return 0;
             if (
-                /^(dim_cuadrilla|dim_disciplina|dim_frente|dim_periodo|dim_proyecto|tareo_cuadrilla|tareo_disciplina|tareo_frente)$/i.test(
+                /^(dim_cuadrilla|dim_especialidad|dim_frente|dim_periodo|dim_proyecto|tareo_cuadrilla|tareo_disciplina|tareo_frente)$/i.test(
                     n,
                 ) ||
                 /horas_cuadrilla|downtime_reports/i.test(n)

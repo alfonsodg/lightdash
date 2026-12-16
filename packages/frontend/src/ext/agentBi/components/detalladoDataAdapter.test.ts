@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_DETALLADO_GOLD_CONFIG } from './detalladoConfigSchema';
+import {
+    DEFAULT_DETALLADO_GOLD_CONFIG,
+    loadDetalladoConfig,
+} from './detalladoConfigSchema';
 import {
     classifyFlowType,
     classifyObreraCategory,
@@ -29,5 +32,38 @@ describe('detalladoDataAdapter classification rules', () => {
             'Indirecto/Otros',
         );
         expect(classifyFlowType('STAND BY EQUIPO', rules)).toBe('Stand by');
+    });
+});
+
+describe('detalladoConfigSchema Gold v1.8 mapping', () => {
+    it('maps phase fields to the published v1.8 explores', () => {
+        expect(DEFAULT_DETALLADO_GOLD_CONFIG.fields.disciplina).toBe(
+            'dim_especialidad_descripcion_disciplina',
+        );
+        expect(DEFAULT_DETALLADO_GOLD_CONFIG.fields.faseOrigen).toBe(
+            'dim_sub_fase_origen_descripcion_fase',
+        );
+        expect(DEFAULT_DETALLADO_GOLD_CONFIG.fields.faseFinal).toBe(
+            'dim_sub_fase_descripcion_fase',
+        );
+    });
+
+    it('migrates retired dim_fase field IDs stored in localStorage', () => {
+        const key = 'agentbi:detallado-config:test-v18';
+        window.localStorage.setItem(
+            key,
+            JSON.stringify({
+                fields: {
+                    faseOrigen: 'dim_fase_origen_descripcion_fase',
+                    faseFinal: 'dim_fase_descripcion_fase',
+                },
+            }),
+        );
+        const config = loadDetalladoConfig('test-v18');
+        expect(config.fields.faseOrigen).toBe(
+            'dim_sub_fase_origen_descripcion_fase',
+        );
+        expect(config.fields.faseFinal).toBe('dim_sub_fase_descripcion_fase');
+        window.localStorage.removeItem(key);
     });
 });

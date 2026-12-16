@@ -95,7 +95,7 @@ const DIM_OPTIONS = [
         value: 'dim_categoria_obrero_descripcion_categoria_obrero',
         label: 'Categoría obrera',
     },
-    { value: 'dim_fase_descripcion_fase', label: 'Fase final' },
+    { value: 'dim_sub_fase_descripcion_fase', label: 'Fase final' },
     { value: 'dim_proyecto_proyecto_bk', label: 'Proyecto (CR)' },
 ];
 
@@ -107,7 +107,7 @@ const SERIES_OPTIONS = [
         label: 'Categoría obrera',
     },
     { value: 'dim_frente_descripcion_frente', label: 'Frente' },
-    { value: 'dim_fase_descripcion_fase', label: 'Fase final' },
+    { value: 'dim_sub_fase_descripcion_fase', label: 'Fase final' },
 ];
 
 const SUGGESTED_COMMANDS: Array<{ label: string; spec: BuilderSpec }> = [
@@ -171,7 +171,7 @@ const SUGGESTED_COMMANDS: Array<{ label: string; spec: BuilderSpec }> = [
         spec: {
             title: 'Tabla de HH por fase y semana',
             metric: 'fct_tareo_total_horas',
-            xAxis: 'dim_fase_descripcion_fase',
+            xAxis: 'dim_sub_fase_descripcion_fase',
             seriesBy: '',
             chartType: 'table',
             topN: 15,

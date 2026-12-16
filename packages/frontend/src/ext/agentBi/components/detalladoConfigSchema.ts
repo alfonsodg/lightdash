@@ -46,8 +46,8 @@ export const DEFAULT_DETALLADO_GOLD_CONFIG: DetalladoGoldConfig = {
         disciplina: 'dim_especialidad_descripcion_disciplina',
         cuadrilla: 'dim_cuadrilla_descripcion_cuadrilla',
         categoriaObrero: 'dim_categoria_obrero_descripcion_categoria_obrero',
-        faseOrigen: 'dim_fase_origen_descripcion_fase',
-        faseFinal: 'dim_fase_descripcion_fase',
+        faseOrigen: 'dim_sub_fase_origen_descripcion_fase',
+        faseFinal: 'dim_sub_fase_descripcion_fase',
         frente: 'dim_frente_descripcion_frente',
         totalHoras: 'fct_tareo_total_horas',
         empleadosCount: 'fct_tareo_empleados_count',
@@ -72,6 +72,15 @@ export const DEFAULT_DETALLADO_GOLD_CONFIG: DetalladoGoldConfig = {
 const storageKey = (projectUuid: string) =>
     `agentbi:detallado-config:${projectUuid}`;
 
+/** Gold v1.8 retired dim_fase; map persisted field IDs to the published explores. */
+const LEGACY_FIELD_IDS: Record<string, string> = {
+    dim_fase_descripcion_fase: 'dim_sub_fase_descripcion_fase',
+    dim_fase_origen_descripcion_fase: 'dim_sub_fase_origen_descripcion_fase',
+};
+
+const migrateFieldId = (fieldId: string): string =>
+    LEGACY_FIELD_IDS[fieldId] ?? fieldId;
+
 /** Loads per-project configurable Gold (ClickHouse) mapping, thresholds, and classification rules. */
 export function loadDetalladoConfig(projectUuid: string): DetalladoGoldConfig {
     const fallback = DEFAULT_DETALLADO_GOLD_CONFIG;
@@ -80,13 +89,19 @@ export function loadDetalladoConfig(projectUuid: string): DetalladoGoldConfig {
         const raw = window.localStorage.getItem(storageKey(projectUuid));
         if (!raw) return fallback;
         const parsed = JSON.parse(raw) as Partial<DetalladoGoldConfig>;
+        const mergedFields = {
+            ...fallback.fields,
+            ...(parsed.fields ?? {}),
+        };
         return {
             sourceProjectUuid: parsed.sourceProjectUuid?.trim() ?? '',
             exploreName: parsed.exploreName?.trim() || fallback.exploreName,
-            fields: {
-                ...fallback.fields,
-                ...(parsed.fields ?? {}),
-            },
+            fields: Object.fromEntries(
+                Object.entries(mergedFields).map(([key, value]) => [
+                    key,
+                    migrateFieldId(value),
+                ]),
+            ) as DetalladoFieldMapping,
             thresholds: {
                 ...fallback.thresholds,
                 ...(parsed.thresholds ?? {}),
