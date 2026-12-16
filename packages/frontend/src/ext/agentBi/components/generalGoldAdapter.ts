@@ -1,4 +1,8 @@
-import { fetchMetricPreview, type AgentBiExploreSummary } from '../api';
+import {
+    AGENT_BI_PREVIEW_MAX_ROWS,
+    fetchMetricPreview,
+    type AgentBiExploreSummary,
+} from '../api';
 import { parseAgentBiQueryPreview } from './agentBiQueryArtifact';
 import {
     DEFAULT_DETALLADO_GOLD_CONFIG,
@@ -138,28 +142,28 @@ export async function loadGeneralGoldDataset(
                 explore,
                 [f.semana, f.disciplina],
                 [f.totalHoras, f.empleadosCount],
-                2500,
+                AGENT_BI_PREVIEW_MAX_ROWS,
             ),
             runGoldQuery(
                 projectUuid,
                 explore,
                 [f.semana, f.categoriaObrero],
                 [f.totalHoras, f.empleadosCount],
-                2500,
+                AGENT_BI_PREVIEW_MAX_ROWS,
             ),
             runGoldQuery(
                 projectUuid,
                 explore,
                 [f.semana, f.frente],
                 [f.totalHoras, f.empleadosCount],
-                2500,
+                AGENT_BI_PREVIEW_MAX_ROWS,
             ),
             runGoldQuery(
                 projectUuid,
                 explore,
                 ['fct_tareo_cantidad_horas', f.disciplina],
                 [f.totalHoras, 'fct_tareo_registros_count'],
-                2500,
+                AGENT_BI_PREVIEW_MAX_ROWS,
             ),
         ]);
 

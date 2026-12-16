@@ -1,4 +1,8 @@
-import { fetchMetricPreview, type AgentBiExploreSummary } from '../api';
+import {
+    AGENT_BI_PREVIEW_MAX_ROWS,
+    fetchMetricPreview,
+    type AgentBiExploreSummary,
+} from '../api';
 import { parseAgentBiQueryPreview } from './agentBiQueryArtifact';
 import type {
     DetalladoClassificationRules,
@@ -194,14 +198,14 @@ export async function loadDetalladoGoldDataset(
                 explore,
                 [f.proyectoCode, f.disciplina, f.cuadrilla],
                 [f.totalHoras, f.empleadosCount, f.partesCount],
-                1000,
+                AGENT_BI_PREVIEW_MAX_ROWS,
             ),
             runConfiguredQuery(
                 projectUuid,
                 explore,
                 [f.proyectoCode, f.semana, f.categoriaObrero, f.faseFinal],
                 [f.totalHoras],
-                2500,
+                AGENT_BI_PREVIEW_MAX_ROWS,
             ),
             runConfiguredQuery(
                 projectUuid,
@@ -214,7 +218,7 @@ export async function loadDetalladoGoldDataset(
                     f.faseFinal,
                 ],
                 [f.totalHoras],
-                2500,
+                AGENT_BI_PREVIEW_MAX_ROWS,
             ),
         ]);
 

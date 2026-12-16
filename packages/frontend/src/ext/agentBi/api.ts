@@ -177,6 +177,8 @@ export const fetchProjectExplores = async (
     return body.results;
 };
 
+export const AGENT_BI_PREVIEW_MAX_ROWS = 100000;
+
 export const fetchMetricPreview = async (
     projectUuid: string,
     input: {
