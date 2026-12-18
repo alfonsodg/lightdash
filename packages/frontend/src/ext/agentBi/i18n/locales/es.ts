@@ -52,7 +52,7 @@ export const esMessages = {
     'chart.field.subtitle': 'Subtítulo',
     'chart.field.subtitlePlaceholder': 'Contexto o período',
     'chart.field.denominator': 'Denominador',
-    'chart.field.denominatorPlaceholder': 'Ej. Total de registros en bronze',
+    'chart.field.denominatorPlaceholder': 'Ej. Total de registros en bi_gold',
     'chart.field.xAxis': 'Etiqueta eje X',
     'chart.field.yAxis': 'Etiqueta eje Y',
     'chart.field.palette': 'Paleta de colores',

@@ -54,7 +54,7 @@ export const enMessages: Record<AgentBiMessageKey, string> = {
     'chart.field.subtitle': 'Subtitle',
     'chart.field.subtitlePlaceholder': 'Context or time window',
     'chart.field.denominator': 'Denominator',
-    'chart.field.denominatorPlaceholder': 'e.g. All records in bronze',
+    'chart.field.denominatorPlaceholder': 'e.g. All records in bi_gold',
     'chart.field.xAxis': 'X-axis label',
     'chart.field.yAxis': 'Y-axis label',
     'chart.field.palette': 'Color palette',

@@ -228,7 +228,7 @@ export const ViewConfigDrawer: FC<Props> = ({
                             />
                         </Group>
                         <Select
-                            label="Explore (PostgreSQL Bronze o ClickHouse Gold)"
+                            label="Explore (ClickHouse Gold)"
                             searchable
                             data={(explores ?? []).map((e) => ({
                                 label: e.label || e.name,
@@ -466,7 +466,7 @@ export const ViewConfigDrawer: FC<Props> = ({
                     </>
                 )}
 
-                <Divider label="Portabilidad JSON (Bronze / ClickHouse Gold)" />
+                <Divider label="Portabilidad JSON (ClickHouse Gold)" />
                 <Textarea
                     autosize
                     maxRows={6}

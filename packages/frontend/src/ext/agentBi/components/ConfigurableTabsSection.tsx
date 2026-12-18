@@ -161,8 +161,7 @@ export const ConfigurableTabsSection: FC<Props> = ({
                 <Group justify="space-between" wrap="wrap">
                     <Stack gap={2}>
                         <Text fw={700} size="sm">
-                            Pestañas y gráficos configurables (Bronze /
-                            ClickHouse Gold)
+                            Pestañas y gráficos configurables (ClickHouse Gold)
                         </Text>
                         <Text c="dimmed" size="xs">
                             Configura explore, dimensiones, métricas, Curva S,
