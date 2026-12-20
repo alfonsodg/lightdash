@@ -8,12 +8,14 @@ import {
     createSkillStore,
     createThreadStore,
     createToolCatalog,
+    createViewConfigStore,
     defaultCapabilityToggles,
     defaultExportPollConfig,
     getAgentBiConfig,
     loadAgentBiConfig,
     loadExternalPresets,
     loadExternalSkills,
+    recordAuditEvent,
     requestApproval,
     resolveApproval,
     runAgentTurn,
@@ -37,6 +39,7 @@ import {
     type RuntimePinnedContext,
     type SkillStore,
     type ThreadStore,
+    type ViewConfigStore,
 } from '@lightdash/agent-bi';
 import {
     ForbiddenError,
@@ -184,6 +187,78 @@ export class AgentBiService extends BaseService {
     getSkillStore(): SkillStore {
         return createSkillStore({
             query: (text, params) => this.agentBiModel.query(text, params),
+        });
+    }
+
+    /** Returns the PostgreSQL repository for agent_ext view configs, templates, and favorites. */
+    getViewConfigStore(): ViewConfigStore {
+        return createViewConfigStore({
+            query: (text, params) => this.agentBiModel.query(text, params),
+        });
+    }
+
+    /** Checks whether the caller holds editor+ permissions on the target project. */
+    async canEditProjectWorkspace(
+        account: Account | SessionUser,
+        projectUuid: string,
+    ): Promise<boolean> {
+        const project = await this.getProjectOrThrow(projectUuid);
+        const ability = this.createAuditedAbility(account);
+        return (
+            ability.can(
+                'manage',
+                subject('SavedChart', {
+                    organizationUuid: project.organizationUuid,
+                    projectUuid,
+                }),
+            ) ||
+            ability.can(
+                'update',
+                subject('Project', {
+                    organizationUuid: project.organizationUuid,
+                    projectUuid,
+                }),
+            )
+        );
+    }
+
+    /** Requires editor+ permissions on the target project. */
+    async requireProjectEditor(
+        account: Account | SessionUser,
+        projectUuid: string,
+    ): Promise<{ organizationUuid: string }> {
+        const project = await this.getProjectOrThrow(projectUuid);
+        const canEdit = await this.canEditProjectWorkspace(
+            account,
+            projectUuid,
+        );
+        if (!canEdit) {
+            throw new ForbiddenError();
+        }
+        return { organizationUuid: project.organizationUuid };
+    }
+
+    /** Appends an audit trail entry into agent_ext.audit_logs for workspace mutations. */
+    async recordWorkspaceAudit(input: {
+        action: string;
+        actorUuid: string;
+        metadata?: Record<string, unknown>;
+        organizationUuid: string;
+        projectUuid: string;
+    }): Promise<void> {
+        const auditClient: AuditQueryClient = {
+            query: (text, params) => this.agentBiModel.query(text, params),
+        };
+        await recordAuditEvent(auditClient, {
+            capability: 'workspace_config',
+            input: input.metadata ?? {},
+            principal: {
+                organizationUuid: input.organizationUuid,
+                userUuid: input.actorUuid,
+            },
+            projectUuid: input.projectUuid,
+            tool: input.action,
+            verdict: 'allow',
         });
     }
 

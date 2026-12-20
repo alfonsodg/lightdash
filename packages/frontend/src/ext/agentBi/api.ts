@@ -335,3 +335,151 @@ export const fetchProjectPresets = async (
         return { preset: null, presets: [] };
     }
 };
+
+/** Fetches a persisted project view config (`agent_ext.view_configs`) by scope. */
+export const fetchRemoteViewConfig = async <T = Record<string, unknown>>(
+    projectUuid: string,
+    scope: string,
+    base = '/api/ext/v1',
+): Promise<T | null> => {
+    try {
+        const res = await fetch(
+            `${base}/projects/${projectUuid}/view-configs/${encodeURIComponent(scope)}`,
+        );
+        if (!res.ok) return null;
+        const json = (await res.json()) as {
+            results?: { configJson?: T } | null;
+        };
+        return json.results?.configJson ?? null;
+    } catch {
+        return null;
+    }
+};
+
+/** Persists a project view config (`agent_ext.view_configs`) for editor+ users. */
+export const saveRemoteViewConfig = async (
+    projectUuid: string,
+    scope: string,
+    config: Record<string, unknown>,
+    base = '/api/ext/v1',
+): Promise<boolean> => {
+    try {
+        const res = await fetch(
+            `${base}/projects/${projectUuid}/view-configs/${encodeURIComponent(scope)}`,
+            {
+                body: JSON.stringify({ config }),
+                headers: { 'content-type': 'application/json' },
+                method: 'PUT',
+            },
+        );
+        return res.ok;
+    } catch {
+        return false;
+    }
+};
+
+/** Deletes a persisted project view config (`agent_ext.view_configs`). */
+export const deleteRemoteViewConfig = async (
+    projectUuid: string,
+    scope: string,
+    base = '/api/ext/v1',
+): Promise<boolean> => {
+    try {
+        const res = await fetch(
+            `${base}/projects/${projectUuid}/view-configs/${encodeURIComponent(scope)}`,
+            { method: 'DELETE' },
+        );
+        return res.ok;
+    } catch {
+        return false;
+    }
+};
+
+export interface RemoteSavedTemplate {
+    badge: string;
+    category: 'org' | 'area' | 'mine';
+    description: string;
+    specJson: AgentBiPresetBuilderSpec;
+    tags: string[];
+    templateUuid: string;
+    title: string;
+    visibility: 'personal' | 'project';
+}
+
+/** Lists persisted templates (`agent_ext.templates`) visible to the current user. */
+export const fetchRemoteTemplates = async (
+    projectUuid: string,
+    base = '/api/ext/v1',
+): Promise<RemoteSavedTemplate[] | null> => {
+    try {
+        const res = await fetch(`${base}/projects/${projectUuid}/templates`);
+        if (!res.ok) return null;
+        const json = (await res.json()) as { results?: RemoteSavedTemplate[] };
+        return Array.isArray(json.results) ? json.results : [];
+    } catch {
+        return null;
+    }
+};
+
+/** Persists a new custom template (`agent_ext.templates`). */
+export const createRemoteTemplate = async (
+    projectUuid: string,
+    payload: {
+        badge?: string;
+        category?: 'org' | 'area' | 'mine';
+        description?: string;
+        spec: AgentBiPresetBuilderSpec;
+        tags?: string[];
+        title: string;
+        visibility?: 'personal' | 'project';
+    },
+    base = '/api/ext/v1',
+): Promise<RemoteSavedTemplate | null> => {
+    try {
+        const res = await fetch(`${base}/projects/${projectUuid}/templates`, {
+            body: JSON.stringify(payload),
+            headers: { 'content-type': 'application/json' },
+            method: 'POST',
+        });
+        if (!res.ok) return null;
+        const json = (await res.json()) as { results?: RemoteSavedTemplate };
+        return json.results ?? null;
+    } catch {
+        return null;
+    }
+};
+
+/** Fetches persisted template favorites (`agent_ext.template_favorites`) for the user. */
+export const fetchRemoteFavorites = async (
+    projectUuid: string,
+    base = '/api/ext/v1',
+): Promise<string[] | null> => {
+    try {
+        const res = await fetch(
+            `${base}/projects/${projectUuid}/templates/favorites`,
+        );
+        if (!res.ok) return null;
+        const json = (await res.json()) as { results?: string[] };
+        return Array.isArray(json.results) ? json.results : [];
+    } catch {
+        return null;
+    }
+};
+
+/** Persists or removes a template favorite (`agent_ext.template_favorites`). */
+export const setRemoteFavorite = async (
+    projectUuid: string,
+    templateId: string,
+    favorite: boolean,
+    base = '/api/ext/v1',
+): Promise<boolean> => {
+    try {
+        const res = await fetch(
+            `${base}/projects/${projectUuid}/templates/${encodeURIComponent(templateId)}/favorite`,
+            { method: favorite ? 'PUT' : 'DELETE' },
+        );
+        return res.ok;
+    } catch {
+        return false;
+    }
+};

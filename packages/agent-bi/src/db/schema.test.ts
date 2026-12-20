@@ -34,9 +34,14 @@ describe('resolveSchemaName', () => {
                 'messages',
                 'migrations',
                 'skills',
+                'template_favorites',
+                'templates',
                 'threads',
+                'view_configs',
             ].sort(),
         );
-        expect(AGENT_EXT_MIGRATION_VERSION).toBe('0003_agent_ext_project_scope');
+        expect(AGENT_EXT_MIGRATION_VERSION).toBe(
+            '0004_agent_ext_views_and_templates',
+        );
     });
 });
