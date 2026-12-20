@@ -20,7 +20,9 @@ import {
 } from './agentOrchestratorHelpers';
 import {
     buildSystemPrompt,
+    type OrchestratorPersona,
     type OrchestratorSkill,
+    type OrchestratorVerifiedAnswer,
     type RuntimeOverrides,
     type RuntimePinnedContext,
 } from './agentPrompt';
@@ -110,6 +112,7 @@ export interface OrchestratorDeps {
     llm: LlmChatClient;
     maxTurns?: number;
     model: string;
+    persona?: OrchestratorPersona | null;
     pinnedContext?: RuntimePinnedContext | null;
     policyToggles: AgentCapabilityToggles;
     principal: AgentPrincipal;
@@ -117,6 +120,7 @@ export interface OrchestratorDeps {
     runtimeOverrides?: RuntimeOverrides | null;
     skills: OrchestratorSkill[];
     tools: OrchestratorToolExecutor;
+    verifiedAnswers?: OrchestratorVerifiedAnswer[];
 }
 
 export type AgentToolDepsForOrchestrator = ToolCatalogAllDeps;
@@ -171,11 +175,13 @@ export const runAgentTurn = async (
     const buildPrompt = (catalogMatches: CatalogDocument[]) =>
         buildSystemPrompt({
             catalogMatches,
+            persona: input.persona ?? null,
             pinnedContext: input.pinnedContext ?? null,
             projectUuid: input.projectUuid,
             runtimeOverrides: input.runtimeOverrides ?? null,
             skills: input.skills,
             toolNames: offered.map((entry) => entry.name),
+            verifiedAnswers: input.verifiedAnswers,
         });
     const llmTools = offered.map((entry) => ({
         description: entry.description,

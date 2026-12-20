@@ -29,20 +29,26 @@ describe('resolveSchemaName', () => {
     it('pins the expected table set', () => {
         expect(Object.values(AGENT_EXT_TABLES).sort()).toEqual(
             [
+                'agent_instruction_versions',
+                'agents',
                 'audit_logs',
                 'catalog_index',
                 'message_feedback',
                 'messages',
                 'migrations',
+                'org_settings',
                 'skills',
                 'template_favorites',
                 'templates',
+                'thread_shares',
                 'threads',
+                'usage_logs',
+                'verified_answers',
                 'view_configs',
             ].sort(),
         );
         expect(AGENT_EXT_MIGRATION_VERSION).toBe(
-            '0005_agent_ext_ux_feedback_and_metadata',
+            '0006_agent_ext_verified_personas_governance',
         );
     });
 });

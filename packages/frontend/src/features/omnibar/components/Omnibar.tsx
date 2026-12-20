@@ -40,8 +40,8 @@ import {
 } from 'react';
 import { useLocation, useNavigate } from 'react-router';
 import MantineIcon from '../../../components/common/MantineIcon';
+import { EnterpriseAiVisibilityProbe } from '../../../components/NavBar/EnterpriseAiVisibilityProbe';
 import { AiAgentIcon } from '../../../ee/features/aiCopilot/components/AiAgentIcon';
-import { useAiAgentButtonVisibility } from '../../../ee/features/aiCopilot/hooks/useAiAgentsButtonVisibility';
 import { useProject } from '../../../hooks/useProject';
 import { useOptionalProjectRoute } from '../../../hooks/useProjectRoute';
 import { useRecentContent } from '../../../hooks/useRecentContent';
@@ -147,8 +147,11 @@ const Omnibar: FC<Props> = ({ projectUuid }) => {
         [spaceSummaries],
     );
 
-    const { user } = useApp();
-    const isAiAgentsEnabled = useAiAgentButtonVisibility();
+    const { health, user } = useApp();
+    const isEnterpriseLicensed =
+        health.data !== undefined && health.data.license?.valid !== false;
+    const [eeAiAgentsEnabled, setEeAiAgentsEnabled] = useState(false);
+    const isAiAgentsEnabled = isEnterpriseLicensed && eeAiAgentsEnabled;
     const canManageExplore =
         user.data?.ability?.can(
             'manage',
@@ -398,6 +401,9 @@ const Omnibar: FC<Props> = ({ projectUuid }) => {
                     />
                 )}
             </Transition>
+            {isEnterpriseLicensed ? (
+                <EnterpriseAiVisibilityProbe onChange={setEeAiAgentsEnabled} />
+            ) : null}
 
             {/* The navbar renders inside a forced-dark provider, but this
                 modal portals onto the page — re-anchor the subtree to the

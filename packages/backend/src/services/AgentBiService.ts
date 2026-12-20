@@ -1,13 +1,16 @@
 import { subject } from '@casl/ability';
 import {
+    createAgentPersonaStore,
     createContentFetchClient,
     createDiscoveryFetchClient,
     createExportFetchClient,
+    createGovernanceStore,
     createLightdashV2Client,
     createOpenAiChatClient,
     createSkillStore,
     createThreadStore,
     createToolCatalog,
+    createVerifiedAnswerStore,
     createViewConfigStore,
     defaultCapabilityToggles,
     defaultExportPollConfig,
@@ -21,6 +24,7 @@ import {
     runAgentTurn,
     searchCatalogDocuments,
     selectPresetForProject,
+    type AgentPersonaStore,
     type AgentPrincipal,
     type ApprovalRequest,
     type AuditQueryClient,
@@ -30,6 +34,7 @@ import {
     type ContentSqlApproval,
     type ContentValidators,
     type ExternalPreset,
+    type GovernanceStore,
     type LlmChatClient,
     type McpServerDeps,
     type OrchestratorEvent,
@@ -39,6 +44,7 @@ import {
     type RuntimePinnedContext,
     type SkillStore,
     type ThreadStore,
+    type VerifiedAnswerStore,
     type ViewConfigStore,
 } from '@lightdash/agent-bi';
 import {
@@ -197,6 +203,27 @@ export class AgentBiService extends BaseService {
         });
     }
 
+    /** Returns the PostgreSQL repository for Verified Answers / Golden SQL (#8). */
+    getVerifiedAnswerStore(): VerifiedAnswerStore {
+        return createVerifiedAnswerStore({
+            query: (text, params) => this.agentBiModel.query(text, params),
+        });
+    }
+
+    /** Returns the PostgreSQL repository for Multi-Agent Personas (#9). */
+    getAgentPersonaStore(): AgentPersonaStore {
+        return createAgentPersonaStore({
+            query: (text, params) => this.agentBiModel.query(text, params),
+        });
+    }
+
+    /** Returns the PostgreSQL repository for thread shares, usage, audit, and org settings (#10). */
+    getGovernanceStore(): GovernanceStore {
+        return createGovernanceStore({
+            query: (text, params) => this.agentBiModel.query(text, params),
+        });
+    }
+
     /** Checks whether the caller holds editor+ permissions on the target project. */
     async canEditProjectWorkspace(
         account: Account | SessionUser,
@@ -220,6 +247,33 @@ export class AgentBiService extends BaseService {
                 }),
             )
         );
+    }
+
+    /** Requires admin permissions on the project or organization for governance settings and audit inspection. */
+    async requireProjectAdmin(
+        account: Account | SessionUser,
+        projectUuid: string,
+    ): Promise<{ organizationUuid: string }> {
+        const project = await this.getProjectOrThrow(projectUuid);
+        const ability = this.createAuditedAbility(account);
+        const allowed =
+            ability.can(
+                'manage',
+                subject('Project', {
+                    organizationUuid: project.organizationUuid,
+                    projectUuid,
+                }),
+            ) ||
+            ability.can(
+                'manage',
+                subject('Organization', {
+                    organizationUuid: project.organizationUuid,
+                }),
+            );
+        if (!allowed) {
+            throw new ForbiddenError();
+        }
+        return { organizationUuid: project.organizationUuid };
     }
 
     /** Requires editor+ permissions on the target project. */
@@ -554,13 +608,90 @@ export class AgentBiService extends BaseService {
             (input.resumeApproved === undefined
                 ? ''
                 : JSON.stringify(input.resumeApproved.input ?? null));
+        let activePersona: {
+            allowedExplores: string[];
+            instructions: string;
+            name: string;
+        } | null = null;
+        let matchedVerifiedAnswers: Array<{
+            answerSummary: string;
+            compiledSql: string | null;
+            exploreName: string | null;
+            question: string;
+        }> = [];
+        let effectiveToggles = defaultCapabilityToggles();
+        let orgDefaultModel: string | null = null;
+        if (input.llm === undefined) {
+            try {
+                const personaStore = this.getAgentPersonaStore();
+                const found = input.runtimeOverrides?.personaUuid
+                    ? await personaStore.get(
+                          input.projectUuid,
+                          input.runtimeOverrides.personaUuid,
+                      )
+                    : await personaStore.getDefault(input.projectUuid);
+                if (found) {
+                    activePersona = {
+                        allowedExplores: found.allowedExplores,
+                        instructions: found.instructions,
+                        name: found.name,
+                    };
+                }
+            } catch {
+                // Best-effort persona lookup (table may not exist in older schemas).
+            }
+            try {
+                const hits = await this.getVerifiedAnswerStore().search(
+                    input.projectUuid,
+                    catalogQuery,
+                    3,
+                );
+                matchedVerifiedAnswers = hits.map((h) => ({
+                    answerSummary: h.answerSummary,
+                    compiledSql: h.compiledSql,
+                    exploreName: h.exploreName,
+                    question: h.question,
+                }));
+            } catch {
+                // Best-effort verified answers retrieval.
+            }
+            try {
+                const orgCfg = await this.getGovernanceStore().getOrgSettings(
+                    access.organizationUuid,
+                );
+                if (orgCfg) {
+                    effectiveToggles = {
+                        ...effectiveToggles,
+                        ...orgCfg.capabilityToggles,
+                    };
+                    orgDefaultModel = orgCfg.defaultModel;
+                }
+            } catch {
+                // Best-effort org governance settings lookup.
+            }
+        }
+        const personaScopeSet =
+            activePersona && activePersona.allowedExplores.length > 0
+                ? new Set(activePersona.allowedExplores)
+                : null;
         const { getCatalogVisibility } = input;
         const effectiveCatalogLimit = Math.min(catalogSearchLimit, 4);
         let cachedMatches: CatalogDocument[] | null = null;
         let cachedVisibilityKey: string | null = null;
         const getCatalogContext = getCatalogVisibility
             ? async () => {
-                  const visibility = await getCatalogVisibility();
+                  const rawVisibility = await getCatalogVisibility();
+                  const visibility: CatalogVisibility =
+                      personaScopeSet !== null
+                          ? {
+                                ...rawVisibility,
+                                allowedExplores: new Set(
+                                    Array.from(
+                                        rawVisibility.allowedExplores,
+                                    ).filter((e) => personaScopeSet.has(e)),
+                                ),
+                            }
+                          : rawVisibility;
                   const visKey = Array.from(visibility.allowedExplores)
                       .sort()
                       .join('|');
@@ -626,9 +757,15 @@ export class AgentBiService extends BaseService {
             history,
             llm: input.llm ?? this.buildLlmClient(),
             maxTurns: input.maxTurns,
-            model: input.model ?? configuredModel ?? '',
+            model: input.model ?? orgDefaultModel ?? configuredModel ?? '',
+            persona: activePersona
+                ? {
+                      instructions: activePersona.instructions,
+                      name: activePersona.name,
+                  }
+                : null,
             pinnedContext: input.pinnedContext ?? null,
-            policyToggles: defaultCapabilityToggles(),
+            policyToggles: effectiveToggles,
             principal: input.principal,
             projectUuid: input.projectUuid,
             resumeApproved: input.resumeApproved ?? null,
@@ -641,6 +778,7 @@ export class AgentBiService extends BaseService {
             },
             getCatalogContext,
             userText: input.userText ?? '',
+            verifiedAnswers: matchedVerifiedAnswers,
             onEvent: (event) => {
                 if (event.type === 'tool_call') {
                     toolSteps.push({ id: event.id, tool: event.tool });
@@ -710,6 +848,29 @@ export class AgentBiService extends BaseService {
                 access,
             );
             savedMessageUuid = savedMessage.messageUuid;
+            if (
+                input.llm === undefined &&
+                (outcome.usage.promptTokens > 0 ||
+                    outcome.usage.completionTokens > 0)
+            ) {
+                await this.getGovernanceStore()
+                    .recordUsage({
+                        completionTokens: outcome.usage.completionTokens,
+                        model:
+                            input.model ??
+                            orgDefaultModel ??
+                            configuredModel ??
+                            'default',
+                        organizationUuid: access.organizationUuid,
+                        projectUuid: input.projectUuid,
+                        promptTokens: outcome.usage.promptTokens,
+                        threadUuid: thread.threadUuid,
+                        userUuid: input.principal.userUuid,
+                    })
+                    .catch(() => {
+                        // Best-effort token usage logging.
+                    });
+            }
         }
         if (deferredDoneEvent !== null) {
             const donePayload: Extract<OrchestratorEvent, { type: 'done' }> =

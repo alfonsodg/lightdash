@@ -9,10 +9,10 @@ import ForbiddenPanel from '../components/ForbiddenPanel';
 import { HomepageContentPanel } from '../components/Home/HomepageContentPanel';
 import LandingPanel from '../components/Home/LandingPanel';
 import OnboardingPanel from '../components/Home/OnboardingPanel/index';
+import { EnterpriseAiVisibilityProbe } from '../components/NavBar/EnterpriseAiVisibilityProbe';
 import PageSpinner from '../components/PageSpinner';
 import PinnedAndFavoritesSection from '../components/PinnedAndFavoritesSection';
 import AiSearchBox from '../ee/components/Home/AiSearchBox';
-import { useAiAgentButtonVisibility } from '../ee/features/aiCopilot/hooks/useAiAgentsButtonVisibility';
 import { AdminHomepageControls } from '../ee/features/homepageBuilder/AdminHomepageControls';
 import { PersonalFavoritesBar } from '../ee/features/homepageBuilder/blocks/FavoritesBlock';
 import { DayOneHomepage } from '../ee/features/homepageBuilder/DayOneHomepage';
@@ -55,8 +55,11 @@ const Home: FC = () => {
         isInitialLoading: isMostPopularAndRecentlyUpdatedLoading,
     } = useMostPopularAndRecentlyUpdated(selectedProjectUuid);
 
-    const { user } = useApp();
-    const isAiAgentsEnabled = useAiAgentButtonVisibility();
+    const { health, user } = useApp();
+    const isEnterpriseLicensed =
+        health.data !== undefined && health.data.license?.valid !== false;
+    const [eeAiAgentsEnabled, setEeAiAgentsEnabled] = useState(false);
+    const isAiAgentsEnabled = isEnterpriseLicensed && eeAiAgentsEnabled;
     // The commercial flag (per-org, default-off) is the only gate — AI-less
     // orgs get the day-0/builder experience with the non-AI hero variant.
     const {
@@ -253,6 +256,9 @@ const Home: FC = () => {
 
     return (
         <>
+            {isEnterpriseLicensed ? (
+                <EnterpriseAiVisibilityProbe onChange={setEeAiAgentsEnabled} />
+            ) : null}
             {body}
             {/* Page-level so it survives the org-wide flip: the success
                 screen then shows over the new homepage it is describing */}

@@ -15,6 +15,19 @@ export interface RuntimeOverrides {
     filters?: Record<string, unknown>;
     locale?: 'es' | 'en';
     parameters?: Record<string, unknown>;
+    personaUuid?: string;
+}
+
+export interface OrchestratorPersona {
+    instructions: string;
+    name: string;
+}
+
+export interface OrchestratorVerifiedAnswer {
+    answerSummary: string;
+    compiledSql: string | null;
+    exploreName: string | null;
+    question: string;
 }
 
 export interface OrchestratorSkill {
@@ -34,11 +47,13 @@ export const escapeUntrusted = (value: string): string =>
 
 export interface PromptContext {
     catalogMatches: CatalogDocument[];
+    persona?: OrchestratorPersona | null;
     pinnedContext?: RuntimePinnedContext | null;
     projectUuid?: string;
     runtimeOverrides?: RuntimeOverrides | null;
     skills: OrchestratorSkill[];
     toolNames: string[];
+    verifiedAnswers?: OrchestratorVerifiedAnswer[];
 }
 
 const MAX_CATALOG_DOCS = 4;
@@ -72,6 +87,34 @@ export const buildSystemPrompt = (context: PromptContext): string => {
             : []),
         `## Tools\n${context.toolNames.join(', ')}`,
     ];
+    if (
+        context.persona !== undefined &&
+        context.persona !== null &&
+        context.persona.instructions.trim().length > 0
+    ) {
+        lines.push(
+            `## Active Analyst Persona: ${escapeUntrusted(context.persona.name)}\n<untrusted source="agent-persona">\n${escapeUntrusted(context.persona.instructions.slice(0, 2000))}\n</untrusted>`,
+        );
+    }
+    if (
+        context.verifiedAnswers !== undefined &&
+        context.verifiedAnswers.length > 0
+    ) {
+        const examples = context.verifiedAnswers.slice(0, 3).map((item) => {
+            const parts = [`Q: ${item.question}`];
+            if (item.exploreName) parts.push(`Explore: ${item.exploreName}`);
+            if (item.compiledSql) {
+                parts.push(`SQL: ${item.compiledSql.slice(0, 400)}`);
+            }
+            if (item.answerSummary) {
+                parts.push(`Summary: ${item.answerSummary.slice(0, 250)}`);
+            }
+            return `- ${parts.join(' | ')}`;
+        });
+        lines.push(
+            `Reference verified golden answers when relevant:\n<untrusted source="verified-answers">\n${escapeUntrusted(examples.join('\n'))}\n</untrusted>`,
+        );
+    }
     if (context.skills.length > 0) {
         const trimmedSkills = context.skills.slice(0, MAX_SKILLS).map((skill) => {
             const content =

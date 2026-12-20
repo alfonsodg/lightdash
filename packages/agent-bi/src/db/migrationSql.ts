@@ -128,6 +128,79 @@ export function buildForwardStatements(schema?: string): string[] {
     PRIMARY KEY (message_uuid, user_uuid)
 )`,
         `CREATE INDEX IF NOT EXISTS message_feedback_message_idx ON "${s}"."${AGENT_EXT_TABLES.messageFeedback}" (message_uuid)`,
+        `CREATE TABLE IF NOT EXISTS "${s}"."${AGENT_EXT_TABLES.verifiedAnswers}" (
+    verified_uuid uuid PRIMARY KEY DEFAULT uuid_generate_v4(),
+    organization_uuid uuid NOT NULL,
+    project_uuid uuid NOT NULL,
+    question text NOT NULL,
+    explore_name text,
+    metric_query_json jsonb NOT NULL DEFAULT '{}'::jsonb,
+    compiled_sql text,
+    chart_config_json jsonb NOT NULL DEFAULT '{}'::jsonb,
+    answer_summary text NOT NULL DEFAULT '',
+    verified_by uuid NOT NULL,
+    document tsvector GENERATED ALWAYS AS (to_tsvector('simple', coalesce(question, '') || ' ' || coalesce(explore_name, '') || ' ' || coalesce(answer_summary, ''))) STORED,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now()
+)`,
+        `CREATE INDEX IF NOT EXISTS verified_answers_project_idx ON "${s}"."${AGENT_EXT_TABLES.verifiedAnswers}" (project_uuid)`,
+        `CREATE INDEX IF NOT EXISTS verified_answers_document_idx ON "${s}"."${AGENT_EXT_TABLES.verifiedAnswers}" USING gin (document)`,
+        `CREATE TABLE IF NOT EXISTS "${s}"."${AGENT_EXT_TABLES.agents}" (
+    agent_uuid uuid PRIMARY KEY DEFAULT uuid_generate_v4(),
+    organization_uuid uuid NOT NULL,
+    project_uuid uuid NOT NULL,
+    slug text NOT NULL,
+    name text NOT NULL,
+    description text NOT NULL DEFAULT '',
+    instructions text NOT NULL DEFAULT '',
+    allowed_explores jsonb NOT NULL DEFAULT '[]'::jsonb,
+    is_default boolean NOT NULL DEFAULT false,
+    version integer NOT NULL DEFAULT 1,
+    created_by uuid NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now(),
+    UNIQUE (project_uuid, slug)
+)`,
+        `CREATE INDEX IF NOT EXISTS agents_project_idx ON "${s}"."${AGENT_EXT_TABLES.agents}" (project_uuid)`,
+        `CREATE TABLE IF NOT EXISTS "${s}"."${AGENT_EXT_TABLES.agentInstructionVersions}" (
+    version_uuid uuid PRIMARY KEY DEFAULT uuid_generate_v4(),
+    agent_uuid uuid NOT NULL REFERENCES "${s}"."${AGENT_EXT_TABLES.agents}" (agent_uuid) ON DELETE CASCADE,
+    version integer NOT NULL,
+    instructions text NOT NULL DEFAULT '',
+    created_by uuid,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    UNIQUE (agent_uuid, version)
+)`,
+        `CREATE TABLE IF NOT EXISTS "${s}"."${AGENT_EXT_TABLES.threadShares}" (
+    share_token text PRIMARY KEY,
+    thread_uuid uuid NOT NULL REFERENCES "${s}"."${AGENT_EXT_TABLES.threads}" (thread_uuid) ON DELETE CASCADE,
+    organization_uuid uuid NOT NULL,
+    project_uuid uuid NOT NULL,
+    created_by uuid NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    revoked_at timestamptz
+)`,
+        `CREATE INDEX IF NOT EXISTS thread_shares_thread_idx ON "${s}"."${AGENT_EXT_TABLES.threadShares}" (thread_uuid)`,
+        `CREATE TABLE IF NOT EXISTS "${s}"."${AGENT_EXT_TABLES.usageLogs}" (
+    usage_id bigint PRIMARY KEY GENERATED ALWAYS AS IDENTITY,
+    organization_uuid uuid NOT NULL,
+    project_uuid uuid NOT NULL,
+    thread_uuid uuid,
+    user_uuid uuid,
+    model text NOT NULL DEFAULT '',
+    prompt_tokens integer NOT NULL DEFAULT 0,
+    completion_tokens integer NOT NULL DEFAULT 0,
+    created_at timestamptz NOT NULL DEFAULT now()
+)`,
+        `CREATE INDEX IF NOT EXISTS usage_logs_org_idx ON "${s}"."${AGENT_EXT_TABLES.usageLogs}" (organization_uuid, created_at DESC)`,
+        `CREATE TABLE IF NOT EXISTS "${s}"."${AGENT_EXT_TABLES.orgSettings}" (
+    organization_uuid uuid PRIMARY KEY,
+    capability_toggles jsonb NOT NULL DEFAULT '{}'::jsonb,
+    default_model text,
+    llm_endpoint text,
+    updated_by uuid,
+    updated_at timestamptz NOT NULL DEFAULT now()
+)`,
         `INSERT INTO "${s}"."${AGENT_EXT_TABLES.migrations}" (version) VALUES ('${AGENT_EXT_MIGRATION_VERSION}') ON CONFLICT (version) DO NOTHING`,
     ];
 }
@@ -139,6 +212,12 @@ export function buildRollbackStatements(schema?: string): string[] {
     return [
         `SET LOCAL lock_timeout = '60s'`,
         `DELETE FROM "${s}"."${AGENT_EXT_TABLES.migrations}" WHERE version = '${AGENT_EXT_MIGRATION_VERSION}'`,
+        `DROP TABLE IF EXISTS "${s}"."${AGENT_EXT_TABLES.orgSettings}"`,
+        `DROP TABLE IF EXISTS "${s}"."${AGENT_EXT_TABLES.usageLogs}"`,
+        `DROP TABLE IF EXISTS "${s}"."${AGENT_EXT_TABLES.threadShares}"`,
+        `DROP TABLE IF EXISTS "${s}"."${AGENT_EXT_TABLES.agentInstructionVersions}"`,
+        `DROP TABLE IF EXISTS "${s}"."${AGENT_EXT_TABLES.agents}"`,
+        `DROP TABLE IF EXISTS "${s}"."${AGENT_EXT_TABLES.verifiedAnswers}"`,
         `DROP TABLE IF EXISTS "${s}"."${AGENT_EXT_TABLES.messageFeedback}"`,
         `DROP TABLE IF EXISTS "${s}"."${AGENT_EXT_TABLES.templateFavorites}"`,
         `DROP TABLE IF EXISTS "${s}"."${AGENT_EXT_TABLES.templates}"`,
