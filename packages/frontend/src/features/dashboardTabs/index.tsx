@@ -40,7 +40,7 @@ import { ScrollToTop } from '../../components/common/ScrollToTop';
 import { SortableList } from '../../components/common/Sortable/Sortable';
 import { StickyWithDetection } from '../../components/common/StickyWithDetection';
 import EmptyStateNoTiles from '../../components/DashboardTiles/EmptyStateNoTiles';
-import { useIsLauncherMounted } from '../../ee/features/aiCopilot/components/Launcher/useIsLauncherMounted';
+import { EnterpriseLauncherMountedProbe } from '../../components/NavBar/EnterpriseAiVisibilityProbe';
 import { useUiStrings } from '../../ee/providers/Embed/useUiStrings';
 import { useActiveTabParameters } from '../../hooks/dashboard/useActiveTabParameters';
 import { useHighlightedTile } from '../../hooks/dashboard/useTileLink';
@@ -417,8 +417,11 @@ const DashboardTabs: FC<DashboardTabsProps> = ({
         : isFiltersCollapsed;
 
     const [isHeaderStuck, setIsHeaderStuck] = useState<boolean>(false);
+    const isEnterpriseLicensed =
+        health.data !== undefined && health.data.license?.valid !== false;
+    const [eeLauncherMounted, setEeLauncherMounted] = useState<boolean>(false);
 
-    const isLauncherMounted = useIsLauncherMounted(projectUuid);
+    const isLauncherMounted = isEnterpriseLicensed && eeLauncherMounted;
     const scrollToTopBottom = isLauncherMounted
         ? SCROLL_TO_TOP_BOTTOM_WITH_LAUNCHER
         : SCROLL_TO_TOP_BOTTOM;
@@ -1408,6 +1411,13 @@ const DashboardTabs: FC<DashboardTabsProps> = ({
                     )}
                 </Tabs>
             </Flex>
+
+            {isEnterpriseLicensed ? (
+                <EnterpriseLauncherMountedProbe
+                    projectUuid={projectUuid}
+                    onChange={setEeLauncherMounted}
+                />
+            ) : null}
 
             <ScrollToTop show={isHeaderStuck} bottom={scrollToTopBottom} />
         </SortableList>

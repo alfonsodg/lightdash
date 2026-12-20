@@ -20,6 +20,7 @@ import {
 } from './agentOrchestratorHelpers';
 import {
     buildSystemPrompt,
+    type OrchestratorKnowledgeDoc,
     type OrchestratorPersona,
     type OrchestratorSkill,
     type OrchestratorVerifiedAnswer,
@@ -109,8 +110,10 @@ export interface OrchestratorDeps {
         visibility: CatalogVisibility;
     }>;
     history?: LlmChatMessage[];
+    knowledgeDocs?: OrchestratorKnowledgeDoc[];
     llm: LlmChatClient;
     maxTurns?: number;
+    memories?: string[];
     model: string;
     persona?: OrchestratorPersona | null;
     pinnedContext?: RuntimePinnedContext | null;
@@ -175,6 +178,8 @@ export const runAgentTurn = async (
     const buildPrompt = (catalogMatches: CatalogDocument[]) =>
         buildSystemPrompt({
             catalogMatches,
+            knowledgeDocs: input.knowledgeDocs,
+            memories: input.memories,
             persona: input.persona ?? null,
             pinnedContext: input.pinnedContext ?? null,
             projectUuid: input.projectUuid,

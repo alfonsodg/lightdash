@@ -43,6 +43,7 @@ import { AgentBiChatMessage } from '../components/AgentBiChatMessage';
 import AgentBiContextualDrawer, {
     type AgentBiDrawerContext,
 } from '../components/AgentBiContextualDrawer';
+import { AgentBiEnterpriseSuiteModal } from '../components/AgentBiEnterpriseSuiteModal';
 import { AgentBiFloatingAssistant } from '../components/AgentBiFloatingAssistant';
 import AgentBiFocusedView, {
     type ExplainerMessage,
@@ -230,6 +231,7 @@ const AgentBiWorkspacePage: FC<Props> = ({ dashboardContext = null }) => {
     >({});
     const [personasOpen, setPersonasOpen] = useState(false);
     const [governanceOpen, setGovernanceOpen] = useState(false);
+    const [suiteOpen, setSuiteOpen] = useState(false);
     const [personas, setPersonas] = useState<AgentBiPersona[]>([]);
     const [selectedPersonaUuid, setSelectedPersonaUuid] = useState<
         string | null
@@ -1054,6 +1056,15 @@ const AgentBiWorkspacePage: FC<Props> = ({ dashboardContext = null }) => {
                     </Button>
                     <Button
                         size="xs"
+                        color="violet"
+                        variant="light"
+                        leftSection={<IconSparkles size={14} />}
+                        onClick={() => setSuiteOpen(true)}
+                    >
+                        Suite IA
+                    </Button>
+                    <Button
+                        size="xs"
                         color="teal"
                         variant="light"
                         leftSection={<IconPlus size={14} />}
@@ -1622,6 +1633,11 @@ const AgentBiWorkspacePage: FC<Props> = ({ dashboardContext = null }) => {
             <AgentBiGovernanceModal
                 opened={governanceOpen}
                 onClose={() => setGovernanceOpen(false)}
+                projectUuid={goldProjectUuid}
+            />
+            <AgentBiEnterpriseSuiteModal
+                opened={suiteOpen}
+                onClose={() => setSuiteOpen(false)}
                 projectUuid={goldProjectUuid}
             />
             <AgentBiMetricBuilderModal

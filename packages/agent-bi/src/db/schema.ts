@@ -1,7 +1,7 @@
 export const AGENT_EXT_SCHEMA = 'agent_ext';
 
 export const AGENT_EXT_MIGRATION_VERSION =
-    '0006_agent_ext_verified_personas_governance';
+    '0007_agent_ext_wave3_enterprise_parity';
 
 export const CATALOG_EMBEDDING_DIMENSIONS = 1536;
 
@@ -21,6 +21,15 @@ export const AGENT_EXT_TABLES = {
     agentInstructionVersions: 'agent_instruction_versions',
     usageLogs: 'usage_logs',
     orgSettings: 'org_settings',
+    evals: 'evals',
+    evalPrompts: 'eval_prompts',
+    evalRuns: 'eval_runs',
+    evalResults: 'eval_results',
+    memories: 'memories',
+    knowledgeDocs: 'knowledge_docs',
+    researchRuns: 'research_runs',
+    scheduledSummaries: 'scheduled_summaries',
+    externalMcps: 'external_mcps',
     migrations: 'migrations',
 } as const;
 

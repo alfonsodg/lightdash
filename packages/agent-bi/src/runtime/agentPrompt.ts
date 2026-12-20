@@ -35,6 +35,11 @@ export interface OrchestratorSkill {
     slug: string;
 }
 
+export interface OrchestratorKnowledgeDoc {
+    content: string;
+    title: string;
+}
+
 const UNTRUSTED_OPEN = '<untrusted';
 const UNTRUSTED_CLOSE = '</untrusted>';
 
@@ -47,6 +52,8 @@ export const escapeUntrusted = (value: string): string =>
 
 export interface PromptContext {
     catalogMatches: CatalogDocument[];
+    knowledgeDocs?: OrchestratorKnowledgeDoc[];
+    memories?: string[];
     persona?: OrchestratorPersona | null;
     pinnedContext?: RuntimePinnedContext | null;
     projectUuid?: string;
@@ -113,6 +120,30 @@ export const buildSystemPrompt = (context: PromptContext): string => {
         });
         lines.push(
             `Reference verified golden answers when relevant:\n<untrusted source="verified-answers">\n${escapeUntrusted(examples.join('\n'))}\n</untrusted>`,
+        );
+    }
+    if (context.memories !== undefined && context.memories.length > 0) {
+        const rendered = context.memories
+            .slice(0, 10)
+            .map((mem) => `- ${escapeUntrusted(mem.slice(0, 300))}`)
+            .join('\n');
+        lines.push(
+            `Remembered project & user conventions:\n<untrusted source="memories">\n${rendered}\n</untrusted>`,
+        );
+    }
+    if (
+        context.knowledgeDocs !== undefined &&
+        context.knowledgeDocs.length > 0
+    ) {
+        const renderedDocs = context.knowledgeDocs
+            .slice(0, 4)
+            .map(
+                (doc) =>
+                    `### ${escapeUntrusted(doc.title)}\n${escapeUntrusted(doc.content.slice(0, 1200))}`,
+            )
+            .join('\n\n');
+        lines.push(
+            `Project reference documents:\n<untrusted source="knowledge-docs">\n${renderedDocs}\n</untrusted>`,
         );
     }
     if (context.skills.length > 0) {
