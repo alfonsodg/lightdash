@@ -63,6 +63,7 @@ export {
 export {
     buildSystemPrompt,
     escapeUntrusted,
+    type OrchestratorKnowledgeDoc,
     type OrchestratorPersona,
     type OrchestratorSkill,
     type OrchestratorVerifiedAnswer,
@@ -85,3 +86,29 @@ export {
     type LlmChatTool,
     type LlmUsage,
 } from './llmClient';
+export {
+    createWave3EvalStore,
+    type EvalPromptRecord,
+    type EvalResultRecord,
+    type EvalRunRecord,
+    type EvalSuiteRecord,
+    type Wave3EvalStore,
+    type Wave3QueryClient,
+} from './wave3EvalRepository';
+export {
+    createWave3Store,
+    type ExternalMcpRecord,
+    type KnowledgeDocRecord,
+    type MemoryRecord,
+    type MemoryScope,
+    type ResearchFindingRecord,
+    type ResearchRunRecord,
+    type ScheduledSummaryRecord,
+    type Wave3Store,
+} from './wave3Repository';
+export {
+    distillMemoriesFromMessages,
+    judgeEvalAnswer,
+    runDeepResearchWorkflow,
+    type EvalJudgement,
+} from './wave3Workflows';

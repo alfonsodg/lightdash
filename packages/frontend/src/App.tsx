@@ -4,8 +4,8 @@ import { flushSync } from 'react-dom';
 import { createBrowserRouter, Outlet, RouterProvider } from 'react-router';
 import { APP_ROUTES } from './AppRoutes';
 import { DocumentTitle } from './components/common/DocumentTitle';
+import { EnterpriseAiAgentsWrapper } from './components/NavBar/EnterpriseAiVisibilityProbe';
 import VersionAutoUpdater from './components/VersionAutoUpdater/VersionAutoUpdater';
-import { AiAgentsGlobalProvider } from './ee/features/aiCopilot/components/Launcher/AiAgentsGlobalProvider';
 import { parseEmbedThemeParams } from './ee/providers/Embed/parseEmbedThemeParams';
 import { AgentBiExtProvider } from './ext/agentBi/AgentBiExtProvider';
 import BuildSkewRefresher from './features/buildHashHandshake/BuildSkewRefresher';
@@ -55,11 +55,11 @@ const router = sentryCreateBrowserRouter([
                                     <ActiveJobProvider>
                                         <SchedulerJobsProvider>
                                             <ChartColorMappingContextProvider>
-                                                <AiAgentsGlobalProvider>
+                                                <EnterpriseAiAgentsWrapper>
                                                     <AgentBiExtProvider>
                                                         <Outlet />
                                                     </AgentBiExtProvider>
-                                                </AiAgentsGlobalProvider>
+                                                </EnterpriseAiAgentsWrapper>
                                             </ChartColorMappingContextProvider>
                                         </SchedulerJobsProvider>
                                     </ActiveJobProvider>

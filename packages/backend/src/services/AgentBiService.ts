@@ -12,6 +12,8 @@ import {
     createToolCatalog,
     createVerifiedAnswerStore,
     createViewConfigStore,
+    createWave3EvalStore,
+    createWave3Store,
     defaultCapabilityToggles,
     defaultExportPollConfig,
     getAgentBiConfig,
@@ -20,6 +22,7 @@ import {
     loadExternalSkills,
     recordAuditEvent,
     requestApproval,
+    resolveAgentPrincipal,
     resolveApproval,
     runAgentTurn,
     searchCatalogDocuments,
@@ -33,19 +36,27 @@ import {
     type CatalogVisibility,
     type ContentSqlApproval,
     type ContentValidators,
+    type EvalResultRecord,
+    type EvalRunRecord,
     type ExternalPreset,
     type GovernanceStore,
     type LlmChatClient,
     type McpServerDeps,
+    type MemoryRecord,
     type OrchestratorEvent,
+    type OrchestratorKnowledgeDoc,
     type OrchestratorOutcome,
     type RawSqlGuardrails,
+    type ResearchRunRecord,
     type RuntimeOverrides,
     type RuntimePinnedContext,
+    type ScheduledSummaryRecord,
     type SkillStore,
     type ThreadStore,
     type VerifiedAnswerStore,
     type ViewConfigStore,
+    type Wave3EvalStore,
+    type Wave3Store,
 } from '@lightdash/agent-bi';
 import {
     ForbiddenError,
@@ -68,6 +79,13 @@ import {
     toThreadHistory,
 } from './AgentBiServiceHelpers';
 import { BaseService } from './BaseService';
+import {
+    distillThreadMemoriesHelper,
+    executeDeepResearchHelper,
+    executeEvalSuiteHelper,
+    probeExternalMcpHelper,
+    triggerScheduledSummaryHelper,
+} from './wave3ServiceHelpers';
 
 export class AgentBiService extends BaseService {
     private readonly agentBiModel: AgentBiModel;
@@ -220,6 +238,20 @@ export class AgentBiService extends BaseService {
     /** Returns the PostgreSQL repository for thread shares, usage, audit, and org settings (#10). */
     getGovernanceStore(): GovernanceStore {
         return createGovernanceStore({
+            query: (text, params) => this.agentBiModel.query(text, params),
+        });
+    }
+
+    /** Returns the PostgreSQL repository for evaluation suites, prompts, and runs (#11). */
+    getWave3EvalStore(): Wave3EvalStore {
+        return createWave3EvalStore({
+            query: (text, params) => this.agentBiModel.query(text, params),
+        });
+    }
+
+    /** Returns the PostgreSQL repository for memories, docs, deep research, schedules, and external MCPs (#11). */
+    getWave3Store(): Wave3Store {
+        return createWave3Store({
             query: (text, params) => this.agentBiModel.query(text, params),
         });
     }
@@ -621,6 +653,8 @@ export class AgentBiService extends BaseService {
         }> = [];
         let effectiveToggles = defaultCapabilityToggles();
         let orgDefaultModel: string | null = null;
+        let injectedMemories: string[] = [];
+        let injectedKnowledgeDocs: OrchestratorKnowledgeDoc[] = [];
         if (input.llm === undefined) {
             try {
                 const personaStore = this.getAgentPersonaStore();
@@ -668,6 +702,27 @@ export class AgentBiService extends BaseService {
                 }
             } catch {
                 // Best-effort org governance settings lookup.
+            }
+            try {
+                const wave3 = this.getWave3Store();
+                const [mems, docs] = await Promise.all([
+                    wave3.listMemories(
+                        input.projectUuid,
+                        input.principal.userUuid,
+                    ),
+                    wave3.findRelevantKnowledgeDocs(
+                        input.projectUuid,
+                        catalogQuery,
+                        4,
+                    ),
+                ]);
+                injectedMemories = mems.map((item) => item.content);
+                injectedKnowledgeDocs = docs.map((doc) => ({
+                    content: doc.content,
+                    title: doc.title,
+                }));
+            } catch {
+                // Best-effort Wave 3 memory and knowledge retrieval.
             }
         }
         const personaScopeSet =
@@ -755,8 +810,10 @@ export class AgentBiService extends BaseService {
             authorizeContext: input.authorizeContext,
             catalogMatches,
             history,
+            knowledgeDocs: injectedKnowledgeDocs,
             llm: input.llm ?? this.buildLlmClient(),
             maxTurns: input.maxTurns,
+            memories: injectedMemories,
             model: input.model ?? orgDefaultModel ?? configuredModel ?? '',
             persona: activePersona
                 ? {
@@ -939,5 +996,253 @@ export class AgentBiService extends BaseService {
             preset: selectPresetForProject(file, context),
             presets: file.presets,
         };
+    }
+
+    private async resolveEffectiveModel(projectUuid: string): Promise<string> {
+        const configured = getAgentBiConfig().model ?? '';
+        try {
+            const project = await this.getProjectOrThrow(projectUuid);
+            const orgCfg = await this.getGovernanceStore().getOrgSettings(
+                project.organizationUuid,
+            );
+            return orgCfg?.defaultModel ?? configured;
+        } catch {
+            return configured;
+        }
+    }
+
+    /** Executes an eval suite with Lightdash tools and grades each result via LLM-as-judge (#11). */
+    async runEvalSuite(input: {
+        account: Account | SessionUser;
+        actorUuid: string;
+        evalUuid: string;
+        headers?: Record<string, string>;
+        organizationUuid: string;
+        projectUuid: string;
+    }): Promise<{ results: EvalResultRecord[]; run: EvalRunRecord }> {
+        const llm = this.buildLlmClient();
+        const model = await this.resolveEffectiveModel(input.projectUuid);
+        await this.requireProjectEditor(input.account, input.projectUuid);
+        const ability = this.createAuditedAbility(input.account);
+        const principal = resolveAgentPrincipal({
+            ability: {
+                can: (action: string, subj: string) =>
+                    ability.can(action as never, subj as never),
+            },
+            authType: 'session',
+            organizationUuid: input.organizationUuid,
+            userUuid: input.actorUuid,
+        });
+        const catalog = createToolCatalog(
+            this.buildToolDeps(input.headers ?? {}),
+        );
+
+        const result = await executeEvalSuiteHelper({
+            createdBy: input.actorUuid,
+            evalStore: this.getWave3EvalStore(),
+            evalUuid: input.evalUuid,
+            llm,
+            model,
+            projectUuid: input.projectUuid,
+            runPrompt: async (promptText) => {
+                const catalogMatches = await this.searchCatalogForProject(
+                    input.projectUuid,
+                    promptText,
+                    4,
+                    { allowedExplores: new Set() },
+                );
+                let capturedSql: string | null = null;
+                const turnOutcome = await runAgentTurn({
+                    approvals: null,
+                    catalogMatches,
+                    llm,
+                    maxTurns: 4,
+                    model,
+                    onEvent: (event) => {
+                        if (
+                            event.type === 'chart_artifact' &&
+                            event.preview?.compiledSql
+                        ) {
+                            capturedSql = event.preview.compiledSql;
+                        }
+                    },
+                    policyToggles: defaultCapabilityToggles(),
+                    principal,
+                    projectUuid: input.projectUuid,
+                    skills: [],
+                    tools: {
+                        execute: (tool, toolInput, toolPrincipal, options) =>
+                            catalog.execute(
+                                tool,
+                                toolInput,
+                                toolPrincipal,
+                                options,
+                            ),
+                    },
+                    userText: promptText,
+                });
+                return {
+                    actualSql: capturedSql,
+                    answer: turnOutcome.text ?? '',
+                };
+            },
+        });
+        await this.recordWorkspaceAudit({
+            action: 'eval.run',
+            actorUuid: input.actorUuid,
+            metadata: {
+                evalUuid: input.evalUuid,
+                runUuid: result.run.runUuid,
+            },
+            organizationUuid: input.organizationUuid,
+            projectUuid: input.projectUuid,
+        });
+        return result;
+    }
+
+    /** Distills durable cross-thread facts from a conversation transcript (#11). */
+    async distillThreadMemories(input: {
+        organizationUuid: string;
+        projectUuid: string;
+        threadUuid: string;
+        userUuid: string;
+    }): Promise<MemoryRecord[]> {
+        const model = await this.resolveEffectiveModel(input.projectUuid);
+        return distillThreadMemoriesHelper({
+            llm: this.buildLlmClient(),
+            model,
+            organizationUuid: input.organizationUuid,
+            projectUuid: input.projectUuid,
+            threadQueryClient: {
+                query: (text, params) => this.agentBiModel.query(text, params),
+            },
+            threadUuid: input.threadUuid,
+            userUuid: input.userUuid,
+            wave3Store: this.getWave3Store(),
+        });
+    }
+
+    /** Runs a bounded multi-angle deep research workflow over catalog & warehouse context (#11). */
+    async runDeepResearch(input: {
+        createdBy: string;
+        organizationUuid: string;
+        projectUuid: string;
+        question: string;
+    }): Promise<ResearchRunRecord> {
+        const llm = this.buildLlmClient();
+        const model = await this.resolveEffectiveModel(input.projectUuid);
+        const run = await executeDeepResearchHelper({
+            createdBy: input.createdBy,
+            gatherAngleEvidence: async (angle) => {
+                const docs = await this.searchCatalogForProject(
+                    input.projectUuid,
+                    angle,
+                    4,
+                    { allowedExplores: new Set() },
+                );
+                if (docs.length === 0) {
+                    return 'No matching catalog metrics indexed for this angle.';
+                }
+                return docs
+                    .map(
+                        (doc) =>
+                            `- ${doc.exploreName ?? 'explore'}.${doc.fieldName ?? doc.tableName ?? 'field'}: ${doc.content.slice(0, 180)}`,
+                    )
+                    .join('\n');
+            },
+            llm,
+            model,
+            organizationUuid: input.organizationUuid,
+            projectUuid: input.projectUuid,
+            question: input.question,
+            wave3Store: this.getWave3Store(),
+        });
+        await this.recordWorkspaceAudit({
+            action: 'research.run',
+            actorUuid: input.createdBy,
+            metadata: { researchUuid: run.researchUuid },
+            organizationUuid: input.organizationUuid,
+            projectUuid: input.projectUuid,
+        });
+        return run;
+    }
+
+    /** Triggers a scheduled AI summary immediately and records its digest (#11). */
+    async triggerScheduledSummary(input: {
+        actorUuid: string;
+        projectUuid: string;
+        summaryUuid: string;
+    }): Promise<ScheduledSummaryRecord> {
+        const llm = this.buildLlmClient();
+        const model = await this.resolveEffectiveModel(input.projectUuid);
+        const project = await this.getProjectOrThrow(input.projectUuid);
+        const updated = await triggerScheduledSummaryHelper({
+            llm,
+            model,
+            projectUuid: input.projectUuid,
+            runSummaryPrompt: async (promptText) => {
+                const docs = await this.searchCatalogForProject(
+                    input.projectUuid,
+                    promptText,
+                    4,
+                    { allowedExplores: new Set() },
+                );
+                const contextText = docs
+                    .map(
+                        (doc) =>
+                            `- ${doc.exploreName ?? ''}.${doc.fieldName ?? ''}: ${doc.content.slice(0, 160)}`,
+                    )
+                    .join('\n');
+                const resp = await llm.complete({
+                    messages: [
+                        {
+                            content:
+                                'Produce a concise executive summary digest for the scheduled BI brief using the available context.',
+                            role: 'system',
+                        },
+                        {
+                            content: `Prompt: ${promptText}\n\nCatalog context:\n${contextText || 'None indexed.'}`,
+                            role: 'user',
+                        },
+                    ],
+                    model,
+                    tools: [],
+                });
+                return resp.content ?? '';
+            },
+            summaryUuid: input.summaryUuid,
+            wave3Store: this.getWave3Store(),
+        });
+        await this.recordWorkspaceAudit({
+            action: 'schedule.run',
+            actorUuid: input.actorUuid,
+            metadata: { summaryUuid: input.summaryUuid },
+            organizationUuid: project.organizationUuid,
+            projectUuid: input.projectUuid,
+        });
+        return updated;
+    }
+
+    /** Probes an outbound MCP server endpoint and lists exposed tools (#11). */
+    async probeExternalMcpServer(input: {
+        mcpUuid: string;
+        projectUuid: string;
+    }): Promise<{
+        ok: boolean;
+        server: unknown;
+        status: string;
+        tools: string[];
+    }> {
+        const probe = await probeExternalMcpHelper({
+            mcpUuid: input.mcpUuid,
+            projectUuid: input.projectUuid,
+            wave3Store: this.getWave3Store(),
+        });
+        const servers = await this.getWave3Store().listExternalMcps(
+            input.projectUuid,
+        );
+        const server =
+            servers.find((item) => item.mcpUuid === input.mcpUuid) ?? null;
+        return { ...probe, server };
     }
 }

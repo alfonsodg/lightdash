@@ -33,10 +33,19 @@ describe('resolveSchemaName', () => {
                 'agents',
                 'audit_logs',
                 'catalog_index',
+                'eval_prompts',
+                'eval_results',
+                'eval_runs',
+                'evals',
+                'external_mcps',
+                'knowledge_docs',
+                'memories',
                 'message_feedback',
                 'messages',
                 'migrations',
                 'org_settings',
+                'research_runs',
+                'scheduled_summaries',
                 'skills',
                 'template_favorites',
                 'templates',
@@ -48,7 +57,7 @@ describe('resolveSchemaName', () => {
             ].sort(),
         );
         expect(AGENT_EXT_MIGRATION_VERSION).toBe(
-            '0006_agent_ext_verified_personas_governance',
+            '0007_agent_ext_wave3_enterprise_parity',
         );
     });
 });

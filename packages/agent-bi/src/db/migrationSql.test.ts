@@ -36,13 +36,22 @@ describe('buildForwardStatements', () => {
             'agent_instruction_versions',
             'usage_logs',
             'org_settings',
+            'evals',
+            'eval_prompts',
+            'eval_runs',
+            'eval_results',
+            'memories',
+            'knowledge_docs',
+            'research_runs',
+            'scheduled_summaries',
+            'external_mcps',
             'migrations',
         ]) {
             expect(sql).toContain(
                 `CREATE TABLE IF NOT EXISTS "agent_ext"."${table}"`,
             );
         }
-        expect(sql.match(/PRIMARY KEY/g)?.length).toBeGreaterThanOrEqual(16);
+        expect(sql.match(/PRIMARY KEY/g)?.length).toBeGreaterThanOrEqual(25);
         expect(sql).toContain('ADD COLUMN IF NOT EXISTS pinned_at timestamptz');
         expect(sql).toContain(
             `ADD COLUMN IF NOT EXISTS metadata jsonb NOT NULL DEFAULT '{}'::jsonb`,
@@ -77,7 +86,7 @@ describe('buildForwardStatements', () => {
     it('records the migration in the isolated ledger', () => {
         const sql = joined(buildForwardStatements());
         expect(sql).toContain(
-            `INSERT INTO "agent_ext"."migrations" (version) VALUES ('0006_agent_ext_verified_personas_governance') ON CONFLICT (version) DO NOTHING`,
+            `INSERT INTO "agent_ext"."migrations" (version) VALUES ('0007_agent_ext_wave3_enterprise_parity') ON CONFLICT (version) DO NOTHING`,
         );
     });
 
@@ -103,6 +112,15 @@ describe('buildRollbackStatements', () => {
         const statements = buildRollbackStatements();
         const drops = statements.filter((s) => s.startsWith('DROP TABLE'));
         expect(drops).toEqual([
+            'DROP TABLE IF EXISTS "agent_ext"."external_mcps"',
+            'DROP TABLE IF EXISTS "agent_ext"."scheduled_summaries"',
+            'DROP TABLE IF EXISTS "agent_ext"."research_runs"',
+            'DROP TABLE IF EXISTS "agent_ext"."knowledge_docs"',
+            'DROP TABLE IF EXISTS "agent_ext"."memories"',
+            'DROP TABLE IF EXISTS "agent_ext"."eval_results"',
+            'DROP TABLE IF EXISTS "agent_ext"."eval_runs"',
+            'DROP TABLE IF EXISTS "agent_ext"."eval_prompts"',
+            'DROP TABLE IF EXISTS "agent_ext"."evals"',
             'DROP TABLE IF EXISTS "agent_ext"."org_settings"',
             'DROP TABLE IF EXISTS "agent_ext"."usage_logs"',
             'DROP TABLE IF EXISTS "agent_ext"."thread_shares"',
@@ -124,7 +142,7 @@ describe('buildRollbackStatements', () => {
     it('clears the ledger row and keeps the ledger table', () => {
         const sql = joined(buildRollbackStatements());
         expect(sql).toContain(
-            `DELETE FROM "agent_ext"."migrations" WHERE version = '0006_agent_ext_verified_personas_governance'`,
+            `DELETE FROM "agent_ext"."migrations" WHERE version = '0007_agent_ext_wave3_enterprise_parity'`,
         );
         expect(sql).not.toContain(
             'DROP TABLE IF EXISTS "agent_ext"."migrations"',

@@ -5,3 +5,11 @@ export const toISOString = (value: unknown): string => {
     }
     return String(value ?? '');
 };
+
+/** Converts an optional database timestamp column value to ISO-8601 or null. */
+export const toNullableISOString = (value: unknown): string | null => {
+    if (value === null || value === undefined) {
+        return null;
+    }
+    return toISOString(value);
+};
