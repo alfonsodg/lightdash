@@ -1,12 +1,14 @@
 export const AGENT_EXT_SCHEMA = 'agent_ext';
 
-export const AGENT_EXT_MIGRATION_VERSION = '0004_agent_ext_views_and_templates';
+export const AGENT_EXT_MIGRATION_VERSION =
+    '0005_agent_ext_ux_feedback_and_metadata';
 
 export const CATALOG_EMBEDDING_DIMENSIONS = 1536;
 
 export const AGENT_EXT_TABLES = {
     threads: 'threads',
     messages: 'messages',
+    messageFeedback: 'message_feedback',
     skills: 'skills',
     auditLogs: 'audit_logs',
     catalogIndex: 'catalog_index',

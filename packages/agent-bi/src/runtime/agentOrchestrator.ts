@@ -44,8 +44,16 @@ export interface ApprovalRequester {
 
 export type OrchestratorEvent =
     | { message: string; type: 'status' }
+    | { text: string; type: 'thinking_delta' }
     | { id: string; input: unknown; tool: string; type: 'tool_call' }
-    | { id: string; ok: boolean; tool: string; type: 'tool_result' }
+    | {
+          durationMs?: number;
+          error?: string;
+          id: string;
+          ok: boolean;
+          tool: string;
+          type: 'tool_result';
+      }
     | {
           kind: string;
           preview?: QueryArtifactPreview;
@@ -62,6 +70,7 @@ export type OrchestratorEvent =
       }
     | { text: string; type: 'text_delta' }
     | {
+          messageUuid?: string;
           status: 'completed' | 'max_turns';
           text: string | null;
           type: 'done';
@@ -92,6 +101,7 @@ export interface OrchestratorDeps {
     approvals: ApprovalRequester | null;
     authorizeContext?: () => Promise<void>;
     catalogMatches: CatalogDocument[];
+    signal?: AbortSignal;
     getCatalogContext?: () => Promise<{
         catalogMatches: CatalogDocument[];
         visibility: CatalogVisibility;
@@ -229,6 +239,7 @@ export const runAgentTurn = async (
             });
         };
         let result: unknown;
+        const startedAt = Date.now();
         try {
             const allowedSchemas = input.runtimeOverrides?.allowedSchemas;
             result = await input.tools.execute(
@@ -247,7 +258,14 @@ export const runAgentTurn = async (
         } catch (error) {
             const message =
                 error instanceof Error ? error.message : 'Tool failed.';
-            emit({ id: toolCallId, ok: false, tool, type: 'tool_result' });
+            emit({
+                durationMs: Date.now() - startedAt,
+                error: message,
+                id: toolCallId,
+                ok: false,
+                tool,
+                type: 'tool_result',
+            });
             pushAssistantCallIfNeeded();
             history.push({
                 content: `Error: ${message}`,
@@ -258,7 +276,13 @@ export const runAgentTurn = async (
         }
         await input.authorizeContext?.();
         await refreshCatalogContext();
-        emit({ id: toolCallId, ok: true, tool, type: 'tool_result' });
+        emit({
+            durationMs: Date.now() - startedAt,
+            id: toolCallId,
+            ok: true,
+            tool,
+            type: 'tool_result',
+        });
         const artifact = toArtifact(tool, result, toolInput);
         if (artifact !== null) {
             emit({ ...artifact, type: 'chart_artifact' });
@@ -313,6 +337,15 @@ export const runAgentTurn = async (
     let text: string | null = null;
     let turns = 0;
     for (;;) {
+        if (input.signal?.aborted) {
+            emit({
+                status: 'completed',
+                text,
+                type: 'done',
+                usage: { ...usage },
+            });
+            return { status: 'completed', text, usage: { ...usage } };
+        }
         // eslint-disable-next-line no-await-in-loop
         await input.authorizeContext?.();
         if (turns >= maxTurns) {
@@ -345,6 +378,10 @@ export const runAgentTurn = async (
                 streamedTextInTurn = true;
                 emit({ text: delta, type: 'text_delta' });
             },
+            onThinkingDelta: (delta) => {
+                emit({ text: delta, type: 'thinking_delta' });
+            },
+            signal: input.signal,
             tools: llmTools.map((tool) => ({
                 description: tool.description,
                 inputSchema: tool.inputSchema,

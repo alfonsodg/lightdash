@@ -182,4 +182,73 @@ describe('thread store', () => {
             ),
         ).rejects.toBeInstanceOf(ThreadStoreError);
     });
+
+    it('upserts and lists message feedback inside an accessible thread', async () => {
+        const { db, queries, queued } = setup();
+        queued.push([{ thread_uuid: 'aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa' }]);
+        queued.push([threadRow()]);
+        queued.push([
+            {
+                comment: 'Exact numbers',
+                created_at: '2026-01-02T03:06:00.000Z',
+                message_uuid: 'cccccccc-cccc-4ccc-cccc-cccccccccccc',
+                rating: 'up',
+                updated_at: '2026-01-02T03:06:00.000Z',
+                user_uuid: USER,
+            },
+        ]);
+        const store = createThreadStore(db);
+        const fb = await store.upsertMessageFeedback(
+            {
+                comment: 'Exact numbers',
+                messageUuid: 'cccccccc-cccc-4ccc-cccc-cccccccccccc',
+                rating: 'up',
+            },
+            { isOrgAdmin: false, organizationUuid: ORG, requesterUuid: USER },
+        );
+        expect(fb.rating).toBe('up');
+        expect(fb.comment).toBe('Exact numbers');
+        expect(
+            queries.some((q) =>
+                q.text.includes('INSERT INTO "agent_ext"."message_feedback"'),
+            ),
+        ).toBe(true);
+    });
+
+    it('renames, pins, and deletes an accessible thread', async () => {
+        const { db, queries, queued } = setup();
+        queued.push([threadRow()]);
+        queued.push([threadRow({ title: 'Renamed thread' })]);
+        queued.push([threadRow()]);
+        queued.push([threadRow({ pinned_at: '2026-01-02T04:00:00.000Z' })]);
+        queued.push([threadRow()]);
+        queued.push([]);
+        const store = createThreadStore(db);
+        const access = {
+            isOrgAdmin: false,
+            organizationUuid: ORG,
+            requesterUuid: USER,
+        };
+        const renamed = await store.renameThread(
+            'aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa',
+            'Renamed thread',
+            access,
+        );
+        expect(renamed.title).toBe('Renamed thread');
+        const pinned = await store.setThreadPinned(
+            'aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa',
+            true,
+            access,
+        );
+        expect(pinned.pinnedAt).toBe('2026-01-02T04:00:00.000Z');
+        await store.deleteThread(
+            'aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa',
+            access,
+        );
+        expect(
+            queries.some((q) =>
+                q.text.includes('DELETE FROM "agent_ext"."threads"'),
+            ),
+        ).toBe(true);
+    });
 });

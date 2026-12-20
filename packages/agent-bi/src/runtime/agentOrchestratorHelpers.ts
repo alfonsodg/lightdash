@@ -9,7 +9,10 @@ export interface QueryArtifactColumnPreview {
 
 export interface QueryArtifactPreview {
     columns: Record<string, QueryArtifactColumnPreview>;
+    compiledSql?: string;
     dimensions: string[];
+    exploreName?: string;
+    filters?: Record<string, unknown>;
     metrics: string[];
     rows: Array<Record<string, unknown>>;
 }
@@ -184,9 +187,19 @@ const queryPreviewFor = (
         dimensions = inferredDimensions;
         metrics = inferredMetrics;
     }
+    const exploreName =
+        firstString(inputRecord, ['exploreName', 'explore']) ??
+        firstString(result, ['exploreName', 'explore']);
+    const compiledSql =
+        firstString(result, ['compiledSql', 'sql', 'query']) ??
+        firstString(inputRecord, ['sql']);
+    const filtersRecord = asRecord(inputRecord.filters);
     return {
         columns,
+        ...(compiledSql !== undefined ? { compiledSql } : {}),
         dimensions,
+        ...(exploreName !== undefined ? { exploreName } : {}),
+        ...(filtersRecord !== null ? { filters: filtersRecord } : {}),
         metrics,
         rows,
     };

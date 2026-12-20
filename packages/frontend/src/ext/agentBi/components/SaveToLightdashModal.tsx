@@ -16,25 +16,28 @@ import {
     saveChartToLightdash,
     type AgentBiSavedChartResult,
     type AgentBiSpaceSummary,
+    type SaveChartType,
 } from '../api';
 
 type Props = {
-    chartType: 'bar' | 'stack' | 'line' | 'table' | 'kpi';
+    chartType: SaveChartType;
     defaultName: string;
     dimensions: string[];
     exploreName: string;
+    filters?: Record<string, unknown>;
     metrics: string[];
     onClose: () => void;
     opened: boolean;
     projectUuid: string;
 };
 
-/** Modal enabling editor+ users to promote a Personalizado visualization into a Lightdash Saved Chart. */
+/** Modal enabling editor+ users to promote a Personalizado or AI visualization into a Lightdash Saved Chart. */
 export const SaveToLightdashModal: FC<Props> = ({
     chartType,
     defaultName,
     dimensions,
     exploreName,
+    filters,
     metrics,
     onClose,
     opened,
@@ -84,6 +87,7 @@ export const SaveToLightdashModal: FC<Props> = ({
                 description: description.trim() || undefined,
                 dimensions,
                 exploreName,
+                ...(filters !== undefined ? { filters } : {}),
                 metrics,
                 name: name.trim(),
                 spaceUuid,

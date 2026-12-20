@@ -14,10 +14,24 @@ import {
 } from '../controllers/authentication';
 
 export const saveChartBodySchema = z.object({
-    chartType: z.enum(['bar', 'stack', 'line', 'table', 'kpi']).default('bar'),
+    chartType: z
+        .enum([
+            'bar',
+            'stack',
+            'horizontal_bar',
+            'line',
+            'area',
+            'pie',
+            'donut',
+            'scatter',
+            'table',
+            'kpi',
+        ])
+        .default('bar'),
     description: z.string().max(500).optional(),
     dimensions: z.array(z.string().min(1)).max(10).default([]),
     exploreName: z.string().trim().min(1),
+    filters: z.record(z.string(), z.unknown()).optional(),
     limit: z.number().int().min(1).max(5000).default(500),
     metrics: z.array(z.string().min(1)).min(1).max(10),
     name: z.string().trim().min(1).max(200),
@@ -40,6 +54,25 @@ const buildChartConfig = (
             type: ChartType.BIG_NUMBER,
         };
     }
+    if (input.chartType === 'pie' || input.chartType === 'donut') {
+        return {
+            config: {
+                groupFieldIds: primaryDim ? [primaryDim] : [],
+                isDonut: input.chartType === 'donut',
+                metricId: primaryMetric,
+            },
+            type: ChartType.PIE,
+        };
+    }
+    const seriesTypeMap: Partial<
+        Record<SaveChartBody['chartType'], CartesianSeriesType>
+    > = {
+        area: CartesianSeriesType.AREA,
+        line: CartesianSeriesType.LINE,
+        scatter: CartesianSeriesType.SCATTER,
+    };
+    const seriesType =
+        seriesTypeMap[input.chartType] ?? CartesianSeriesType.BAR;
     return {
         config: {
             eChartsConfig: {
@@ -49,13 +82,11 @@ const buildChartConfig = (
                         yRef: { field: metric },
                     },
                     stack: input.chartType === 'stack' ? 'total' : undefined,
-                    type:
-                        input.chartType === 'line'
-                            ? CartesianSeriesType.LINE
-                            : CartesianSeriesType.BAR,
+                    type: seriesType,
                 })),
             },
             layout: {
+                flipAxes: input.chartType === 'horizontal_bar',
                 xField: primaryDim,
                 yField: input.metrics,
             },
@@ -64,7 +95,7 @@ const buildChartConfig = (
     };
 };
 
-/** Builds a valid MIT CreateSavedChart payload from a Personalizado builder spec. */
+/** Builds a valid MIT CreateSavedChart payload from a Personalizado or AI artifact spec. */
 export const buildSavedChartPayload = (
     input: SaveChartBody,
 ): CreateSavedChart => {
@@ -80,7 +111,8 @@ export const buildSavedChartPayload = (
             additionalMetrics: [],
             dimensions: input.dimensions,
             exploreName: input.exploreName,
-            filters: {},
+            filters: (input.filters ??
+                {}) as CreateSavedChart['metricQuery']['filters'],
             limit: input.limit,
             metrics: input.metrics,
             sorts: primaryMetric

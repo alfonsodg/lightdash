@@ -118,6 +118,7 @@ describe('AgentBiWorkspacePage', () => {
                     userText: 'What changed?',
                 }),
                 expect.any(Function),
+                expect.any(AbortSignal),
             ),
         );
     });
@@ -230,6 +231,7 @@ describe('AgentBiWorkspacePage', () => {
                     },
                 }),
                 expect.any(Function),
+                expect.any(AbortSignal),
             ),
         );
         expect(vi.mocked(streamThreadTurn).mock.calls[1][0]).not.toHaveProperty(

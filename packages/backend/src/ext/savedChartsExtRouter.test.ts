@@ -38,5 +38,15 @@ describe('savedChartsExtRouter', () => {
 
         const kpi = buildSavedChartPayload({ ...parsed, chartType: 'kpi' });
         expect(kpi.chartConfig.type).toBe(ChartType.BIG_NUMBER);
+
+        const donut = buildSavedChartPayload({
+            ...parsed,
+            chartType: 'donut',
+            filters: { dimensions: { and: [], id: 'root' } },
+        });
+        expect(donut.chartConfig.type).toBe(ChartType.PIE);
+        expect(donut.metricQuery.filters).toEqual({
+            dimensions: { and: [], id: 'root' },
+        });
     });
 });

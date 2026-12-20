@@ -116,6 +116,18 @@ export function buildForwardStatements(schema?: string): string[] {
     PRIMARY KEY (user_uuid, project_uuid, template_id)
 )`,
         `CREATE INDEX IF NOT EXISTS template_favorites_project_user_idx ON "${s}"."${AGENT_EXT_TABLES.templateFavorites}" (project_uuid, user_uuid)`,
+        `ALTER TABLE "${s}"."${AGENT_EXT_TABLES.threads}" ADD COLUMN IF NOT EXISTS pinned_at timestamptz`,
+        `ALTER TABLE "${s}"."${AGENT_EXT_TABLES.messages}" ADD COLUMN IF NOT EXISTS metadata jsonb NOT NULL DEFAULT '{}'::jsonb`,
+        `CREATE TABLE IF NOT EXISTS "${s}"."${AGENT_EXT_TABLES.messageFeedback}" (
+    message_uuid uuid NOT NULL REFERENCES "${s}"."${AGENT_EXT_TABLES.messages}" (message_uuid) ON DELETE CASCADE,
+    user_uuid uuid NOT NULL,
+    rating text NOT NULL CHECK (rating IN ('up', 'down')),
+    comment text NOT NULL DEFAULT '',
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (message_uuid, user_uuid)
+)`,
+        `CREATE INDEX IF NOT EXISTS message_feedback_message_idx ON "${s}"."${AGENT_EXT_TABLES.messageFeedback}" (message_uuid)`,
         `INSERT INTO "${s}"."${AGENT_EXT_TABLES.migrations}" (version) VALUES ('${AGENT_EXT_MIGRATION_VERSION}') ON CONFLICT (version) DO NOTHING`,
     ];
 }
@@ -127,6 +139,7 @@ export function buildRollbackStatements(schema?: string): string[] {
     return [
         `SET LOCAL lock_timeout = '60s'`,
         `DELETE FROM "${s}"."${AGENT_EXT_TABLES.migrations}" WHERE version = '${AGENT_EXT_MIGRATION_VERSION}'`,
+        `DROP TABLE IF EXISTS "${s}"."${AGENT_EXT_TABLES.messageFeedback}"`,
         `DROP TABLE IF EXISTS "${s}"."${AGENT_EXT_TABLES.templateFavorites}"`,
         `DROP TABLE IF EXISTS "${s}"."${AGENT_EXT_TABLES.templates}"`,
         `DROP TABLE IF EXISTS "${s}"."${AGENT_EXT_TABLES.viewConfigs}"`,

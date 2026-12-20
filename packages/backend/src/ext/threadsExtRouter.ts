@@ -242,6 +242,167 @@ export const createThreadsExtRouter = (): Router => {
         }
     });
 
+    router.patch('/:threadUuid', async (req, res, next) => {
+        try {
+            const { projectUuid, threadUuid } = req.params as {
+                projectUuid: string;
+                threadUuid: string;
+            };
+            const { title } = req.body as { title?: unknown };
+            if (typeof title !== 'string' || title.trim().length === 0) {
+                throw new ParameterError('A non-empty title is required.');
+            }
+            const { access } = await resolveAccess(req, projectUuid);
+            const service = getService(req);
+            const existing = await service
+                .getThreadStore()
+                .getThread(threadUuid, access);
+            if (existing === null || existing.projectUuid !== projectUuid) {
+                throw new NotFoundError('Thread was not found.');
+            }
+            const updated = await service
+                .getThreadStore()
+                .renameThread(threadUuid, title, access);
+            res.status(200).json({ results: updated, status: 'ok' });
+        } catch (error) {
+            next(toHttpError(error));
+        }
+    });
+
+    router.delete('/:threadUuid', async (req, res, next) => {
+        try {
+            const { projectUuid, threadUuid } = req.params as {
+                projectUuid: string;
+                threadUuid: string;
+            };
+            const { access } = await resolveAccess(req, projectUuid);
+            const service = getService(req);
+            const existing = await service
+                .getThreadStore()
+                .getThread(threadUuid, access);
+            if (existing === null || existing.projectUuid !== projectUuid) {
+                throw new NotFoundError('Thread was not found.');
+            }
+            await service.getThreadStore().deleteThread(threadUuid, access);
+            res.status(200).json({ results: { deleted: true }, status: 'ok' });
+        } catch (error) {
+            next(toHttpError(error));
+        }
+    });
+
+    router.put('/:threadUuid/pin', async (req, res, next) => {
+        try {
+            const { projectUuid, threadUuid } = req.params as {
+                projectUuid: string;
+                threadUuid: string;
+            };
+            const { access } = await resolveAccess(req, projectUuid);
+            const service = getService(req);
+            const existing = await service
+                .getThreadStore()
+                .getThread(threadUuid, access);
+            if (existing === null || existing.projectUuid !== projectUuid) {
+                throw new NotFoundError('Thread was not found.');
+            }
+            const updated = await service
+                .getThreadStore()
+                .setThreadPinned(threadUuid, true, access);
+            res.status(200).json({ results: updated, status: 'ok' });
+        } catch (error) {
+            next(toHttpError(error));
+        }
+    });
+
+    router.delete('/:threadUuid/pin', async (req, res, next) => {
+        try {
+            const { projectUuid, threadUuid } = req.params as {
+                projectUuid: string;
+                threadUuid: string;
+            };
+            const { access } = await resolveAccess(req, projectUuid);
+            const service = getService(req);
+            const existing = await service
+                .getThreadStore()
+                .getThread(threadUuid, access);
+            if (existing === null || existing.projectUuid !== projectUuid) {
+                throw new NotFoundError('Thread was not found.');
+            }
+            const updated = await service
+                .getThreadStore()
+                .setThreadPinned(threadUuid, false, access);
+            res.status(200).json({ results: updated, status: 'ok' });
+        } catch (error) {
+            next(toHttpError(error));
+        }
+    });
+
+    router.get('/:threadUuid/feedback', async (req, res, next) => {
+        try {
+            const { projectUuid, threadUuid } = req.params as {
+                projectUuid: string;
+                threadUuid: string;
+            };
+            const { access } = await resolveAccess(req, projectUuid);
+            const service = getService(req);
+            const existing = await service
+                .getThreadStore()
+                .getThread(threadUuid, access);
+            if (existing === null || existing.projectUuid !== projectUuid) {
+                throw new NotFoundError('Thread was not found.');
+            }
+            const feedback = await service
+                .getThreadStore()
+                .listThreadFeedback(threadUuid, access);
+            res.status(200).json({ results: feedback, status: 'ok' });
+        } catch (error) {
+            next(toHttpError(error));
+        }
+    });
+
+    router.patch(
+        '/:threadUuid/messages/:messageUuid/feedback',
+        async (req, res, next) => {
+            try {
+                const { messageUuid, projectUuid, threadUuid } = req.params as {
+                    messageUuid: string;
+                    projectUuid: string;
+                    threadUuid: string;
+                };
+                const { comment, rating } = req.body as {
+                    comment?: unknown;
+                    rating?: unknown;
+                };
+                if (rating !== 'up' && rating !== 'down') {
+                    throw new ParameterError('rating must be up or down.');
+                }
+                const { access } = await resolveAccess(req, projectUuid);
+                const service = getService(req);
+                const existing = await service
+                    .getThreadStore()
+                    .getThread(threadUuid, access);
+                if (existing === null || existing.projectUuid !== projectUuid) {
+                    throw new NotFoundError('Thread was not found.');
+                }
+                const saved = await service
+                    .getThreadStore()
+                    .upsertMessageFeedback(
+                        {
+                            comment:
+                                typeof comment === 'string'
+                                    ? comment
+                                    : undefined,
+                            messageUuid,
+                            rating,
+                        },
+                        access,
+                    );
+                res.status(200).json({ results: saved, status: 'ok' });
+            } catch (error) {
+                next(toHttpError(error));
+            }
+        },
+    );
+
     router.get('/:threadUuid/messages', async (req, res, next) => {
         try {
             const { projectUuid, threadUuid } = req.params as {
@@ -400,12 +561,21 @@ export const createThreadsExtRouter = (): Router => {
             } else if (typeof cookie === 'string' && cookie.length > 0) {
                 headers.Cookie = cookie;
             }
+            const abortController = new AbortController();
+            req.on('close', () => {
+                if (!res.writableEnded) {
+                    abortController.abort();
+                }
+            });
             res.writeHead(200, {
                 Connection: 'keep-alive',
                 'Content-Type': 'text/event-stream',
                 'X-Accel-Buffering': 'no',
             });
             const onEvent = (event: OrchestratorEvent): void => {
+                if (res.writableEnded || abortController.signal.aborted) {
+                    return;
+                }
                 writeSseEvent(res, event.type, event);
                 if (
                     event.type === 'done' ||
@@ -429,6 +599,7 @@ export const createThreadsExtRouter = (): Router => {
                 projectUuid,
                 resumeApproved,
                 runtimeOverrides,
+                signal: abortController.signal,
                 threadUuid,
                 userText:
                     typeof userText === 'string' && userText.length > 0
