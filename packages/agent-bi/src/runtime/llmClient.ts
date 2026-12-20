@@ -50,6 +50,7 @@ export interface LlmChatClient {
         maxTokens?: number;
         messages: LlmChatMessage[];
         model?: string;
+        onTextDelta?: (delta: string) => void;
         signal?: AbortSignal | null;
         tools?: LlmChatTool[];
     }): Promise<LlmChatResult>;
@@ -421,6 +422,100 @@ export const createOpenAiChatClient = (options: {
                     'Missing AGENT_LLM_MODEL for the model endpoint.',
                 );
             }
+            if (input.onTextDelta !== undefined) {
+                let stream;
+                try {
+                    stream = await client.chat.completions.create(
+                        {
+                            max_tokens: input.maxTokens,
+                            messages: input.messages.map(toSdkMessage),
+                            model,
+                            stream: true,
+                            tools:
+                                input.tools !== undefined &&
+                                input.tools.length > 0
+                                    ? input.tools.map(toSdkTool)
+                                    : undefined,
+                        },
+                        { signal: input.signal ?? undefined },
+                    );
+                } catch (error) {
+                    if (
+                        typeof DOMException !== 'undefined' &&
+                        error instanceof DOMException &&
+                        error.name === 'AbortError'
+                    ) {
+                        throw error;
+                    }
+                    const message =
+                        error instanceof Error && error.message !== ''
+                            ? error.message
+                            : 'The model request failed.';
+                    throw new LlmChatError('UPSTREAM_ERROR', message);
+                }
+
+                const contentParts: string[] = [];
+                const toolCallMap = new Map<
+                    number,
+                    { arguments: string; id: string; name: string }
+                >();
+                let finishReason = 'stop';
+                let promptTokens = 0;
+                let completionTokens = 0;
+
+                for await (const chunk of stream) {
+                    if (chunk.usage) {
+                        promptTokens = chunk.usage.prompt_tokens ?? promptTokens;
+                        completionTokens =
+                            chunk.usage.completion_tokens ?? completionTokens;
+                    }
+                    for (const choice of chunk.choices ?? []) {
+                        if (choice.finish_reason) {
+                            finishReason = choice.finish_reason;
+                        }
+                        const { delta } = choice;
+                        if (delta?.tool_calls && delta.tool_calls.length > 0) {
+                            for (const tc of delta.tool_calls) {
+                                const prev = toolCallMap.get(tc.index) ?? {
+                                    arguments: '',
+                                    id: tc.id ?? `call_${tc.index}`,
+                                    name: '',
+                                };
+                                toolCallMap.set(tc.index, {
+                                    arguments:
+                                        prev.arguments +
+                                        (tc.function?.arguments ?? ''),
+                                    id: tc.id ?? prev.id,
+                                    name: prev.name + (tc.function?.name ?? ''),
+                                });
+                            }
+                        }
+                        if (
+                            typeof delta?.content === 'string' &&
+                            delta.content.length > 0
+                        ) {
+                            contentParts.push(delta.content);
+                            if (toolCallMap.size === 0) {
+                                input.onTextDelta(delta.content);
+                            }
+                        }
+                    }
+                }
+
+                const toolCalls = Array.from(toolCallMap.entries())
+                    .sort(([a], [b]) => a - b)
+                    .map(([, call]) => call);
+
+                return {
+                    content:
+                        contentParts.length > 0 ? contentParts.join('') : null,
+                    finishReason:
+                        toolCalls.length > 0 ? 'tool_calls' : finishReason,
+                    toolCalls,
+                    usage: { completionTokens, promptTokens },
+                };
+            }
+
             let completion;
             try {
                 completion = await client.chat.completions.create(

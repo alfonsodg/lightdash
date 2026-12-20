@@ -335,7 +335,6 @@ export const fetchProjectPresets = async (
         return { preset: null, presets: [] };
     }
 };
-
 /** Fetches a persisted project view config (`agent_ext.view_configs`) by scope. */
 export const fetchRemoteViewConfig = async <T = Record<string, unknown>>(
     projectUuid: string,
@@ -482,4 +481,62 @@ export const setRemoteFavorite = async (
     } catch {
         return false;
     }
+};
+
+export interface AgentBiSpaceSummary {
+    name: string;
+    slug: string;
+    spaceUuid: string;
+}
+
+export interface AgentBiSavedChartResult {
+    name: string;
+    slug: string;
+    url: string;
+    uuid: string;
+}
+
+/** Lists accessible Lightdash spaces in a project for saving charts. */
+export const fetchProjectSpaces = async (
+    projectUuid: string,
+    base = '/api/ext/v1',
+): Promise<AgentBiSpaceSummary[]> => {
+    try {
+        const res = await fetch(`${base}/projects/${projectUuid}/spaces`);
+        if (!res.ok) return [];
+        const json = (await res.json()) as { results?: AgentBiSpaceSummary[] };
+        return Array.isArray(json.results) ? json.results : [];
+    } catch {
+        return [];
+    }
+};
+
+/** Saves a Personalizado builder or AI query visualization as a Lightdash Saved Chart. */
+export const saveChartToLightdash = async (
+    projectUuid: string,
+    payload: {
+        chartType: 'bar' | 'stack' | 'line' | 'table' | 'kpi';
+        description?: string;
+        dimensions: string[];
+        exploreName: string;
+        limit?: number;
+        metrics: string[];
+        name: string;
+        spaceUuid: string;
+    },
+    base = '/api/ext/v1',
+): Promise<AgentBiSavedChartResult> => {
+    const res = await fetch(`${base}/projects/${projectUuid}/saved-charts`, {
+        body: JSON.stringify(payload),
+        headers: { 'content-type': 'application/json' },
+        method: 'POST',
+    });
+    if (!res.ok) {
+        const text = await res.text().catch(() => '');
+        throw new Error(
+            text || `No se pudo guardar el gráfico (${res.status})`,
+        );
+    }
+    const json = (await res.json()) as { results: AgentBiSavedChartResult };
+    return json.results;
 };
