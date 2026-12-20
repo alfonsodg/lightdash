@@ -49,6 +49,7 @@ describe('resolveSchemaName', () => {
                 'skills',
                 'template_favorites',
                 'templates',
+                'thread_attachments',
                 'thread_shares',
                 'threads',
                 'usage_logs',
@@ -57,7 +58,7 @@ describe('resolveSchemaName', () => {
             ].sort(),
         );
         expect(AGENT_EXT_MIGRATION_VERSION).toBe(
-            '0007_agent_ext_wave3_enterprise_parity',
+            '0008_agent_ext_wave4_parity_plus',
         );
     });
 });

@@ -11,6 +11,10 @@ const mockUseApp = vi.fn();
 const mockUseAiAgentButtonVisibility = vi.fn();
 const mockUseIsLauncherMounted = vi.fn();
 
+vi.mock('../../ext/agentBi/components/MitGlobalAiLauncher', () => ({
+    MitGlobalAiLauncher: () => <div data-testid="mit-global-launcher" />,
+}));
+
 vi.mock('../../providers/App/useApp', () => ({
     default: () => mockUseApp(),
 }));
@@ -67,9 +71,11 @@ describe('EnterpriseAiVisibilityProbe (#4 MIT zero-422 guards)', () => {
         expect(screen.queryByTestId('global-provider')).not.toBeInTheDocument();
     });
 
-    it('renders AiAgentsCoreProvider when license.valid is false (MIT mode)', () => {
+    it('renders AiAgentsCoreProvider and MitGlobalAiLauncher when authenticated in MIT mode', () => {
         mockUseApp.mockReturnValue({
-            health: { data: { license: { valid: false } } },
+            health: {
+                data: { isAuthenticated: true, license: { valid: false } },
+            },
         });
         render(
             <EnterpriseAiAgentsWrapper>
@@ -78,6 +84,7 @@ describe('EnterpriseAiVisibilityProbe (#4 MIT zero-422 guards)', () => {
         );
 
         expect(screen.getByTestId('core-provider')).toBeInTheDocument();
+        expect(screen.getByTestId('mit-global-launcher')).toBeInTheDocument();
         expect(screen.queryByTestId('global-provider')).not.toBeInTheDocument();
     });
 

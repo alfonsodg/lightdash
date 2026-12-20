@@ -3,6 +3,7 @@ import { AiAgentsCoreProvider } from '../../ee/features/aiCopilot/components/Lau
 import { AiAgentsGlobalProvider } from '../../ee/features/aiCopilot/components/Launcher/AiAgentsGlobalProvider';
 import { useIsLauncherMounted } from '../../ee/features/aiCopilot/components/Launcher/useIsLauncherMounted';
 import { useAiAgentButtonVisibility } from '../../ee/features/aiCopilot/hooks/useAiAgentsButtonVisibility';
+import { MitGlobalAiLauncher } from '../../ext/agentBi/components/MitGlobalAiLauncher';
 import useApp from '../../providers/App/useApp';
 
 type Props = {
@@ -48,9 +49,16 @@ export const EnterpriseAiAgentsWrapper: FC<PropsWithChildren> = ({
     const { health } = useApp();
     const isEnterpriseLicensed =
         health.data !== undefined && health.data.license?.valid !== false;
+    const isMitAuthenticated =
+        health.data !== undefined &&
+        health.data.license?.valid === false &&
+        health.data.isAuthenticated === true;
     return isEnterpriseLicensed ? (
         <AiAgentsGlobalProvider>{children}</AiAgentsGlobalProvider>
     ) : (
-        <AiAgentsCoreProvider>{children}</AiAgentsCoreProvider>
+        <AiAgentsCoreProvider>
+            {children}
+            {isMitAuthenticated ? <MitGlobalAiLauncher /> : null}
+        </AiAgentsCoreProvider>
     );
 };

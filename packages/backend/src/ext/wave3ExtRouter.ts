@@ -418,7 +418,9 @@ export const createWave3ExtRouter = (): Router => {
             );
             const body = researchSchema.parse(req.body);
             const run = await service.runDeepResearch({
+                account: getAccount(req),
                 createdBy: getUserUuid(req),
+                headers: req.headers as Record<string, string>,
                 organizationUuid,
                 projectUuid,
                 question: body.question,
@@ -482,7 +484,9 @@ export const createWave3ExtRouter = (): Router => {
                 const service = getService(req);
                 await requireEditor(service, getAccount(req), projectUuid);
                 const summary = await service.triggerScheduledSummary({
+                    account: getAccount(req),
                     actorUuid: getUserUuid(req),
+                    headers: req.headers as Record<string, string>,
                     projectUuid,
                     summaryUuid,
                 });

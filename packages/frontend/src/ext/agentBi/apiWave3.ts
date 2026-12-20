@@ -81,16 +81,21 @@ export interface AgentBiScheduledSummary {
     channel: string;
     createdAt: string;
     cron: string;
+    deliveryStatus?: string | null;
     enabled: boolean;
     exploreName: string | null;
+    lastDeliveryError?: string | null;
     lastRunAt: string | null;
     lastSummary: string | null;
+    nextRunAt?: string | null;
     prompt: string;
     summaryUuid: string;
+    targetUrl?: string | null;
     title: string;
 }
 
 export interface AgentBiExternalMcp {
+    authHeaderEnv?: string | null;
     authMode: string;
     createdAt: string;
     enabled: boolean;
@@ -99,6 +104,15 @@ export interface AgentBiExternalMcp {
     lastStatus: string | null;
     mcpUuid: string;
     name: string;
+}
+
+export interface AgentBiThreadAttachment {
+    attachmentUuid: string;
+    createdAt: string;
+    filename: string;
+    mimeType: string;
+    sizeBytes: number;
+    threadUuid: string;
 }
 
 const requestJson = async <T>(url: string, init?: RequestInit): Promise<T> => {
@@ -362,3 +376,74 @@ export const probeExternalMcp = async (
     }>(`${BASE_EXT}/projects/${projectUuid}/external-mcps/${mcpUuid}/probe`, {
         method: 'POST',
     });
+
+export const updateExternalMcpAuthEnv = async (
+    projectUuid: string,
+    mcpUuid: string,
+    authHeaderEnv: string | null,
+): Promise<void> => {
+    await requestJson(
+        `${BASE_EXT}/projects/${projectUuid}/external-mcps/${mcpUuid}/auth`,
+        {
+            body: JSON.stringify({ authHeaderEnv }),
+            headers: { 'content-type': 'application/json' },
+            method: 'PATCH',
+        },
+    );
+};
+
+export const updateScheduledSummaryTargetUrl = async (
+    projectUuid: string,
+    summaryUuid: string,
+    targetUrl: string | null,
+): Promise<void> => {
+    await requestJson(
+        `${BASE_EXT}/projects/${projectUuid}/scheduled-summaries/${summaryUuid}/delivery`,
+        {
+            body: JSON.stringify({ targetUrl }),
+            headers: { 'content-type': 'application/json' },
+            method: 'PATCH',
+        },
+    );
+};
+
+export const fetchThreadAttachments = async (
+    projectUuid: string,
+    threadUuid: string,
+): Promise<AgentBiThreadAttachment[]> => {
+    const data = await requestJson<{
+        attachments?: AgentBiThreadAttachment[];
+    }>(`${BASE_EXT}/projects/${projectUuid}/threads/${threadUuid}/attachments`);
+    return data.attachments ?? [];
+};
+
+export const uploadThreadAttachment = async (
+    projectUuid: string,
+    threadUuid: string,
+    payload: {
+        contentBase64: string;
+        filename: string;
+        mimeType: string;
+    },
+): Promise<AgentBiThreadAttachment> => {
+    const data = await requestJson<{ attachment: AgentBiThreadAttachment }>(
+        `${BASE_EXT}/projects/${projectUuid}/threads/${threadUuid}/attachments`,
+        {
+            body: JSON.stringify(payload),
+            headers: { 'content-type': 'application/json' },
+            method: 'POST',
+        },
+    );
+    return data.attachment;
+};
+
+export const deleteThreadAttachment = async (
+    projectUuid: string,
+    threadUuid: string,
+    attachmentUuid: string,
+): Promise<void> => {
+    await requestJson(
+        `${BASE_EXT}/projects/${projectUuid}/threads/${threadUuid}/attachments/${attachmentUuid}`,
+        { method: 'DELETE' },
+    );
+};

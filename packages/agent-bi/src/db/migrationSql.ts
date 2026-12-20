@@ -8,6 +8,10 @@ import {
     buildWave3ForwardStatements,
     buildWave3RollbackStatements,
 } from './wave3MigrationSql';
+import {
+    buildWave4ForwardStatements,
+    buildWave4RollbackStatements,
+} from './wave4MigrationSql';
 
 // Forward + rollback SQL for the isolated extension schema. Every statement
 // is idempotent so a partial run can be safely retried.
@@ -206,6 +210,7 @@ export function buildForwardStatements(schema?: string): string[] {
     updated_at timestamptz NOT NULL DEFAULT now()
 )`,
         ...buildWave3ForwardStatements(s),
+        ...buildWave4ForwardStatements(s),
         `INSERT INTO "${s}"."${AGENT_EXT_TABLES.migrations}" (version) VALUES ('${AGENT_EXT_MIGRATION_VERSION}') ON CONFLICT (version) DO NOTHING`,
     ];
 }
@@ -217,6 +222,7 @@ export function buildRollbackStatements(schema?: string): string[] {
     return [
         `SET LOCAL lock_timeout = '60s'`,
         `DELETE FROM "${s}"."${AGENT_EXT_TABLES.migrations}" WHERE version = '${AGENT_EXT_MIGRATION_VERSION}'`,
+        ...buildWave4RollbackStatements(s),
         ...buildWave3RollbackStatements(s),
         `DROP TABLE IF EXISTS "${s}"."${AGENT_EXT_TABLES.orgSettings}"`,
         `DROP TABLE IF EXISTS "${s}"."${AGENT_EXT_TABLES.usageLogs}"`,

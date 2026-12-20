@@ -45,13 +45,18 @@ describe('buildForwardStatements', () => {
             'research_runs',
             'scheduled_summaries',
             'external_mcps',
+            'thread_attachments',
             'migrations',
         ]) {
             expect(sql).toContain(
                 `CREATE TABLE IF NOT EXISTS "agent_ext"."${table}"`,
             );
         }
-        expect(sql.match(/PRIMARY KEY/g)?.length).toBeGreaterThanOrEqual(25);
+        expect(sql.match(/PRIMARY KEY/g)?.length).toBeGreaterThanOrEqual(26);
+        expect(sql).toContain(
+            'ADD COLUMN IF NOT EXISTS auth_header_env text',
+        );
+        expect(sql).toContain('ADD COLUMN IF NOT EXISTS target_url text');
         expect(sql).toContain('ADD COLUMN IF NOT EXISTS pinned_at timestamptz');
         expect(sql).toContain(
             `ADD COLUMN IF NOT EXISTS metadata jsonb NOT NULL DEFAULT '{}'::jsonb`,
@@ -86,7 +91,7 @@ describe('buildForwardStatements', () => {
     it('records the migration in the isolated ledger', () => {
         const sql = joined(buildForwardStatements());
         expect(sql).toContain(
-            `INSERT INTO "agent_ext"."migrations" (version) VALUES ('0007_agent_ext_wave3_enterprise_parity') ON CONFLICT (version) DO NOTHING`,
+            `INSERT INTO "agent_ext"."migrations" (version) VALUES ('0008_agent_ext_wave4_parity_plus') ON CONFLICT (version) DO NOTHING`,
         );
     });
 
@@ -112,6 +117,7 @@ describe('buildRollbackStatements', () => {
         const statements = buildRollbackStatements();
         const drops = statements.filter((s) => s.startsWith('DROP TABLE'));
         expect(drops).toEqual([
+            'DROP TABLE IF EXISTS "agent_ext"."thread_attachments"',
             'DROP TABLE IF EXISTS "agent_ext"."external_mcps"',
             'DROP TABLE IF EXISTS "agent_ext"."scheduled_summaries"',
             'DROP TABLE IF EXISTS "agent_ext"."research_runs"',
@@ -142,7 +148,7 @@ describe('buildRollbackStatements', () => {
     it('clears the ledger row and keeps the ledger table', () => {
         const sql = joined(buildRollbackStatements());
         expect(sql).toContain(
-            `DELETE FROM "agent_ext"."migrations" WHERE version = '0007_agent_ext_wave3_enterprise_parity'`,
+            `DELETE FROM "agent_ext"."migrations" WHERE version = '0008_agent_ext_wave4_parity_plus'`,
         );
         expect(sql).not.toContain(
             'DROP TABLE IF EXISTS "agent_ext"."migrations"',

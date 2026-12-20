@@ -1,5 +1,6 @@
 import { subject } from '@casl/ability';
 import {
+    computeNextRunAt,
     createAgentPersonaStore,
     createContentFetchClient,
     createDiscoveryFetchClient,
@@ -14,9 +15,12 @@ import {
     createViewConfigStore,
     createWave3EvalStore,
     createWave3Store,
+    createWave4Store,
     defaultCapabilityToggles,
     defaultExportPollConfig,
+    distillMemoriesFromMessages,
     getAgentBiConfig,
+    isCronDue,
     loadAgentBiConfig,
     loadExternalPresets,
     loadExternalSkills,
@@ -39,10 +43,12 @@ import {
     type EvalResultRecord,
     type EvalRunRecord,
     type ExternalPreset,
+    type ExternalToolBinding,
     type GovernanceStore,
     type LlmChatClient,
     type McpServerDeps,
     type MemoryRecord,
+    type OrchestratorAttachment,
     type OrchestratorEvent,
     type OrchestratorKnowledgeDoc,
     type OrchestratorOutcome,
@@ -52,11 +58,13 @@ import {
     type RuntimePinnedContext,
     type ScheduledSummaryRecord,
     type SkillStore,
+    type ThreadAttachmentRecord,
     type ThreadStore,
     type VerifiedAnswerStore,
     type ViewConfigStore,
     type Wave3EvalStore,
     type Wave3Store,
+    type Wave4Store,
 } from '@lightdash/agent-bi';
 import {
     ForbiddenError,
@@ -86,6 +94,11 @@ import {
     probeExternalMcpHelper,
     triggerScheduledSummaryHelper,
 } from './wave3ServiceHelpers';
+import {
+    discoverExternalMcpToolBindings,
+    dispatchScheduledDelivery,
+    parseThreadAttachmentUpload,
+} from './wave4ServiceHelpers';
 
 export class AgentBiService extends BaseService {
     private readonly agentBiModel: AgentBiModel;
@@ -253,6 +266,36 @@ export class AgentBiService extends BaseService {
     getWave3Store(): Wave3Store {
         return createWave3Store({
             query: (text, params) => this.agentBiModel.query(text, params),
+        });
+    }
+
+    /** Returns the PostgreSQL repository for Wave 4 thread attachments, delivery state, and MCP auth (#12-#15). */
+    getWave4Store(): Wave4Store {
+        return createWave4Store({
+            query: (text, params) => this.agentBiModel.query(text, params),
+        });
+    }
+
+    /** Validates and stores an uploaded file attachment for a project thread (#15). */
+    async createThreadAttachment(input: {
+        contentBase64: string;
+        filename: string;
+        mimeType: string;
+        organizationUuid: string;
+        projectUuid: string;
+        threadUuid: string;
+        uploadedBy: string;
+    }): Promise<ThreadAttachmentRecord> {
+        const parsed = parseThreadAttachmentUpload(input);
+        return this.getWave4Store().createThreadAttachment({
+            extractedText: parsed.extractedText,
+            filename: input.filename,
+            mimeType: input.mimeType,
+            organizationUuid: input.organizationUuid,
+            projectUuid: input.projectUuid,
+            sizeBytes: parsed.sizeBytes,
+            threadUuid: input.threadUuid,
+            uploadedBy: input.uploadedBy,
         });
     }
 
@@ -655,6 +698,9 @@ export class AgentBiService extends BaseService {
         let orgDefaultModel: string | null = null;
         let injectedMemories: string[] = [];
         let injectedKnowledgeDocs: OrchestratorKnowledgeDoc[] = [];
+        let injectedAttachments: OrchestratorAttachment[] = [];
+        let externalTools: ExternalToolBinding[] = [];
+        let autoMemoryEnabled = true;
         if (input.llm === undefined) {
             try {
                 const personaStore = this.getAgentPersonaStore();
@@ -704,25 +750,61 @@ export class AgentBiService extends BaseService {
                 // Best-effort org governance settings lookup.
             }
             try {
+                const orgCfg = await this.getGovernanceStore().getOrgSettings(
+                    access.organizationUuid,
+                );
+                if (orgCfg && orgCfg.capabilityToggles.auto_memory === false) {
+                    autoMemoryEnabled = false;
+                }
+            } catch {
+                // Keep default auto_memory=true.
+            }
+            try {
                 const wave3 = this.getWave3Store();
-                const [mems, docs] = await Promise.all([
-                    wave3.listMemories(
-                        input.projectUuid,
-                        input.principal.userUuid,
-                    ),
-                    wave3.findRelevantKnowledgeDocs(
-                        input.projectUuid,
-                        catalogQuery,
-                        4,
-                    ),
-                ]);
+                const wave4 = this.getWave4Store();
+                const [mems, docs, attachments, mcpConfigs] = await Promise.all(
+                    [
+                        wave3.listMemories(
+                            input.projectUuid,
+                            input.principal.userUuid,
+                        ),
+                        wave3.findRelevantKnowledgeDocs(
+                            input.projectUuid,
+                            catalogQuery,
+                            4,
+                        ),
+                        wave4.listThreadAttachments(
+                            input.projectUuid,
+                            thread.threadUuid,
+                        ),
+                        wave4.listEnabledExternalMcps(input.projectUuid),
+                    ],
+                );
                 injectedMemories = mems.map((item) => item.content);
                 injectedKnowledgeDocs = docs.map((doc) => ({
                     content: doc.content,
                     title: doc.title,
                 }));
+                injectedAttachments = attachments.map((att) => ({
+                    extractedText: att.extractedText,
+                    filename: att.filename,
+                }));
+                if (mcpConfigs.length > 0) {
+                    externalTools = await discoverExternalMcpToolBindings(
+                        mcpConfigs,
+                        async (serverName, remoteTool) => {
+                            await this.recordWorkspaceAudit({
+                                action: 'external_mcp.call',
+                                actorUuid: input.principal.userUuid,
+                                metadata: { remoteTool, serverName },
+                                organizationUuid: access.organizationUuid,
+                                projectUuid: input.projectUuid,
+                            });
+                        },
+                    );
+                }
             } catch {
-                // Best-effort Wave 3 memory and knowledge retrieval.
+                // Best-effort Wave 3/4 memory, knowledge, attachment & external MCP binding.
             }
         }
         const personaScopeSet =
@@ -807,8 +889,10 @@ export class AgentBiService extends BaseService {
                         approvalUuid: approval.approvalUuid,
                     })),
             },
+            attachments: injectedAttachments,
             authorizeContext: input.authorizeContext,
             catalogMatches,
+            externalTools,
             history,
             knowledgeDocs: injectedKnowledgeDocs,
             llm: input.llm ?? this.buildLlmClient(),
@@ -927,6 +1011,44 @@ export class AgentBiService extends BaseService {
                     .catch(() => {
                         // Best-effort token usage logging.
                     });
+                if (autoMemoryEnabled && input.userText) {
+                    const existingSet = new Set(
+                        injectedMemories.map((m) => m.trim().toLowerCase()),
+                    );
+                    void distillMemoriesFromMessages(
+                        this.buildLlmClient(),
+                        input.model ??
+                            orgDefaultModel ??
+                            configuredModel ??
+                            'default',
+                        [
+                            { content: input.userText, role: 'user' },
+                            { content: outcome.text, role: 'assistant' },
+                        ],
+                    )
+                        .then(async (facts) => {
+                            const wave3 = this.getWave3Store();
+                            for (const fact of facts) {
+                                const normalized = fact.trim().toLowerCase();
+                                if (!existingSet.has(normalized)) {
+                                    existingSet.add(normalized);
+                                    // eslint-disable-next-line no-await-in-loop
+                                    await wave3.createMemory({
+                                        content: fact,
+                                        organizationUuid:
+                                            access.organizationUuid,
+                                        projectUuid: input.projectUuid,
+                                        scope: 'user',
+                                        sourceThreadUuid: thread.threadUuid,
+                                        userUuid: input.principal.userUuid,
+                                    });
+                                }
+                            }
+                        })
+                        .catch(() => {
+                            // Best-effort post-turn background distillation.
+                        });
+                }
             }
         }
         if (deferredDoneEvent !== null) {
@@ -1122,15 +1244,36 @@ export class AgentBiService extends BaseService {
         });
     }
 
-    /** Runs a bounded multi-angle deep research workflow over catalog & warehouse context (#11). */
+    /** Runs a bounded multi-angle deep research workflow with live metric queries (#11, #15). */
     async runDeepResearch(input: {
+        account?: Account | SessionUser;
         createdBy: string;
+        headers?: Record<string, string>;
         organizationUuid: string;
         projectUuid: string;
         question: string;
     }): Promise<ResearchRunRecord> {
         const llm = this.buildLlmClient();
         const model = await this.resolveEffectiveModel(input.projectUuid);
+        const liveCatalog = input.account
+            ? createToolCatalog(this.buildToolDeps(input.headers ?? {}))
+            : null;
+        const ability = input.account
+            ? this.createAuditedAbility(input.account)
+            : null;
+        const researchPrincipal =
+            ability !== null
+                ? resolveAgentPrincipal({
+                      ability: {
+                          can: (action: string, subj: string) =>
+                              ability.can(action as never, subj as never),
+                      },
+                      authType: 'session',
+                      organizationUuid: input.organizationUuid,
+                      userUuid: input.createdBy,
+                  })
+                : null;
+
         const run = await executeDeepResearchHelper({
             createdBy: input.createdBy,
             gatherAngleEvidence: async (angle) => {
@@ -1140,6 +1283,42 @@ export class AgentBiService extends BaseService {
                     4,
                     { allowedExplores: new Set() },
                 );
+                if (liveCatalog && researchPrincipal) {
+                    try {
+                        const turn = await runAgentTurn({
+                            approvals: null,
+                            catalogMatches: docs,
+                            llm,
+                            maxTurns: 3,
+                            model,
+                            onEvent: () => {},
+                            policyToggles: defaultCapabilityToggles(),
+                            principal: researchPrincipal,
+                            projectUuid: input.projectUuid,
+                            skills: [],
+                            tools: {
+                                execute: (
+                                    tool,
+                                    toolInput,
+                                    toolPrincipal,
+                                    opts,
+                                ) =>
+                                    liveCatalog.execute(
+                                        tool,
+                                        toolInput,
+                                        toolPrincipal,
+                                        opts,
+                                    ),
+                            },
+                            userText: `Query read-only metrics to answer concisely with concrete numbers: ${angle}`,
+                        });
+                        if (turn.text && turn.text.trim().length > 0) {
+                            return turn.text.trim();
+                        }
+                    } catch {
+                        // Fall back cleanly to indexed catalog context.
+                    }
+                }
                 if (docs.length === 0) {
                     return 'No matching catalog metrics indexed for this angle.';
                 }
@@ -1167,15 +1346,41 @@ export class AgentBiService extends BaseService {
         return run;
     }
 
-    /** Triggers a scheduled AI summary immediately and records its digest (#11). */
+    /** Triggers a scheduled AI summary (live query + outbound Webhook/Slack dispatch, #11, #13). */
     async triggerScheduledSummary(input: {
+        account?: Account | SessionUser;
         actorUuid: string;
+        headers?: Record<string, string>;
         projectUuid: string;
         summaryUuid: string;
     }): Promise<ScheduledSummaryRecord> {
         const llm = this.buildLlmClient();
         const model = await this.resolveEffectiveModel(input.projectUuid);
         const project = await this.getProjectOrThrow(input.projectUuid);
+        const wave4 = this.getWave4Store();
+        const target = await wave4.getScheduledDeliveryTarget(
+            input.projectUuid,
+            input.summaryUuid,
+        );
+        const liveCatalog = input.account
+            ? createToolCatalog(this.buildToolDeps(input.headers ?? {}))
+            : null;
+        const ability = input.account
+            ? this.createAuditedAbility(input.account)
+            : null;
+        const runPrincipal =
+            ability !== null
+                ? resolveAgentPrincipal({
+                      ability: {
+                          can: (action: string, subj: string) =>
+                              ability.can(action as never, subj as never),
+                      },
+                      authType: 'session',
+                      organizationUuid: project.organizationUuid,
+                      userUuid: input.actorUuid,
+                  })
+                : null;
+
         const updated = await triggerScheduledSummaryHelper({
             llm,
             model,
@@ -1187,6 +1392,42 @@ export class AgentBiService extends BaseService {
                     4,
                     { allowedExplores: new Set() },
                 );
+                if (liveCatalog && runPrincipal) {
+                    try {
+                        const turn = await runAgentTurn({
+                            approvals: null,
+                            catalogMatches: docs,
+                            llm,
+                            maxTurns: 3,
+                            model,
+                            onEvent: () => {},
+                            policyToggles: defaultCapabilityToggles(),
+                            principal: runPrincipal,
+                            projectUuid: input.projectUuid,
+                            skills: [],
+                            tools: {
+                                execute: (
+                                    tool,
+                                    toolInput,
+                                    toolPrincipal,
+                                    opts,
+                                ) =>
+                                    liveCatalog.execute(
+                                        tool,
+                                        toolInput,
+                                        toolPrincipal,
+                                        opts,
+                                    ),
+                            },
+                            userText: promptText,
+                        });
+                        if (turn.text && turn.text.trim().length > 0) {
+                            return turn.text.trim();
+                        }
+                    } catch {
+                        // Fall back cleanly to catalog summary.
+                    }
+                }
                 const contextText = docs
                     .map(
                         (doc) =>
@@ -1213,6 +1454,20 @@ export class AgentBiService extends BaseService {
             summaryUuid: input.summaryUuid,
             wave3Store: this.getWave3Store(),
         });
+        if (target) {
+            const delivery = await dispatchScheduledDelivery(
+                target,
+                updated.lastSummary ?? '',
+            );
+            const nextRun = computeNextRunAt(target.cron, new Date());
+            await wave4.recordScheduledDeliveryStatus({
+                deliveryStatus: delivery.deliveryStatus,
+                lastDeliveryError: delivery.lastDeliveryError,
+                nextRunAt: nextRun.toISOString(),
+                projectUuid: input.projectUuid,
+                summaryUuid: input.summaryUuid,
+            });
+        }
         await this.recordWorkspaceAudit({
             action: 'schedule.run',
             actorUuid: input.actorUuid,
@@ -1221,6 +1476,84 @@ export class AgentBiService extends BaseService {
             projectUuid: input.projectUuid,
         });
         return updated;
+    }
+
+    /** Evaluates due cron schedules and dispatches digests idempotently (#13). */
+    async runDueScheduledSummaries(now: Date = new Date()): Promise<number> {
+        const wave4 = this.getWave4Store();
+        const enabled = await wave4.listEnabledScheduledDeliveries();
+        let executed = 0;
+        for (const item of enabled) {
+            if (isCronDue(item.cron, item.lastRunAt, now)) {
+                try {
+                    // Sequential to avoid thundering herd on warehouse/LLM.
+                    // eslint-disable-next-line no-await-in-loop
+                    await this.triggerScheduledSummary({
+                        actorUuid: item.createdBy,
+                        projectUuid: item.projectUuid,
+                        summaryUuid: item.summaryUuid,
+                    });
+                    executed += 1;
+                } catch {
+                    // Logged inside individual trigger/delivery status.
+                }
+            }
+        }
+        return executed;
+    }
+
+    /** Handles an inbound signed Slack `app_mention` event via env-configured target (#16). */
+    async handleSlackMentionEvent(input: {
+        channel: string;
+        text: string;
+    }): Promise<void> {
+        const projectUuid = process.env.AGENT_BI_SLACK_PROJECT_UUID;
+        const userUuid = process.env.AGENT_BI_SLACK_USER_UUID;
+        if (!projectUuid || !userUuid) {
+            return;
+        }
+        const project = await this.getProjectOrThrow(projectUuid);
+        const cleanQuestion = input.text.replace(/<@[^>]+>/g, '').trim();
+        if (!cleanQuestion) return;
+
+        const store = this.getThreadStore();
+        const principal = resolveAgentPrincipal({
+            ability: { can: (action: string) => action === 'view' },
+            authType: 'session',
+            organizationUuid: project.organizationUuid,
+            userUuid,
+        });
+        const thread = await store.createThread({
+            createdBy: userUuid,
+            organizationUuid: project.organizationUuid,
+            projectUuid,
+            title: `Slack #${input.channel || 'general'}`,
+        });
+        const outcome = await this.runThreadTurn({
+            access: {
+                organizationUuid: project.organizationUuid,
+                requesterUuid: userUuid,
+            },
+            onEvent: () => {},
+            principal,
+            projectUuid,
+            threadUuid: thread.threadUuid,
+            userText: cleanQuestion,
+        });
+        const botToken = process.env.AGENT_BI_SLACK_BOT_TOKEN;
+        if (botToken && outcome.text && input.channel) {
+            await fetch('https://slack.com/api/chat.postMessage', {
+                body: JSON.stringify({
+                    channel: input.channel,
+                    text: outcome.text,
+                }),
+                headers: {
+                    Authorization: `Bearer ${botToken}`,
+                    'content-type': 'application/json',
+                },
+                method: 'POST',
+            }).catch(() => undefined);
+        }
     }
 
     /** Probes an outbound MCP server endpoint and lists exposed tools (#11). */

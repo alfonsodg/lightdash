@@ -276,6 +276,8 @@ export default class App {
 
     private featureFlagCheckFlushInterval: NodeJS.Timeout | undefined;
 
+    private agentBiCronInterval: NodeJS.Timeout | undefined;
+
     constructor(args: AppArguments) {
         this.lightdashConfig = args.lightdashConfig;
         this.port = args.port;
@@ -378,6 +380,27 @@ export default class App {
             }
         }, FEATURE_FLAG_CHECK_FLUSH_INTERVAL_MS);
         this.featureFlagCheckFlushInterval.unref();
+
+        if (
+            process.env.AGENT_BI_ENABLED === 'true' &&
+            process.env.NODE_ENV !== 'test'
+        ) {
+            this.agentBiCronInterval = setInterval(() => {
+                void this.serviceRepository
+                    .getAgentBiService()
+                    .runDueScheduledSummaries()
+                    .catch((error) => {
+                        Logger.warn(
+                            `Agent BI scheduled summary tick failed: ${
+                                error instanceof Error
+                                    ? error.message
+                                    : 'unknown error'
+                            }`,
+                        );
+                    });
+            }, 60_000);
+            this.agentBiCronInterval.unref();
+        }
 
         this.prometheusMetrics.start();
         if (this.lightdashConfig.updateCheck.enabled) {
@@ -557,7 +580,10 @@ export default class App {
         // Capture the raw request body for the dbt Cloud webhook so its HMAC
         // signature can be verified against the exact bytes that were signed.
         expressApp.use((req, res, next) => {
-            if (req.path.endsWith('/dbt-cloud/webhook')) {
+            if (
+                req.path.endsWith('/dbt-cloud/webhook') ||
+                req.path === '/api/ext/v1/integrations/slack/events'
+            ) {
                 express.json({
                     limit: this.lightdashConfig.maxPayloadSize,
                     verify: (request, _res, buf) => {
@@ -1239,6 +1265,10 @@ export default class App {
         if (this.featureFlagCheckFlushInterval) {
             clearInterval(this.featureFlagCheckFlushInterval);
             this.featureFlagCheckFlushInterval = undefined;
+        }
+        if (this.agentBiCronInterval) {
+            clearInterval(this.agentBiCronInterval);
+            this.agentBiCronInterval = undefined;
         }
         stopDockerHubVersionPolling();
         try {
