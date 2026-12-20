@@ -22,9 +22,13 @@ import { type LearnGate, type LearnModule } from './catalogue';
  */
 export const useLearnAvailability = () => {
     const { health } = useApp();
+    const isEnterpriseLicensed =
+        health.data !== undefined && health.data.license?.valid !== false;
     const dataApps = useServerFeatureFlag(FeatureFlags.EnableDataApps);
     const copilot = useIsCopilotEnabled();
-    const aiSettings = useAiOrganizationSettings();
+    const aiSettings = useAiOrganizationSettings({
+        enabled: isEnterpriseLicensed,
+    });
     const isEnterprise = health.data?.license?.hasLicenseKey === true;
     const dataAppsOn = dataApps.data?.enabled === true;
     const copilotOn = copilot.isCopilotEnabled;

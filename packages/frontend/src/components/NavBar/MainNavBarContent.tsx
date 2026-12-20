@@ -67,7 +67,10 @@ export const MainNavBarContent: FC<Props> = ({
     });
     const { health } = useApp();
     const headwayEnabled = health.data?.headway?.enabled;
-    const isEnterpriseLicensed = health.data?.license?.valid !== false;
+    // Wait until /api/v1/health resolves so MIT builds (license.valid === false)
+    // never mount EE AI buttons and trigger 422 /api/v1/aiAgents/settings calls.
+    const isEnterpriseLicensed =
+        health.data !== undefined && health.data.license?.valid !== false;
     const NavGroup = compact ? Group : Button.Group;
 
     const content = (

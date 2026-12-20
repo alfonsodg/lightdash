@@ -36,20 +36,6 @@ export const useSettingsContext = (): SettingsContext => {
     );
 
     const {
-        data: agentIdentityFlag,
-        isInitialLoading: isAgentIdentityFlagLoading,
-    } = useServerFeatureFlag(FeatureFlags.AgentIdentity);
-    const showMyAgentConnections = agentIdentityFlag?.enabled === true;
-    const aiOrganizationSettingsQuery = useAiOrganizationSettings();
-    const isAiCopilotEnabledOrTrial =
-        aiOrganizationSettingsQuery.isSuccess &&
-        (aiOrganizationSettingsQuery.data.isCopilotEnabled ||
-            aiOrganizationSettingsQuery.data.isTrial);
-
-    const shouldShowAiAgentReviews =
-        aiOrganizationSettingsQuery.data?.aiAgentReviewsEnabled === true;
-
-    const {
         health: {
             data: health,
             isInitialLoading: isHealthLoading,
@@ -57,6 +43,26 @@ export const useSettingsContext = (): SettingsContext => {
         },
         user: { data: user, isInitialLoading: isUserLoading, error: userError },
     } = useApp();
+
+    const {
+        data: agentIdentityFlag,
+        isInitialLoading: isAgentIdentityFlagLoading,
+    } = useServerFeatureFlag(FeatureFlags.AgentIdentity);
+    const showMyAgentConnections = agentIdentityFlag?.enabled === true;
+    // Skip EE AI settings query in MIT deployments (license.valid === false)
+    // and while health is still loading to avoid 422 console/network errors.
+    const isEnterpriseLicensed =
+        health !== undefined && health.license?.valid !== false;
+    const aiOrganizationSettingsQuery = useAiOrganizationSettings({
+        enabled: isEnterpriseLicensed,
+    });
+    const isAiCopilotEnabledOrTrial =
+        aiOrganizationSettingsQuery.isSuccess &&
+        (aiOrganizationSettingsQuery.data.isCopilotEnabled ||
+            aiOrganizationSettingsQuery.data.isTrial);
+
+    const shouldShowAiAgentReviews =
+        aiOrganizationSettingsQuery.data?.aiAgentReviewsEnabled === true;
 
     const { data: isUserImpersonationEnabled } = useServerFeatureFlag(
         FeatureFlags.UserImpersonation,
