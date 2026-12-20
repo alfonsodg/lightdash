@@ -10,8 +10,9 @@ import {
 import { type DeepResearchRunRegistration } from '../deepResearch/types';
 import {
     useHasActiveDeepResearchRun,
+    useDeepResearchChartLiveQuery,
+    useDeepResearchReport,
     useDeepResearchRun,
-    useDeepResearchRunQuery,
     useDeepResearchThreadRunRegistrations,
     useStartDeepResearchMutation,
     useTrackDeepResearchFollowUp,
@@ -116,6 +117,52 @@ const getWrapper = () => {
         </QueryClientProvider>
     );
 };
+
+describe('useDeepResearchChartLiveQuery', () => {
+    afterEach(() => {
+        lightdashApiMock.mockReset();
+    });
+
+    it('executes the chart query again when the report chart remounts', async () => {
+        const queryClient = new QueryClient({
+            defaultOptions: {
+                queries: {
+                    retry: false,
+                    cacheTime: Infinity,
+                    staleTime: Infinity,
+                },
+            },
+        });
+        const wrapper = ({ children }: PropsWithChildren) => (
+            <QueryClientProvider client={queryClient}>
+                {children}
+            </QueryClientProvider>
+        );
+        lightdashApiMock.mockResolvedValue({
+            query: { queryUuid: 'live-query-uuid' },
+        });
+        const renderLiveQuery = () =>
+            renderHook(
+                () =>
+                    useDeepResearchChartLiveQuery({
+                        projectUuid: 'project-1',
+                        runUuid: 'run-1',
+                        chartKey: 'chart-1',
+                    }),
+                { wrapper },
+            );
+
+        const firstView = renderLiveQuery();
+        await waitFor(() =>
+            expect(firstView.result.current.isSuccess).toBe(true),
+        );
+        firstView.unmount();
+
+        const secondView = renderLiveQuery();
+        await waitFor(() => expect(lightdashApiMock).toHaveBeenCalledTimes(2));
+        secondView.unmount();
+    });
+});
 
 describe('useStartDeepResearchMutation', () => {
     afterEach(() => {
@@ -733,16 +780,23 @@ describe('useDeepResearchRun', () => {
     });
 });
 
-describe('useDeepResearchRunQuery', () => {
+describe('useDeepResearchReport', () => {
     afterEach(() => {
         lightdashApiMock.mockReset();
     });
 
-    it('loads a run directly by project and run UUID', async () => {
-        lightdashApiMock.mockResolvedValue(getRun('completed'));
+    it('loads a durable report directly by project and run UUID', async () => {
+        lightdashApiMock.mockResolvedValue({
+            ...getRun('completed'),
+            terminalReason: null,
+            resultMarkdown: '# Durable report',
+            reportExpiresAt: '2026-08-14T09:05:00.000Z',
+            reportExpiredAt: null,
+            isReportExpired: false,
+        });
 
         const { result } = renderHook(
-            () => useDeepResearchRunQuery('project-1', 'run-1'),
+            () => useDeepResearchReport('project-1', 'run-1'),
             { wrapper: getWrapper() },
         );
 
@@ -756,8 +810,11 @@ describe('useDeepResearchRunQuery', () => {
         });
         expect(result.current.data).toEqual(
             expect.objectContaining({
-                aiDeepResearchRunUuid: 'run-1',
-                aiThreadUuid: 'thread-1',
+                uuid: 'run-1',
+                projectUuid: 'project-1',
+                agentUuid: 'agent-1',
+                threadUuid: 'thread-1',
+                resultMarkdown: '# Durable report',
             }),
         );
     });

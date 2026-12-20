@@ -68,8 +68,6 @@ import {
     ApiAiAgentThreadMessageVizQuery,
     ApiAiAgentThreadShareResponse,
     ApiAiAgentVisualizeSlackPreviewRequest,
-    ApiAiAgentVisualizeSlackSendRequest,
-    ApiAiAgentVisualizeSlackSendResponse,
     ApiAiMcpOAuthCredentialRequest,
     ApiAppendEvaluationRequest,
     ApiCreateAiAgent,
@@ -118,12 +116,8 @@ import {
     getAiAgentSkillListingText,
     getAppDisplayName,
     getComposerChartStage,
-    getComposerChartStageNodeId,
-    getComposerNodeSorts,
     getComposerSlackEchartsConfig,
-    getComposerSlackRunQueryChart,
     getDataAppVizChartFromArtifact,
-    getEmbedThreadOwnerIdentifier,
     getEmbedWriteSpaceUuids,
     getErrorMessage,
     getFields,
@@ -133,8 +127,6 @@ import {
     getItemLabelWithoutTableName,
     getItemMap,
     getSlackAiEchartsConfig,
-    getSlackNativeChart,
-    getSlackNativeChartConfigGate,
     getValidAiQueryLimit,
     getWebAiChartConfig,
     GITHUB_MCP_SERVER_NAME,
@@ -184,9 +176,7 @@ import {
     QuerySourceType,
     QuerySurface,
     ReadinessScore,
-    serializeDashboardDateZoomControlsForAiContext,
     serializeDashboardFiltersForAiContext,
-    serializeDashboardTileParametersForAiContext,
     ShareUrl,
     SlackPrompt,
     sleep,
@@ -236,9 +226,7 @@ import {
     type PivotConfiguration,
     type QueryResultReader,
     type RegisteredAccount,
-    type ResultColumn,
     type SessionUser,
-    type SlackNativeChartRoute,
     type SlackPromptJobPayload,
     type SqlApprovalToolName,
     type SuggestionValidationCatalog,
@@ -369,7 +357,6 @@ import {
 } from '../../../services/AiAccessService/agentExecutionContext';
 import { type AgentResultReadDecision } from '../../../services/AiAccessService/AiAccessService';
 import { AsyncQueryService } from '../../../services/AsyncQueryService/AsyncQueryService';
-import { REQUEST_AUTHORITY } from '../../../services/AsyncQueryService/types';
 import { BaseService } from '../../../services/BaseService';
 import { CatalogService } from '../../../services/CatalogService/CatalogService';
 import { CoderService } from '../../../services/CoderService/CoderService';
@@ -380,14 +367,8 @@ import { FeatureFlagService } from '../../../services/FeatureFlag/FeatureFlagSer
 import { GithubAppService } from '../../../services/GithubAppService/GithubAppService';
 import { PersistentDownloadFileService } from '../../../services/PersistentDownloadFileService/PersistentDownloadFileService';
 import { ProjectService } from '../../../services/ProjectService/ProjectService';
-import {
-    describeLiveTarget,
-    getLegacyLiveSourceName,
-    getLiveExploreNames,
-} from '../../../services/QuerySourceService/live/explores/build';
 import { type QuerySourceService } from '../../../services/QuerySourceService/QuerySourceService';
 import { SavedChartService } from '../../../services/SavedChartsService/SavedChartService';
-import { SavedSqlService } from '../../../services/SavedSqlService/SavedSqlService';
 import { SearchService } from '../../../services/SearchService/SearchService';
 import { ShareService } from '../../../services/ShareService/ShareService';
 import { SpaceService } from '../../../services/SpaceService/SpaceService';
@@ -404,10 +385,7 @@ import {
     type DbAiPromptTurnDecisionOutcome,
 } from '../../database/entities/ai';
 import { type DbAiDeepResearchEvent } from '../../database/entities/aiDeepResearch';
-import {
-    toSlackArtifactRenderInput,
-    type SlackArtifactRenderInput,
-} from '../../database/entities/aiSlackArtifactDeliveries';
+import { toSlackArtifactRenderInput } from '../../database/entities/aiSlackArtifactDeliveries';
 import { threadComposerQueryScope } from '../../database/entities/composerQueryNodes';
 import { AiAgentDocumentModel } from '../../models/AiAgentDocumentModel';
 import {
@@ -555,12 +533,10 @@ import {
 import { createGitlabRepoSource } from '../ai/repoFs/gitlabRepoSource';
 import {
     DBT_MOUNT,
-    hasDbtMount,
     MountingRepoFileSystem,
 } from '../ai/repoFs/mountingRepoFileSystem';
 import { RepoFs } from '../ai/repoFs/RepoFs';
 import type { AiAgentSkill as ServedSkill } from '../ai/skills/types';
-import { canOfferAskUser } from '../ai/tools/askUser';
 import { executeEditContent } from '../ai/tools/editContent';
 import { formatSkillResult } from '../ai/tools/loadSkill';
 import {
@@ -634,7 +610,6 @@ import {
 import { getPivotedResults } from '../ai/utils/getPivotedResults';
 import {
     buildFeedbackContextActions,
-    buildSlackCardBlock,
     buildSlackTaskUpdate,
     getAgentConfirmationBlocks,
     getAgentSelectionBlocks,
@@ -673,10 +648,7 @@ import {
     populateCustomMetricsSQL,
 } from '../ai/utils/populateCustomMetricsSQL';
 import { renderEcharts } from '../ai/utils/renderEcharts';
-import {
-    getSlackArtifactCardBlockId,
-    getSlackArtifactCardVersions,
-} from '../ai/utils/slackArtifactImages';
+import { getSlackArtifactCardVersions } from '../ai/utils/slackArtifactImages';
 import {
     getSlackImageSource,
     type SlackImageSource,
@@ -684,16 +656,8 @@ import {
 import { getSlackBigNumbers } from '../ai/utils/slackBigNumbers';
 import { getSlackSelectedCardArtifacts } from '../ai/utils/slackChartSelection';
 import {
-    getSlackNativeChartBlockId,
-    getSlackNativeChartLayout,
-    getSlackNativeCharts,
-    sendWithSlackNativeChartFallback,
-    toSlackImageChartBlocks,
-    type SlackChartBlocks,
-} from '../ai/utils/slackNativeCharts';
-import {
     getSlackTableBlocks,
-    splitSlackDataMessage,
+    splitSlackTableMessage,
     type SlackTableQueryResults,
 } from '../ai/utils/slackTableBlocks';
 import { getSlackTablePreviews } from '../ai/utils/slackTablePreviews';
@@ -734,7 +698,6 @@ import {
 } from './agentSelectionPrompt';
 import { canAccessAiAgent, canAccessAiAgentThread } from './aiAgentAccess';
 import { deriveAiAgentThreadLiveStatus } from './aiAgentThreadLiveStatus';
-import { getArtifactRunAccount } from './artifactRunAccount';
 import { isComposerQueriesEnabled } from './composerQueriesGate';
 import {
     isAnalysisInvestigationThread,
@@ -776,12 +739,6 @@ import {
     type AiUsageViewerAttribution,
 } from './usageAttribution';
 import { getWritebackConnectionSupport } from './writebackConnection';
-
-/** Checks a Slack answer may read a query's results before they are shown. */
-type SlackResultAuthorizer = (args: {
-    queryUuid: string;
-    exploreNames: string[];
-}) => Promise<void>;
 
 type SlackAiAccessRefusalState = {
     selected: AiAccessRefusal | null;
@@ -985,8 +942,6 @@ type EmbedAiAgentRuntimeOptions = {
     writeSpaceUuids: string[];
     // The host application's id for the viewer, when its token carries one.
     externalUserId: string | null;
-    // Owns the threads this token starts: its threadOwnershipIdentifier, else the viewer.
-    threadOwnerIdentifier: string | null;
     threadScope: EmbedThreadScope;
     spaceAccess: string[];
     // Source spaces the agent may read but not write to.
@@ -1066,7 +1021,6 @@ type AiAgentServiceDependencies = {
     dashboardService: DashboardService;
     documentService: DocumentService;
     savedChartService: SavedChartService;
-    savedSqlService: SavedSqlService;
     contentService: ContentService;
     aiOrganizationSettingsService: AiOrganizationSettingsService;
     aiCreditService: Pick<AiCreditService, 'assertAiCreditsAvailable'>;
@@ -1436,8 +1390,6 @@ export class AiAgentService extends BaseService {
 
     private readonly documentService: DocumentService;
 
-    private readonly savedSqlService: SavedSqlService;
-
     private readonly savedChartService: SavedChartService;
 
     private readonly contentService: ContentService;
@@ -1678,7 +1630,7 @@ export class AiAgentService extends BaseService {
                     key = `preview_environment:${item.previewProjectUuid}`;
                     break;
                 case 'semantic_model':
-                    key = `semantic_model:${item.modelName}:${item.fieldName ?? ''}`;
+                    key = `semantic_model:${item.modelName}`;
                     break;
                 case 'data_app_element':
                     key = dataAppElementContextKey(item);
@@ -1694,9 +1646,6 @@ export class AiAgentService extends BaseService {
                     break;
                 case 'document':
                     key = `document:${item.documentUuid}`;
-                    break;
-                case 'sql_chart':
-                    key = `sql_chart:${item.sqlChartUuid}`;
                     break;
                 case 'design':
                     key = designContextKey(item.designUuid);
@@ -1942,24 +1891,6 @@ export class AiAgentService extends BaseService {
                     );
                 }
 
-                if (item.type === 'sql_chart') {
-                    // Checks project and space access for this user.
-                    const sqlChart = await this.savedSqlService.getSqlChart(
-                        user,
-                        agent.projectUuid,
-                        item.sqlChartUuid,
-                    );
-                    if (
-                        allowedSpaces &&
-                        !allowedSpaces.has(sqlChart.space.uuid)
-                    ) {
-                        throw new ForbiddenError(
-                            'Pinned SQL chart is outside the embedded space',
-                        );
-                    }
-                    return;
-                }
-
                 if (item.type === 'document') {
                     // Checks project and space access for this user.
                     const document = await this.documentService.get(
@@ -2162,7 +2093,6 @@ export class AiAgentService extends BaseService {
         this.coderService = dependencies.coderService;
         this.dashboardService = dependencies.dashboardService;
         this.documentService = dependencies.documentService;
-        this.savedSqlService = dependencies.savedSqlService;
         this.savedChartService = dependencies.savedChartService;
         this.contentService = dependencies.contentService;
         this.prometheusMetrics = dependencies.prometheusMetrics;
@@ -2605,174 +2535,17 @@ export class AiAgentService extends BaseService {
         }
     }
 
-    /** Null keeps the image path: an unreadable or incomplete result, or a chart with no image. */
-    private async getSlackNativeChartRoute({
-        user,
-        reader,
-        projectUuid,
-        artifact,
-        input,
-        authorize,
-    }: {
-        user: SessionUser;
-        reader: QueryResultReader;
-        projectUuid: string;
-        artifact: AiArtifact;
-        input: SlackArtifactRenderInput;
-        authorize: SlackResultAuthorizer;
-    }): Promise<SlackNativeChartRoute | null> {
-        const source = getSlackImageSource(input, artifact.chartConfig);
-        if (!source) return null;
-        const account = fromSession(user);
-        const blockId = getSlackNativeChartBlockId(input.versionUuid);
-        const getRows = async () => {
-            await authorize({
-                queryUuid: input.queryUuid,
-                exploreNames: source.exploreNames,
-            });
-            const results =
-                await this.asyncQueryService.getRawAsyncQueryResults({
-                    account,
-                    reader,
-                    projectUuid,
-                    queryUuid: input.queryUuid,
-                    aiAccessOnly: true,
-                    maxRows: input.rowLimit,
-                });
-            return results.truncated || results.rows.length !== input.rowLimit
-                ? null
-                : results;
-        };
-
-        if (input.source === 'runQuery') {
-            const gate = getSlackNativeChartConfigGate(input.queryTool);
-            if (!gate.eligible) return { route: 'image', reason: gate.reason };
-            const results = await getRows();
-            return results
-                ? getSlackNativeChart({
-                      queryTool: input.queryTool,
-                      queryResults: results,
-                      getPivotedResults,
-                      blockId,
-                  })
-                : null;
-        }
-        if (source.source !== 'composer') return null;
-        const history = await this.asyncQueryService.getAsyncQueryHistory({
-            account,
-            reader,
-            projectUuid,
-            queryUuid: input.queryUuid,
-        });
-        const { columns } = history;
-        if (!columns) return null;
-        const toChart = (rows: Record<string, unknown>[]) =>
-            getComposerSlackRunQueryChart({
-                columns: Object.values(columns),
-                rows,
-                vizConfig: source.vizConfig,
-                metadata: {
-                    title: artifact.title ?? '',
-                    description: artifact.description ?? '',
-                },
-            });
-        const shape = toChart([]);
-        if (!shape) return null;
-        const gate = getSlackNativeChartConfigGate(shape.tool);
-        if (!gate.eligible) return { route: 'image', reason: gate.reason };
-        const results = await getRows();
-        const chart = results ? toChart(results.rows) : null;
-        return chart
-            ? getSlackNativeChart({
-                  queryTool: chart.tool,
-                  queryResults: { rows: chart.rows, fields: chart.fields },
-                  getPivotedResults,
-                  blockId,
-              })
-            : null;
-    }
-
-    /** Flag-gated: up to two eligible chart cards become native charts; the rest keep the image path. */
-    private async withSlackNativeCharts({
-        user,
-        slackPrompt,
-        reader,
-        artifacts,
-        cardBlocks,
-        authorize,
-    }: {
-        user: SessionUser;
-        slackPrompt: SlackPrompt;
-        reader: QueryResultReader;
-        artifacts: AiArtifact[];
-        cardBlocks: (Block | KnownBlock)[];
-        authorize: SlackResultAuthorizer;
-    }): Promise<SlackChartBlocks | null> {
-        try {
-            const versions = getSlackArtifactCardVersions(cardBlocks);
-            if (versions.length === 0) return null;
-            const { enabled } = await this.featureFlagService.get({
-                user,
-                featureFlagId: FeatureFlags.AiAgentSlackNativeCharts,
-            });
-            if (!enabled) return null;
-            const delivery =
-                await this.aiAgentModel.slackArtifactDeliveries.get(
-                    slackPrompt.promptUuid,
-                );
-            if (!delivery || delivery.finished_at) return null;
-            const charts = await getSlackNativeCharts(
-                versions,
-                async (versionUuid) => {
-                    const stored = delivery.render_inputs[versionUuid];
-                    const artifact = artifacts.find(
-                        (candidate) => candidate.versionUuid === versionUuid,
-                    );
-                    if (!stored || !artifact) return null;
-                    try {
-                        const result = await this.getSlackNativeChartRoute({
-                            user,
-                            reader,
-                            projectUuid: slackPrompt.projectUuid,
-                            artifact,
-                            input: toSlackArtifactRenderInput(stored),
-                            authorize,
-                        });
-                        this.logger.info('Slack chart route', {
-                            promptUuid: slackPrompt.promptUuid,
-                            versionUuid,
-                            route: result?.route ?? 'image',
-                            reason:
-                                result?.route === 'image'
-                                    ? result.reason
-                                    : null,
-                        });
-                        return result;
-                    } catch (error) {
-                        this.logger.warn('Slack native chart unavailable', {
-                            promptUuid: slackPrompt.promptUuid,
-                            versionUuid,
-                            error: getErrorMessage(error),
-                        });
-                        return null;
-                    }
-                },
-            );
-            return getSlackNativeChartLayout(cardBlocks, charts);
-        } catch (error) {
-            this.logger.warn('Slack native charts skipped', {
-                promptUuid: slackPrompt.promptUuid,
-                error: getErrorMessage(error),
-            });
-            return null;
-        }
-    }
-
-    private async parseSlackChartHarnessVizConfig(
+    /** Debug harness: draws caller-provided rows exactly as the Slack composer chart image. */
+    public async previewVisualizeSlackChart(
         account: RegisteredAccount,
         projectUuid: UUID,
-        vizConfig: Record<string, unknown>,
-    ) {
+        {
+            title,
+            columns,
+            rows,
+            vizConfig,
+        }: ApiAiAgentVisualizeSlackPreviewRequest,
+    ): Promise<Buffer> {
         if (!(await this.getIsCopilotEnabled(toSessionUser(account)))) {
             throw new ForbiddenError('Copilot is not enabled');
         }
@@ -2797,33 +2570,10 @@ export class AiAgentService extends BaseService {
                 `Invalid vizConfig: ${parsed.error.message}`,
             );
         }
-        return {
-            vizConfig: parsed.data,
-            organizationUuid: project.organizationUuid,
-        };
-    }
-
-    /** Debug harness: draws caller-provided rows exactly as the Slack composer chart image. */
-    public async previewVisualizeSlackChart(
-        account: RegisteredAccount,
-        projectUuid: UUID,
-        {
-            title,
-            columns,
-            rows,
-            vizConfig,
-        }: ApiAiAgentVisualizeSlackPreviewRequest,
-    ): Promise<Buffer> {
-        const { vizConfig: parsedVizConfig } =
-            await this.parseSlackChartHarnessVizConfig(
-                account,
-                projectUuid,
-                vizConfig,
-            );
         const options = await getComposerSlackEchartsConfig({
             columns,
             rows,
-            vizConfig: parsedVizConfig,
+            vizConfig: parsed.data,
             metadata: { title, description: '' },
             getPivotedResults,
         });
@@ -2831,148 +2581,6 @@ export class AiAgentService extends BaseService {
             throw new ParameterError('This chart has no Slack image');
         }
         return renderEcharts(options);
-    }
-
-    /** Dev-only harness: posts caller-provided rows to Slack, routed by the native chart rules unless forced. */
-    public async sendVisualizeSlackChart(
-        account: RegisteredAccount,
-        projectUuid: UUID,
-        {
-            title,
-            columns,
-            rows,
-            vizConfig,
-            channel,
-            threadTs,
-            route,
-        }: ApiAiAgentVisualizeSlackSendRequest,
-    ): Promise<ApiAiAgentVisualizeSlackSendResponse['results']> {
-        const { vizConfig: parsedVizConfig, organizationUuid } =
-            await this.parseSlackChartHarnessVizConfig(
-                account,
-                projectUuid,
-                vizConfig,
-            );
-        const metadata = { title, description: '' };
-        const chart = getComposerSlackRunQueryChart({
-            columns,
-            rows,
-            vizConfig: parsedVizConfig,
-            metadata,
-        });
-        if (!chart) {
-            throw new ParameterError('This chart has no Slack image');
-        }
-        const versionUuid = nanoidGenerator();
-        const decision = await getSlackNativeChart({
-            queryTool: chart.tool,
-            queryResults: { rows: chart.rows, fields: chart.fields },
-            getPivotedResults,
-            blockId: getSlackNativeChartBlockId(versionUuid),
-        });
-        const reason = decision.route === 'image' ? decision.reason : null;
-        const nativeBlock =
-            route !== 'image' && decision.route === 'native'
-                ? decision.block
-                : null;
-        if (route === 'native' && !nativeBlock) {
-            return {
-                route: 'image',
-                reason,
-                blocks: [],
-                ts: null,
-                permalink: null,
-            };
-        }
-        const card = (heroImageUrl: string | undefined) =>
-            buildSlackCardBlock({
-                blockId: getSlackArtifactCardBlockId(versionUuid),
-                title,
-                subtitle: 'Chart',
-                heroImageUrl,
-                actions: [
-                    {
-                        type: 'button',
-                        url: `${this.lightdashConfig.siteUrl}/projects/${projectUuid}`,
-                        style: 'primary',
-                        action_id: 'actions.view_composer_card_button_click.0',
-                        text: {
-                            type: 'plain_text',
-                            text: 'Explore in Lightdash',
-                        },
-                    },
-                ],
-            });
-        const blocks = nativeBlock
-            ? (getSlackNativeChartLayout(
-                  [card(undefined)],
-                  new Map([[versionUuid, nativeBlock]]),
-              )?.native ?? [card(undefined)])
-            : [
-                  card(
-                      await this.renderSlackChartHarnessImage({
-                          organizationUuid,
-                          columns,
-                          rows,
-                          vizConfig: parsedVizConfig,
-                          metadata,
-                      }),
-                  ),
-              ];
-        const posted = await this.slackClient.postMessage({
-            organizationUuid,
-            channel,
-            ...(threadTs !== null ? { thread_ts: threadTs } : {}),
-            text: title,
-            blocks,
-            unfurl_links: false,
-        });
-        const ts = posted.ts ?? null;
-        const webClient = await this.slackClient.getWebClient(organizationUuid);
-        const permalink = ts
-            ? ((
-                  await webClient.chat.getPermalink({
-                      channel: posted.channel ?? channel,
-                      message_ts: ts,
-                  })
-              ).permalink ?? null)
-            : null;
-        return {
-            route: nativeBlock ? 'native' : 'image',
-            reason,
-            blocks: blocks as unknown as Record<string, unknown>[],
-            ts,
-            permalink,
-        };
-    }
-
-    private async renderSlackChartHarnessImage({
-        organizationUuid,
-        columns,
-        rows,
-        vizConfig,
-        metadata,
-    }: {
-        organizationUuid: string;
-        columns: ResultColumn[];
-        rows: Record<string, unknown>[];
-        vizConfig: ComposerStoredChartVizConfig;
-        metadata: { title: string; description: string };
-    }): Promise<string> {
-        const options = await getComposerSlackEchartsConfig({
-            columns,
-            rows,
-            vizConfig,
-            metadata,
-            getPivotedResults,
-        });
-        if (!options) {
-            throw new ParameterError('This chart has no Slack image');
-        }
-        return this.uploadSlackAgentCardImage({
-            organizationUuid,
-            image: await renderEcharts(options),
-        });
     }
 
     private async uploadSlackAgentCardImage(
@@ -3522,9 +3130,8 @@ export class AiAgentService extends BaseService {
             );
         }
 
-        const { workstreams } = await this.aiWritebackService.listWorkstreams({
+        const workstreams = await this.aiWritebackService.listWorkstreams({
             aiThreadUuid: threadUuid,
-            projectUuid: agent.projectUuid,
             repoTarget: null,
         });
         if (workstreams.length === 0) {
@@ -3600,9 +3207,6 @@ export class AiAgentService extends BaseService {
         const chartSpaceUuids = getEmbedActorChartSpaceUuids(account);
         const externalUserId =
             account.authentication.data.user?.externalId || null;
-        const threadOwnerIdentifier = getEmbedThreadOwnerIdentifier(
-            account.authentication.data,
-        );
         const isReadOnly = isEmbedReadOnlyAiAgentToken(
             account.authentication.data,
         );
@@ -3622,19 +3226,12 @@ export class AiAgentService extends BaseService {
 
         let threadScope: EmbedThreadScope;
         if (!isReadOnly) {
-            threadScope = {
-                type: 'writeSpaces',
-                writeSpaceUuids,
-                ownerIdentifier: threadOwnerIdentifier,
-            };
-        } else if (threadOwnerIdentifier !== null) {
-            threadScope = {
-                type: 'owner',
-                ownerIdentifier: threadOwnerIdentifier,
-            };
+            threadScope = { type: 'writeSpaces', writeSpaceUuids };
+        } else if (externalUserId !== null) {
+            threadScope = { type: 'externalUser', externalUserId };
         } else {
             throw new ForbiddenError(
-                'Embed tokens without write spaces must include user.externalId or content.threadOwnershipIdentifier',
+                'Embed tokens without write spaces must include user.externalId',
             );
         }
 
@@ -3644,7 +3241,6 @@ export class AiAgentService extends BaseService {
             runtimeOptions: {
                 writeSpaceUuids,
                 externalUserId,
-                threadOwnerIdentifier,
                 threadScope,
                 spaceAccess: chartSpaceUuids,
                 readOnlySpaceUuids: chartSpaceUuids.filter(
@@ -4721,7 +4317,6 @@ export class AiAgentService extends BaseService {
         // the builtin groupBy path.
         customChartType?: DataAppVizChart,
         userAttributeOverrides?: UserAttributeValueMap,
-        account: RegisteredAccount = fromSession(user),
     ) {
         const explore = await this.getExplore(
             user,
@@ -4783,7 +4378,7 @@ export class AiAgentService extends BaseService {
 
         const asyncQuery = await this.asyncQueryService.executeAsyncMetricQuery(
             {
-                account,
+                account: fromSession(user),
                 projectUuid,
                 metricQuery: metricQueryWithCustomMetrics,
                 context: QueryExecutionContext.AI,
@@ -4832,7 +4427,6 @@ export class AiAgentService extends BaseService {
         toolArgs: ToolRunQueryArgsTransformed,
         querySurface: QuerySurface,
         userAttributeOverrides?: UserAttributeValueMap,
-        account: RegisteredAccount = fromSession(user),
     ) {
         const mergeQuery = await this.buildAiMergeQuery(
             user,
@@ -4840,7 +4434,7 @@ export class AiAgentService extends BaseService {
             toolArgs,
         );
         const outcome = await this.asyncQueryService.executeAsyncMergeQuery({
-            account,
+            account: fromSession(user),
             projectUuid,
             mergeQuery,
             context: QueryExecutionContext.AI,
@@ -5845,12 +5439,10 @@ export class AiAgentService extends BaseService {
                 );
             }
             if (
-                !(
-                    await this.semanticStudioService.getStatus(
-                        user,
-                        agent.projectUuid,
-                    )
-                ).enabled
+                !(await this.semanticStudioService.canEditModels(
+                    user,
+                    agent.projectUuid,
+                ))
             ) {
                 throw new ForbiddenError(
                     'You cannot change the semantic layer of this project',
@@ -5911,7 +5503,7 @@ export class AiAgentService extends BaseService {
             createdFrom: body.createdFrom ?? createdFrom,
             agentUuid,
             embedSpaceUuids: runtimeOptions?.writeSpaceUuids,
-            embedOwnerIdentifier: runtimeOptions?.threadOwnerIdentifier ?? null,
+            embedExternalUserId: runtimeOptions?.externalUserId ?? null,
             battleProfile: body.battleProfile ?? null,
             binding,
             threadContext,
@@ -10450,9 +10042,6 @@ export class AiAgentService extends BaseService {
             }))
         )
             return 'agent_unavailable';
-        // Results an agent produced while Data Access was on stop being
-        // readable as that agent once Data Access is off.
-        if (!agent.enableDataAccess) return 'data_access_off';
         return 'allowed';
     }
 
@@ -10479,13 +10068,10 @@ export class AiAgentService extends BaseService {
             prompt.agentUuid !== agent.uuid ||
             prompt.projectUuid !== projectUuid ||
             prompt.organizationUuid !== user.organizationUuid ||
-            prompt.threadUuid !== artifact.threadUuid
+            prompt.threadUuid !== artifact.threadUuid ||
+            !agent.enableDataAccess
         )
             throw new ForbiddenError('Artifact results are unavailable');
-        // A metadata-only agent never runs data queries, so no agent produced
-        // these results. The owner runs and reads the chart as themselves,
-        // under their own access, like any other person opening it.
-        if (!agent.enableDataAccess) return { kind: 'person', authMethod };
         const surface =
             querySurfaceFromPrompt(prompt) === QuerySurface.SLACK
                 ? AgentActorSurface.SLACK_AGENT
@@ -10628,7 +10214,6 @@ export class AiAgentService extends BaseService {
         },
         execute: () => Promise<T>,
         getQueryUuids: (result: T) => string[],
-        account: RegisteredAccount = fromSession(user),
     ): Promise<T> {
         const { enabled } = await this.featureFlagService.get({
             user,
@@ -10648,14 +10233,13 @@ export class AiAgentService extends BaseService {
             { projectUuid, agentUuid, source: artifact },
             execute,
             getQueryUuids,
-            (bindingAccount, queryUuid) =>
+            (account, queryUuid) =>
                 this.asyncQueryService.bindQueryToArtifact(
-                    bindingAccount,
+                    account,
                     projectUuid,
                     queryUuid,
                     { agentUuid, artifactUuid, versionUuid },
                 ),
-            account,
         );
     }
 
@@ -10712,15 +10296,13 @@ export class AiAgentService extends BaseService {
             runtimeOptions?: EmbedAiAgentRuntimeOptions;
             cachedQueryUuid?: string;
         },
-        callerAccount?: RegisteredAccount,
     ): Promise<ApiAiAgentArtifactVizQuery> {
         if (options.cachedQueryUuid !== undefined || options.runtimeOptions)
             return this.executeArtifactVizQuery(user, options);
-        const account = getArtifactRunAccount(user, callerAccount);
         return this.executeArtifactQueriesAsOwner(
             user,
             options,
-            () => this.executeArtifactVizQuery(user, options, account),
+            () => this.executeArtifactVizQuery(user, options),
             (vizQuery) =>
                 isAiAgentComposerArtifactVizQuery(vizQuery)
                     ? [
@@ -10730,7 +10312,6 @@ export class AiAgentService extends BaseService {
                               : []),
                       ]
                     : [vizQuery.query.queryUuid],
-            account,
         );
     }
 
@@ -10754,23 +10335,12 @@ export class AiAgentService extends BaseService {
                           vizConfig.dataAppVizVersion ?? undefined,
                       )
                     : null;
-            const nodeId = getComposerChartStageNodeId(
-                queries.flatMap((query) =>
-                    query.nodeId ? [query.nodeId] : [],
-                ),
-            );
-            const terminal = queries.find(
-                (query) => query.nodeId === terminalNodeId,
-            );
-            if (!terminal) {
-                throw new Error(
-                    `No query for terminal node "${terminalNodeId}"`,
-                );
-            }
+            const nodeIds = new Set(queries.map(({ nodeId }) => nodeId));
+            let nodeId = 'chart_stage';
+            while (nodeIds.has(nodeId)) nodeId = `_${nodeId}`;
             const query = getComposerChartStage({
                 vizConfig,
                 customChartTypeSlots: slots ?? [],
-                sorts: getComposerNodeSorts(terminal),
                 nodeId,
                 source: terminalNodeId,
             });
@@ -10797,7 +10367,6 @@ export class AiAgentService extends BaseService {
             runtimeOptions?: EmbedAiAgentRuntimeOptions;
             cachedQueryUuid?: string;
         },
-        account: RegisteredAccount = fromSession(user),
     ): Promise<ApiAiAgentArtifactVizQuery> {
         // Timed from the top: the browser blocks on the whole call.
         const vizQueryStartedAt = Date.now();
@@ -10889,7 +10458,6 @@ export class AiAgentService extends BaseService {
                 parsed,
                 await this.getArtifactQuerySurface(artifact.promptUuid),
                 runtimeOptions?.userAttributeOverrides,
-                account,
             );
             this.analytics.track({
                 event: 'ai_agent.artifact_viz_query',
@@ -10946,6 +10514,7 @@ export class AiAgentService extends BaseService {
                     : null;
             const stageNodeId =
                 stage?.status === 'ok' ? stage.query.nodeId : null;
+            const account = fromSession(user);
             const { queries: allSubmissions } =
                 await this.querySourceService.submitQueries({
                     account,
@@ -10963,7 +10532,6 @@ export class AiAgentService extends BaseService {
                         runtimeOptions?.userAttributeOverrides ?? {},
                     invalidateCache: false,
                     plans: {},
-                    authority: REQUEST_AUTHORITY,
                     // Re-renders stay unattributed: prompt ids mark tool runs only.
                     aiAttribution: null,
                 });
@@ -11045,7 +10613,7 @@ export class AiAgentService extends BaseService {
 
             // Re-executes as the viewer — same trust model as viewing a saved SQL chart.
             const query = await this.asyncQueryService.executeAsyncSqlQuery({
-                account,
+                account: fromSession(user),
                 projectUuid,
                 sql: artifact.chartConfig.sql,
                 limit: artifact.chartConfig.limit,
@@ -11116,7 +10684,6 @@ export class AiAgentService extends BaseService {
             await this.getArtifactQuerySurface(artifact.promptUuid),
             customChartType,
             runtimeOptions?.userAttributeOverrides,
-            account,
         );
 
         const metadata = {
@@ -11167,22 +10734,15 @@ export class AiAgentService extends BaseService {
             chartIndex: number;
             runtimeOptions?: EmbedAiAgentRuntimeOptions;
         },
-        callerAccount?: RegisteredAccount,
     ): Promise<ApiAiAgentThreadMessageVizQuery> {
-        if (options.runtimeOptions)
-            return this.executeDashboardArtifactChartVizQuery(user, options);
-        const account = getArtifactRunAccount(user, callerAccount);
+        const execute = () =>
+            this.executeDashboardArtifactChartVizQuery(user, options);
+        if (options.runtimeOptions) return execute();
         return this.executeArtifactQueriesAsOwner(
             user,
             options,
-            () =>
-                this.executeDashboardArtifactChartVizQuery(
-                    user,
-                    options,
-                    account,
-                ),
+            execute,
             (vizQuery) => [vizQuery.query.queryUuid],
-            account,
         );
     }
 
@@ -11203,7 +10763,6 @@ export class AiAgentService extends BaseService {
             chartIndex: number;
             runtimeOptions?: EmbedAiAgentRuntimeOptions;
         },
-        account: RegisteredAccount = fromSession(user),
     ): Promise<ApiAiAgentThreadMessageVizQuery> {
         const { organizationUuid } = user;
         if (!organizationUuid) {
@@ -11291,7 +10850,6 @@ export class AiAgentService extends BaseService {
             await this.getArtifactQuerySurface(artifact.promptUuid),
             undefined,
             runtimeOptions?.userAttributeOverrides,
-            account,
         );
 
         const metadata = {
@@ -11653,7 +11211,6 @@ export class AiAgentService extends BaseService {
                             runtimeOptions?.userAttributeOverrides ?? {},
                         invalidateCache: false,
                         plans: {},
-                        authority: REQUEST_AUTHORITY,
                         // Re-renders stay unattributed: prompt ids mark tool runs only.
                         aiAttribution: null,
                     },
@@ -11772,7 +11329,6 @@ export class AiAgentService extends BaseService {
         } & (
             | { savedDashboardUuid: string | null }
             | { savedSqlUuid: string | null }
-            | { savedComposerChartUuid: string | null }
         ),
     ): Promise<void> {
         const { organizationUuid } = user;
@@ -11835,19 +11391,6 @@ export class AiAgentService extends BaseService {
         ) {
             throw new NotFoundError(
                 `Saved SQL chart not found in project: ${update.savedSqlUuid}`,
-            );
-        }
-
-        if (
-            'savedComposerChartUuid' in update &&
-            update.savedComposerChartUuid !== null &&
-            !(await this.aiAgentModel.isComposerChartInProject(
-                update.savedComposerChartUuid,
-                agent.projectUuid,
-            ))
-        ) {
-            throw new NotFoundError(
-                `Composer chart not found in project: ${update.savedComposerChartUuid}`,
             );
         }
 
@@ -12386,35 +11929,13 @@ export class AiAgentService extends BaseService {
                 projectUuid,
             );
         return connections.flatMap(
-            ({
-                externalConnectionUuid,
-                name,
-                apiSource,
-                origin,
-                liveSourceName,
-                aiHint,
-                targetLabel,
-            }) =>
+            ({ externalConnectionUuid, name, apiSource }) =>
                 apiSource
                     ? [
                           {
                               connectionUuid: externalConnectionUuid,
                               name,
                               connector: apiSource.connector,
-                              exploreNames: getLiveExploreNames(
-                                  apiSource.connector,
-                                  liveSourceName ??
-                                      getLegacyLiveSourceName(
-                                          apiSource.connector,
-                                          externalConnectionUuid,
-                                      ),
-                              ),
-                              target: describeLiveTarget(
-                                  apiSource,
-                                  origin,
-                                  targetLabel ?? null,
-                              ),
-                              hint: aiHint ?? null,
                           },
                       ]
                     : [],
@@ -12841,7 +12362,7 @@ Prefer reusing a matching query before rediscovering fields or constructing a ne
     }
 
     static createDeepResearchRunContext(
-        runs: Array<AiDeepResearchRunContextRow & { has_report: boolean }>,
+        runs: AiDeepResearchRunContextRow[],
         latestProgressEvents: DbAiDeepResearchEvent[],
         now = new Date(),
     ): AiAgentDeepResearchRunContext[] {
@@ -12881,9 +12402,9 @@ Prefer reusing a matching query before rediscovering fields or constructing a ne
         });
     }
 
-    static selectDeepResearchContextRuns<T extends AiDeepResearchRunContextRow>(
-        runs: T[],
-    ): T[] {
+    static selectDeepResearchContextRuns(
+        runs: AiDeepResearchRunContextRow[],
+    ): AiDeepResearchRunContextRow[] {
         const activeRuns = runs.filter(
             ({ status }) => !isAiDeepResearchRunTerminal(status),
         );
@@ -13095,29 +12616,12 @@ Prefer reusing a matching query before rediscovering fields or constructing a ne
                 case 'dashboard': {
                     const name = item.displayName ?? '(name unavailable)';
                     const headline = `- Dashboard "${name}" (dashboardSlug: ${item.dashboardSlug ?? '(slug unavailable)'})`;
-                    const overrides: AiDashboardRuntimeOverrides =
-                        item.runtimeOverrides ?? {};
+                    const overrides = item.runtimeOverrides;
+                    if (!overrides) return headline;
                     const overrideLines: string[] = [];
                     if (overrides.activeTab) {
                         overrideLines.push(
                             `  Active tab: "${overrides.activeTab.name}"`,
-                        );
-                    }
-                    // With named zooms the dashboard-wide one needs its own name
-                    const dateZoomLabel = overrides.dateZoomControls
-                        ? 'default date zoom'
-                        : 'date zoom';
-                    // Stated explicitly so a reset replaces overrides from earlier turns.
-                    const savedState = [
-                        !overrides.dashboardFilters && 'filters',
-                        !overrides.dashboardParameters &&
-                            !overrides.tileParameters &&
-                            'parameter values',
-                        overrides.dateZoom === undefined && dateZoomLabel,
-                    ].filter((label): label is string => !!label);
-                    if (savedState.length > 0) {
-                        overrideLines.push(
-                            `  As saved on the dashboard: ${savedState.join(', ')}`,
                         );
                     }
                     if (overrides.dashboardFilters) {
@@ -13132,17 +12636,7 @@ Prefer reusing a matching query before rediscovering fields or constructing a ne
                     }
                     if (overrides.dateZoom !== undefined) {
                         overrideLines.push(
-                            `  ${overrides.dateZoomControls ? 'Default date zoom' : 'Date zoom'}: ${JSON.stringify(overrides.dateZoom)}`,
-                        );
-                    }
-                    if (overrides.tileParameters) {
-                        overrideLines.push(
-                            `  Parameter values by tile: ${JSON.stringify(serializeDashboardTileParametersForAiContext(overrides.tileParameters))}`,
-                        );
-                    }
-                    if (overrides.dateZoomControls) {
-                        overrideLines.push(
-                            `  Named date zooms, each setting the grain of its own tiles; the other tiles follow the default date zoom: ${JSON.stringify(serializeDashboardDateZoomControlsForAiContext(overrides.dateZoomControls))}`,
+                            `  Date zoom: ${JSON.stringify(overrides.dateZoom)}`,
                         );
                     }
                     return overrideLines.length > 0
@@ -13222,8 +12716,8 @@ Prefer reusing a matching query before rediscovering fields or constructing a ne
                 }
                 case 'semantic_model':
                     return item.fieldName
-                        ? `- The person is looking at field "${item.fieldName}" of model "${item.modelName}".`
-                        : `- The person is looking at model "${item.modelName}".`;
+                        ? `- The person has field "${item.fieldName}" of model "${item.modelName}" open.`
+                        : `- The person has model "${item.modelName}" open.`;
                 case 'preview_environment': {
                     const name = item.projectName
                         ? ` (${item.projectName})`
@@ -13235,11 +12729,6 @@ Prefer reusing a matching query before rediscovering fields or constructing a ne
                     const name = item.displayName ?? '(name unavailable)';
                     const slugText = item.appSlug ?? '(slug unavailable)';
                     return `- Data app "${name}" (dataAppSlug: ${slugText})`;
-                }
-                case 'sql_chart': {
-                    const name = item.displayName ?? '(name unavailable)';
-                    const slugText = item.sqlChartSlug ?? '(slug unavailable)';
-                    return `- SQL chart "${name}" (sqlChartSlug: ${slugText}) — the SQL chart the user asked about. When the user says "this" or asks for a change without naming content, they mean this chart. Read it with readContent (type sql_chart, slug) before answering or editing, and save changes with editContent (type sql_chart).`;
                 }
                 case 'document': {
                     const name = item.displayName ?? '(name unavailable)';
@@ -13944,12 +13433,8 @@ ${lines.join('\n')}${guidanceSection}${inlinedSection}`,
             toolResultReady = true;
 
             let result: AiWritebackRunResult;
-            let changedModels: string[] | null = null;
             try {
                 const runArgs = {
-                    ...(prompt.threadCreatedFrom === 'semantic_studio'
-                        ? { continuesThreadPullRequest: true }
-                        : {}),
                     agentPermissionsApply: true,
                     user,
                     projectUuid,
@@ -13965,58 +13450,13 @@ ${lines.join('\n')}${guidanceSection}${inlinedSection}`,
                 result = await wrapSentryTransaction(
                     'AiAgent.editDbtProject',
                     {},
-                    async () => {
-                        if (payload.script) {
-                            const saved =
-                                await this.aiWritebackService.saveWithScript(
-                                    runArgs,
-                                    payload.script,
-                                    {
-                                        dryRun: false,
-                                        assertPublishAllowed,
-                                        checkDbt: (change) =>
-                                            this.semanticStudioService.checkDbtScriptChange(
-                                                user,
-                                                projectUuid,
-                                                change,
-                                                { checkQueries: false },
-                                            ),
-                                    },
-                                );
-                            if (saved?.status === 'saved') {
-                                changedModels = saved.changedModels;
-                                if (saved.explores !== null) {
-                                    await this.semanticStudioService
-                                        .saveDbtScriptTryOut(
-                                            user,
-                                            projectUuid,
-                                            prompt.threadUuid,
-                                            {
-                                                prUrl: saved.result.prUrl,
-                                                explores: saved.explores,
-                                            },
-                                        )
-                                        .catch((error: unknown) => {
-                                            Logger.warn(
-                                                `AiAgent.runEditDbtProjectPipeline: failed to keep the try-out of run ${aiWritebackRunUuid}: ${getErrorMessage(error)}`,
-                                            );
-                                        });
-                                }
-                                return saved.result;
-                            }
-                            if (saved?.status === 'script_failed') {
-                                throw new ParameterError(
-                                    `The script did not run, so nothing was saved: ${saved.error}`,
-                                );
-                            }
-                        }
-                        return writebackGuard
+                    () =>
+                        writebackGuard
                             ? this.aiWritebackService.run(
                                   runArgs,
                                   writebackGuard.assert,
                               )
-                            : this.aiWritebackService.run(runArgs);
-                    },
+                            : this.aiWritebackService.run(runArgs),
                 );
             } catch (error) {
                 if (writebackGuard?.getFailure()) {
@@ -14125,18 +13565,27 @@ ${lines.join('\n')}${guidanceSection}${inlinedSection}`,
                     });
             }
 
+            const isBitbucketPullRequest =
+                result.prUrl?.startsWith('https://bitbucket.org/') === true;
+            let previewUrl: string | null = null;
             if (
                 result.prUrl &&
-                result.commitSha &&
-                prompt.threadCreatedFrom === 'semantic_studio'
+                !isBitbucketPullRequest &&
+                !suppressWritebackPreview &&
+                !reviewRemediation
             ) {
-                await this.semanticStudioService
-                    .queueBranchCompile(user, projectUuid, result.prUrl)
-                    .catch((error: unknown) => {
-                        Logger.warn(
-                            `AiAgent.runEditDbtProjectPipeline: failed to queue a compile of run ${aiWritebackRunUuid}: ${getErrorMessage(error)}`,
-                        );
-                    });
+                const preview =
+                    await this.writebackPreviewService.createPreviewForPullRequest(
+                        {
+                            user,
+                            projectUuid,
+                            prUrl: result.prUrl,
+                            ...(assertPublishAllowed
+                                ? { assertPublishAllowed }
+                                : {}),
+                        },
+                    );
+                previewUrl = preview?.previewUrl ?? null;
             }
 
             const target = `Lightdash project "${result.projectName}" (repository ${result.repository})`;
@@ -14150,67 +13599,28 @@ ${lines.join('\n')}${guidanceSection}${inlinedSection}`,
                 base = `Ran against ${target} but made no file changes, so no pull request was opened.\n\nAgent summary:\n${result.output}`;
             }
 
-            const storeResult = (
-                previewUrl: string | null,
-                previewPendingSince: string | null,
-            ) =>
-                this.aiAgentModel.updateToolResult(promptUuid, toolCallId, {
-                    result: previewUrl
-                        ? `${base}\n\nA Lightdash preview environment was created from the pull request's branch: ${previewUrl} — include this link in your reply so the user can review the change in Lightdash before merging. Explores may take a minute to appear while the preview compiles.`
-                        : base,
-                    metadata: {
-                        status: 'success',
-                        prUrl: result.prUrl ?? null,
-                        prAction: result.prAction ?? null,
-                        commitSha: result.commitSha ?? null,
-                        additions: result.additions ?? null,
-                        deletions: result.deletions ?? null,
-                        previewUrl,
-                        previewPendingSince,
-                        steps: result.steps,
-                        changedModels,
-                        needsDbtSourceSelection:
-                            result.needsDbtSourceSelection ?? null,
-                        dbtSourceOptions: result.dbtSourceOptions ?? null,
-                    },
-                });
-
-            const isBitbucketPullRequest =
-                result.prUrl?.startsWith('https://bitbucket.org/') === true;
-            let previewUrl: string | null = null;
-            try {
-                if (
-                    result.prUrl &&
-                    !isBitbucketPullRequest &&
-                    !suppressWritebackPreview &&
-                    !reviewRemediation
-                ) {
-                    // Studio shows the pull request now; building its preview can take a minute.
-                    if (prompt.threadCreatedFrom === 'semantic_studio') {
-                        if (assertPublishAllowed) await assertPublishAllowed();
-                        await storeResult(null, new Date().toISOString());
-                        toolResultWritten = true;
-                    }
-                    const preview =
-                        await this.writebackPreviewService.createPreviewForPullRequest(
-                            {
-                                user,
-                                projectUuid,
-                                prUrl: result.prUrl,
-                                ...(assertPublishAllowed
-                                    ? { assertPublishAllowed }
-                                    : {}),
-                            },
-                        );
-                    previewUrl = preview?.previewUrl ?? null;
-                }
-                if (assertPublishAllowed) await assertPublishAllowed();
-            } catch (error) {
-                // The pull request stays recorded; only waiting on its preview ends.
-                if (toolResultWritten) await storeResult(null, null);
-                throw error;
+            let toolResult = base;
+            if (result.prUrl && previewUrl) {
+                toolResult += `\n\nA Lightdash preview environment was created from the pull request's branch: ${previewUrl} — include this link in your reply so the user can review the change in Lightdash before merging. Explores may take a minute to appear while the preview compiles.`;
             }
-            await storeResult(previewUrl, null);
+
+            if (assertPublishAllowed) await assertPublishAllowed();
+            await this.aiAgentModel.updateToolResult(promptUuid, toolCallId, {
+                result: toolResult,
+                metadata: {
+                    status: 'success',
+                    prUrl: result.prUrl ?? null,
+                    prAction: result.prAction ?? null,
+                    commitSha: result.commitSha ?? null,
+                    additions: result.additions ?? null,
+                    deletions: result.deletions ?? null,
+                    previewUrl: previewUrl ?? null,
+                    steps: result.steps,
+                    needsDbtSourceSelection:
+                        result.needsDbtSourceSelection ?? null,
+                    dbtSourceOptions: result.dbtSourceOptions ?? null,
+                },
+            });
             toolResultWritten = true;
 
             // Deliver the PR card to Slack now that the tool result is final — the
@@ -15105,37 +14515,6 @@ ${lines.join('\n')}${guidanceSection}${inlinedSection}`,
                     'editDbtProject requires a tool call id (progressId)',
                 );
             }
-            let { script } = args;
-            if (script) {
-                // Run it once now so a broken script goes back to the model instead of failing in the background.
-                const checked = await this.aiWritebackService.saveWithScript(
-                    {
-                        agentPermissionsApply: true,
-                        user,
-                        projectUuid,
-                        prompt: writebackPrompt,
-                        dbtSourceUuid: options?.dbtSourceUuid,
-                        prUrl: args.prUrl,
-                        startNewPullRequest: args.startNewPullRequest ?? false,
-                        aiThreadUuid: prompt.threadUuid,
-                        source,
-                    },
-                    script,
-                    {
-                        dryRun: true,
-                        assertPublishAllowed: null,
-                        checkDbt: (change) =>
-                            this.semanticStudioService.checkDbtScriptChange(
-                                user,
-                                projectUuid,
-                                change,
-                                { checkQueries: true },
-                            ),
-                    },
-                );
-                if (checked?.status === 'script_failed') return checked;
-                if (checked === null) script = null;
-            }
             const { aiWritebackRunUuid } =
                 await this.aiWritebackService.createPendingRun({
                     user,
@@ -15169,14 +14548,9 @@ ${lines.join('\n')}${guidanceSection}${inlinedSection}`,
                 prUrl: args.prUrl,
                 startNewPullRequest: args.startNewPullRequest ?? null,
                 suppressWritebackPreview: options?.suppressWritebackPreview,
-                script,
             });
 
-            return {
-                status: 'started',
-                aiWritebackRunUuid,
-                inSandbox: !script,
-            };
+            return { aiWritebackRunUuid };
         };
 
         // Read-only repo access for the exploreRepo tool, exposed as ONE virtual
@@ -15348,10 +14722,16 @@ ${lines.join('\n')}${guidanceSection}${inlinedSection}`,
         const getMountFs = () => {
             if (!mountFsPromise) {
                 mountFsPromise = (async () => {
+                    // /dbt is mountable when the project's dbt repo is on a
+                    // host the VFS can read read-only (GitHub or GitLab); other
+                    // connection types have no repo source.
                     const project = await this.projectModel.get(projectUuid);
+                    const hasDbtMount =
+                        project.dbtConnection.type === DbtProjectType.GITHUB ||
+                        project.dbtConnection.type === DbtProjectType.GITLAB;
                     return MountingRepoFileSystem.create({
                         listRepos: listAuthorizedRepos,
-                        hasDbtMount: hasDbtMount(project.dbtConnection),
+                        hasDbtMount,
                         buildDbtRepoFs,
                         buildRepoFs,
                         searchOwner: async (owner, query) => {
@@ -15448,11 +14828,7 @@ ${lines.join('\n')}${guidanceSection}${inlinedSection}`,
             return runAttachmentShellCommand(files, command);
         };
 
-        const exploreRepo: ExploreRepoFn = async ({
-            command,
-            target,
-            rankMatches,
-        }) => {
+        const exploreRepo: ExploreRepoFn = async ({ command, target }) => {
             const mountFs = await getMountFs();
             const trimmedTarget = target?.trim();
             // `target` selects the starting directory in the unified tree: an
@@ -15474,15 +14850,7 @@ ${lines.join('\n')}${guidanceSection}${inlinedSection}`,
                 cwd,
                 isTruncated: () => Promise.resolve(mountFs.isTruncated()),
                 budgetHit: () => Promise.resolve(mountFs.wasBudgetHit()),
-                search: async (absPath, query) => {
-                    const found = await mountFs.search(absPath, query);
-                    return rankMatches
-                        ? {
-                              ...found,
-                              matches: await rankMatches(found.matches),
-                          }
-                        : found;
-                },
+                search: (absPath, query) => mountFs.search(absPath, query),
             });
         };
 
@@ -15490,21 +14858,13 @@ ${lines.join('\n')}${guidanceSection}${inlinedSection}`,
 
         const proposeSemanticLayerChange: ProposeSemanticLayerChangeFn = (
             models,
-            changeName,
         ) =>
             this.semanticStudioService.proposeDraftChange(
                 user,
                 projectUuid,
                 models,
-                {
-                    promptUuid: prompt.promptUuid,
-                    threadUuid: prompt.threadUuid,
-                },
-                changeName,
+                prompt.promptUuid,
             );
-
-        const listChanges = () =>
-            this.semanticStudioService.listChanges(user, projectUuid);
 
         const readSemanticModel: ReadSemanticModelFn = (name) =>
             this.semanticStudioService.readDraftedModel(
@@ -15541,7 +14901,6 @@ ${lines.join('\n')}${guidanceSection}${inlinedSection}`,
         const listWorkstreams: ListWorkstreamsFn = async ({ repoTarget }) =>
             this.aiWritebackService.listWorkstreams({
                 aiThreadUuid: prompt.threadUuid,
-                projectUuid,
                 repoTarget,
             });
 
@@ -15639,7 +14998,6 @@ ${lines.join('\n')}${guidanceSection}${inlinedSection}`,
             editDbtProject,
             editProjectContext,
             proposeSemanticLayerChange,
-            listChanges,
             readSemanticModel,
             exploreRepo,
             readAttachments,
@@ -17651,22 +17009,6 @@ ${lines.join('\n')}${guidanceSection}${inlinedSection}`,
                         }),
                     );
 
-                // The scopes the content services check before saving or running custom SQL.
-                const canManageCustomSql = (
-                    subjectName:
-                        | 'CustomSql'
-                        | 'CustomFields'
-                        | 'CustomSqlTableCalculations',
-                ) =>
-                    hasTrustedPromptUserIdentity &&
-                    this.createAuditedAbility(user).can(
-                        'manage',
-                        subject(subjectName, {
-                            organizationUuid: promptProject.organizationUuid,
-                            projectUuid: promptProject.projectUuid,
-                        }),
-                    );
-
                 // A project with only live sources has no warehouse to run SQL on
                 const warehouseCredentials = canRunSql
                     ? await this.projectModel
@@ -17744,9 +17086,11 @@ ${lines.join('\n')}${guidanceSection}${inlinedSection}`,
                     AiAgentService.selectDeepResearchContextRuns(
                         threadDeepResearchRuns.map((run) => ({
                             ...run,
-                            has_report: researchDocuments.has(
-                                run.ai_deep_research_run_uuid,
-                            ),
+                            has_report:
+                                run.has_report ||
+                                researchDocuments.has(
+                                    run.ai_deep_research_run_uuid,
+                                ),
                         })),
                     );
                 const latestDeepResearchProgress =
@@ -17788,61 +17132,17 @@ ${lines.join('\n')}${guidanceSection}${inlinedSection}`,
                         user,
                         featureFlagId: FeatureFlags.AiFilterExpressions,
                     });
-                const enableAskUser =
-                    canOfferAskUser(prompt, responseExecution.mode) &&
-                    (
-                        await this.featureFlagService.get({
-                            user,
-                            featureFlagId: FeatureFlags.AiAgentAskUser,
-                        })
-                    ).enabled;
-                // A dbt project keeps no draft in Semantic Studio; its thread edits the repository instead.
-                const semanticStudioStatus = isSemanticStudioThread
-                    ? await this.semanticStudioService.getStatus(
-                          user,
-                          promptProject.projectUuid,
-                      )
-                    : null;
-                // Studio saves a dbt change with a script wherever Studio itself is on for the person.
-                const semanticStudioCodeMode =
-                    semanticStudioStatus?.appliesAs === 'dbt_pull_request' &&
-                    semanticStudioStatus.enabled;
-                const semanticStudioDrafts =
-                    semanticStudioStatus !== null &&
-                    semanticStudioStatus.enabled &&
-                    semanticStudioStatus.appliesAs !== 'dbt_pull_request';
                 let aiWritebackEnabled = hasTrustedPromptUserIdentity;
                 if (!aiWritebackEnabled) {
                     this.logger.info(
                         `Disabling editDbtProject for Slack prompt ${prompt.promptUuid} because aiRequireOAuth is off.`,
                     );
                 }
-                // Same manage:SourceCode check the writeback service enforces.
-                if (
-                    aiWritebackEnabled &&
-                    !this.createAuditedAbility(user).can(
-                        'manage',
-                        subject('SourceCode', {
-                            organizationUuid: promptProject.organizationUuid,
-                            projectUuid: promptProject.projectUuid,
-                            isProtectedBranch: false,
-                        }),
-                    )
-                ) {
-                    aiWritebackEnabled = false;
-                }
                 const writebackConnectionSupport =
                     getWritebackConnectionSupport(promptProject.dbtConnection);
                 if (
                     aiWritebackEnabled &&
                     !writebackConnectionSupport.editDbtProject
-                ) {
-                    aiWritebackEnabled = false;
-                }
-
-                if (
-                    semanticStudioStatus !== null &&
-                    !semanticStudioStatus.enabled
                 ) {
                     aiWritebackEnabled = false;
                 }
@@ -17903,28 +17203,22 @@ ${lines.join('\n')}${guidanceSection}${inlinedSection}`,
                             prompt.threadUuid,
                         )
                     ).length > 0;
-                const pinnedThreadUuids =
-                    await this.aiAgentModel.findPinnedThreadContextUuids(
-                        prompt.threadUuid,
-                    );
 
-                if (!hasTrustedPromptUserIdentity) {
+                const repoDiscoveryEnabled = hasTrustedPromptUserIdentity;
+                if (!repoDiscoveryEnabled) {
                     this.logger.info(
                         `Disabling repo discovery for Slack prompt ${prompt.promptUuid} because aiRequireOAuth is off.`,
                     );
                 }
-                const repoDiscoveryEnabled =
-                    hasTrustedPromptUserIdentity &&
-                    (await this.aiWritebackService.canReadSourceCode({
-                        user,
-                        projectUuid: promptProject.projectUuid,
-                    }));
 
-                // The /dbt mount's repository subdirectory, for the prompt; null without the mount.
+                // The dbt project's root within the repo, so the prompt can point the
+                // exploreRepo agent at it (instead of hardcoding "dbt/"). Derived from
+                // the connection's project_sub_path: '.' = repo root, else a
+                // subdirectory. null when repo discovery is off or not git-backed.
                 let repoFsRoot: string | null = null;
                 if (
                     repoDiscoveryEnabled &&
-                    hasDbtMount(promptProject.dbtConnection)
+                    'project_sub_path' in promptProject.dbtConnection
                 ) {
                     const raw = (
                         promptProject.dbtConnection.project_sub_path ?? ''
@@ -18029,7 +17323,6 @@ ${lines.join('\n')}${guidanceSection}${inlinedSection}`,
                     editDbtProject,
                     editProjectContext,
                     proposeSemanticLayerChange,
-                    listChanges,
                     readSemanticModel,
                     exploreRepo,
                     readAttachments,
@@ -18327,13 +17620,9 @@ ${lines.join('\n')}${guidanceSection}${inlinedSection}`,
                     enableAiWriteback: aiWritebackEnabled,
                     enableEditProjectContext: isReviewRemediationWorkThread,
                     isSemanticStudioThread,
-                    semanticStudioDrafts,
-                    semanticStudioCodeMode,
                     writebackAttribution,
                     enableRepoDiscovery: repoDiscoveryEnabled,
                     enableReadAttachments: threadHasAttachments,
-                    enableReadPinnedThread: pinnedThreadUuids.length > 0,
-                    enableAskUser,
                     enableFilterExpressions: filterExpressionsEnabled,
                     repoFsRoot,
                     repoFsSupportsCodeSearch,
@@ -18342,15 +17631,6 @@ ${lines.join('\n')}${guidanceSection}${inlinedSection}`,
                     liveSources,
                     canCreateDashboards,
                     canCreateScheduledDeliveries,
-                    customSqlPermissions: {
-                        canSaveSqlCharts:
-                            canRunSql && canManageCustomSql('CustomSql'),
-                        canAuthorCustomSqlFields:
-                            canManageCustomSql('CustomFields'),
-                        canAuthorSqlTableCalculations: canManageCustomSql(
-                            'CustomSqlTableCalculations',
-                        ),
-                    },
                     autoApproveSql:
                         (options.autoApproveSql ?? false) ||
                         agentSettings.enableSqlAutoApproval,
@@ -18514,11 +17794,11 @@ ${lines.join('\n')}${guidanceSection}${inlinedSection}`,
                     // Only conversations pinned as context on this thread are
                     // readable — the pin is the capability grant.
                     readPinnedThread: async ({ threadUuid }) => {
-                        const currentPinnedThreadUuids =
+                        const pinnedThreadUuids =
                             await this.aiAgentModel.findPinnedThreadContextUuids(
                                 prompt.threadUuid,
                             );
-                        if (!currentPinnedThreadUuids.includes(threadUuid)) {
+                        if (!pinnedThreadUuids.includes(threadUuid)) {
                             throw new ForbiddenError(
                                 'This conversation is not attached as context on this thread',
                             );
@@ -18553,7 +17833,6 @@ ${lines.join('\n')}${guidanceSection}${inlinedSection}`,
                     editDbtProject,
                     editProjectContext,
                     proposeSemanticLayerChange,
-                    listChanges,
                     readSemanticModel,
                     exploreRepo,
                     readAttachments,
@@ -19321,10 +18600,7 @@ ${lines.join('\n')}${guidanceSection}${inlinedSection}`,
         response: string;
         accessRefusal: AiAccessRefusal | null;
         runtimeTableResults: ReadonlyMap<string, SlackTableQueryResults>;
-    }): Promise<{
-        blocks: (Block | KnownBlock)[];
-        chartBlocks: SlackChartBlocks | null;
-    }> {
+    }): Promise<(Block | KnownBlock)[]> {
         const referencedArtifactsMap =
             await this.aiAgentModel.findThreadReferencedArtifacts({
                 promptUuids: [slackPrompt.promptUuid],
@@ -19411,9 +18687,12 @@ ${lines.join('\n')}${guidanceSection}${inlinedSection}`,
                 agentUuid: agent?.uuid ?? null,
             }),
         };
-        const authorizeSlackResults: SlackResultAuthorizer = async ({
+        const authorizeSlackResults = async ({
             queryUuid,
             exploreNames,
+        }: {
+            queryUuid: string;
+            exploreNames: string[];
         }) => {
             const history = await this.asyncQueryService.getAsyncQueryHistory({
                 account: fromSession(user),
@@ -19539,16 +18818,6 @@ ${lines.join('\n')}${guidanceSection}${inlinedSection}`,
             !!(await this.getDecisionClient(user, slackPrompt.projectUuid)),
             bigNumbers,
         );
-        const chartBlocks = canShowInlineTables
-            ? await this.withSlackNativeCharts({
-                  user,
-                  slackPrompt,
-                  reader: slackResultReader,
-                  artifacts: cardArtifacts,
-                  cardBlocks: exploreBlocks,
-                  authorize: authorizeSlackResults,
-              })
-            : null;
         const sqlArtifactBlocks = await getSqlArtifactCardBlocks(
             slackPrompt.promptUuid,
             toolCalls,
@@ -19591,23 +18860,20 @@ ${lines.join('\n')}${guidanceSection}${inlinedSection}`,
             response,
         });
 
-        return {
-            blocks: [
-                ...memoryCitationBlocks,
-                ...tableBlocks,
-                ...(chartBlocks?.native ?? exploreBlocks),
-                ...sqlArtifactBlocks,
-                ...editDbtProjectBlocks,
-                ...referencedArtifactsBlocks,
-                ...getAiAccessRefusalBlocks(
-                    accessRefusal,
-                    this.lightdashConfig.siteUrl,
-                ),
-                ...feedbackBlocks,
-                ...historyBlocks,
-            ],
-            chartBlocks,
-        };
+        return [
+            ...memoryCitationBlocks,
+            ...tableBlocks,
+            ...exploreBlocks,
+            ...sqlArtifactBlocks,
+            ...editDbtProjectBlocks,
+            ...referencedArtifactsBlocks,
+            ...getAiAccessRefusalBlocks(
+                accessRefusal,
+                this.lightdashConfig.siteUrl,
+            ),
+            ...feedbackBlocks,
+            ...historyBlocks,
+        ];
     }
 
     private getAgentThreadUrl(
@@ -19635,8 +18901,8 @@ ${lines.join('\n')}${guidanceSection}${inlinedSection}`,
         };
     }
 
-    // Always ≥1 message so the stream closes. Native tables and charts, with
-    // every block after them (cards, feedback), post as their own last message.
+    // Always ≥1 message so the stream closes. With native tables, the tables and
+    // every block after them (cards, feedback) post as their own last message.
     private static getSlackAnswerMessages({
         slackResponse,
         trailingBlocks,
@@ -19646,8 +18912,8 @@ ${lines.join('\n')}${guidanceSection}${inlinedSection}`,
         trailingBlocks: (Block | KnownBlock)[];
         threadUrl: string;
     }): (Block | KnownBlock)[][] {
-        const { withAnswer, dataMessage } =
-            splitSlackDataMessage(trailingBlocks);
+        const { withAnswer, tableMessage } =
+            splitSlackTableMessage(trailingBlocks);
         const { messages, truncated } =
             slackResponse === null
                 ? { messages: [], truncated: false }
@@ -19672,23 +18938,9 @@ ${lines.join('\n')}${guidanceSection}${inlinedSection}`,
                       ]
                     : []),
             ],
-            ...(dataMessage ? [dataMessage] : []),
+            ...(tableMessage ? [tableMessage] : []),
         ].filter((blocks) => blocks.length > 0);
         return composed.length > 0 ? composed : [[]];
-    }
-
-    private static trackNativeChartFallback(promptUuid: string) {
-        let dropped = false;
-        return {
-            dropped: () => dropped,
-            onFallback: (error: unknown) => {
-                dropped = true;
-                Logger.warn('Slack rejected native charts; sending images', {
-                    promptUuid,
-                    error: getErrorMessage(error),
-                });
-            },
-        };
     }
 
     private static readonly SLACK_PROMPT_RETRY_ACTION_ID = 'ai_prompt_retry';
@@ -19741,7 +18993,6 @@ ${lines.join('\n')}${guidanceSection}${inlinedSection}`,
         slackResponse,
         slackifiedMarkdown,
         trailingBlocks,
-        chartBlocks,
         accessRefusalState,
         deliveryGuard,
     }: {
@@ -19753,15 +19004,10 @@ ${lines.join('\n')}${guidanceSection}${inlinedSection}`,
         slackResponse: string;
         slackifiedMarkdown: string;
         trailingBlocks: (Block | KnownBlock)[];
-        /** The native chart segment of trailingBlocks and its image form; null without one. */
-        chartBlocks: SlackChartBlocks | null;
         accessRefusalState: SlackAiAccessRefusalState;
         deliveryGuard: AgentDeliveryGuard;
-    }): Promise<{ nativeChartsDropped: boolean }> {
+    }): Promise<void> {
         const threadUrl = this.getAgentThreadUrl(slackPrompt, agentUuid);
-        const nativeChartFallback = AiAgentService.trackNativeChartFallback(
-            slackPrompt.promptUuid,
-        );
         const messages = AiAgentService.getSlackAnswerMessages({
             slackResponse:
                 accessRefusalState.selected === null ? slackResponse : null,
@@ -19791,19 +19037,18 @@ ${lines.join('\n')}${guidanceSection}${inlinedSection}`,
         try {
             if (accessRefusalState.selected === null)
                 await deliveryGuard.assert();
-            await sendWithSlackNativeChartFallback(
-                messages[0],
-                chartBlocks,
-                (blocks) =>
-                    this.slackClient.stopAgentStream({
-                        organizationUuid: slackPrompt.organizationUuid,
-                        channelId: slackPrompt.slackChannelId,
-                        threadTs,
-                        messageTs: streamTs,
-                        chunks: [{ type: 'blocks', blocks }],
-                    }),
-                nativeChartFallback.onFallback,
-            );
+            await this.slackClient.stopAgentStream({
+                organizationUuid: slackPrompt.organizationUuid,
+                channelId: slackPrompt.slackChannelId,
+                threadTs,
+                messageTs: streamTs,
+                chunks: [
+                    {
+                        type: 'blocks',
+                        blocks: messages[0],
+                    },
+                ],
+            });
             if (isLast(0)) {
                 accessRefusalState.markDelivered();
             }
@@ -19826,7 +19071,7 @@ ${lines.join('\n')}${guidanceSection}${inlinedSection}`,
                         e,
                     ),
                 );
-            return { nativeChartsDropped: nativeChartFallback.dropped() };
+            return;
         }
 
         for (let index = 1; index < messages.length; index += 1) {
@@ -19835,21 +19080,15 @@ ${lines.join('\n')}${guidanceSection}${inlinedSection}`,
                 await (async () => {
                     if (accessRefusalState.selected === null)
                         await deliveryGuard.assert();
-                    return sendWithSlackNativeChartFallback(
-                        messages[index],
-                        chartBlocks,
-                        (blocks) =>
-                            this.slackClient.postMessage({
-                                organizationUuid: slackPrompt.organizationUuid,
-                                channel: slackPrompt.slackChannelId,
-                                thread_ts: threadTs,
-                                text: notificationText,
-                                blocks,
-                                unfurl_links: false,
-                                ...(agentName ? { username: agentName } : {}),
-                            }),
-                        nativeChartFallback.onFallback,
-                    );
+                    return this.slackClient.postMessage({
+                        organizationUuid: slackPrompt.organizationUuid,
+                        channel: slackPrompt.slackChannelId,
+                        thread_ts: threadTs,
+                        text: notificationText,
+                        blocks: messages[index],
+                        unfurl_links: false,
+                        ...(agentName ? { username: agentName } : {}),
+                    });
                 })();
                 if (isLast(index)) {
                     accessRefusalState.markDelivered();
@@ -19886,7 +19125,6 @@ ${lines.join('\n')}${guidanceSection}${inlinedSection}`,
                 break;
             }
         }
-        return { nativeChartsDropped: nativeChartFallback.dropped() };
     }
 
     private async deliverSlackAnswerMessages({
@@ -19897,7 +19135,6 @@ ${lines.join('\n')}${guidanceSection}${inlinedSection}`,
         slackResponse,
         slackifiedMarkdown,
         trailingBlocks,
-        chartBlocks,
         accessRefusalState,
         deliveryGuard,
     }: {
@@ -19908,15 +19145,10 @@ ${lines.join('\n')}${guidanceSection}${inlinedSection}`,
         slackResponse: string;
         slackifiedMarkdown: string;
         trailingBlocks: (Block | KnownBlock)[];
-        /** The native chart segment of trailingBlocks and its image form; null without one. */
-        chartBlocks: SlackChartBlocks | null;
         accessRefusalState: SlackAiAccessRefusalState;
         deliveryGuard: AgentDeliveryGuard;
-    }): Promise<{ nativeChartsDropped: boolean }> {
+    }): Promise<void> {
         const threadUrl = this.getAgentThreadUrl(slackPrompt, agentUuid);
-        const nativeChartFallback = AiAgentService.trackNativeChartFallback(
-            slackPrompt.promptUuid,
-        );
         const messages = AiAgentService.getSlackAnswerMessages({
             slackResponse:
                 accessRefusalState.selected === null ? slackResponse : null,
@@ -19950,21 +19182,15 @@ ${lines.join('\n')}${guidanceSection}${inlinedSection}`,
                 const posted = await (async () => {
                     if (accessRefusalState.selected === null)
                         await deliveryGuard.assert();
-                    return sendWithSlackNativeChartFallback(
-                        messages[index],
-                        chartBlocks,
-                        (blocks) =>
-                            this.slackClient.postMessage({
-                                organizationUuid: slackPrompt.organizationUuid,
-                                channel: slackPrompt.slackChannelId,
-                                thread_ts: threadTs,
-                                text: notificationText,
-                                blocks,
-                                unfurl_links: false,
-                                ...(agentName ? { username: agentName } : {}),
-                            }),
-                        nativeChartFallback.onFallback,
-                    );
+                    return this.slackClient.postMessage({
+                        organizationUuid: slackPrompt.organizationUuid,
+                        channel: slackPrompt.slackChannelId,
+                        thread_ts: threadTs,
+                        text: notificationText,
+                        blocks: messages[index],
+                        unfurl_links: false,
+                        ...(agentName ? { username: agentName } : {}),
+                    });
                 })();
                 if (isLast(index)) {
                     accessRefusalState.markDelivered();
@@ -20009,7 +19235,6 @@ ${lines.join('\n')}${guidanceSection}${inlinedSection}`,
                 responseSlackTs: firstMessageTs,
             });
         }
-        return { nativeChartsDropped: nativeChartFallback.dropped() };
     }
 
     // Builds a SQL Runner share URL for a specific runSql call — used by
@@ -20490,8 +19715,6 @@ ${lines.join('\n')}${guidanceSection}${inlinedSection}`,
                     return 'Inspecting the project files...';
                 case 'proposeSemanticLayerChange':
                     return 'Checking the change...';
-                case 'listChanges':
-                    return 'Listing your changes...';
                 case 'readSemanticModel':
                     return 'Reading the model...';
                 case 'closePullRequest':
@@ -20523,7 +19746,6 @@ ${lines.join('\n')}${guidanceSection}${inlinedSection}`,
                 case 'delegateResearchTask':
                 case 'submitWorkerFindings':
                 case 'updateUserName':
-                case 'askUser':
                     return 'Answering your question';
                 default:
                     return assertUnreachable(
@@ -20706,7 +19928,6 @@ ${lines.join('\n')}${guidanceSection}${inlinedSection}`,
                     slackResponse: '',
                     slackifiedMarkdown: refusalMessage,
                     trailingBlocks: getAccessRefusalBlocks(),
-                    chartBlocks: null,
                     accessRefusalState,
                     deliveryGuard,
                 };
@@ -20773,18 +19994,16 @@ ${lines.join('\n')}${guidanceSection}${inlinedSection}`,
             }
 
             const finalizationStartedAt = Date.now();
-            const { blocks, chartBlocks } = await this.getSlackAgentFinalBlocks(
-                {
-                    user,
-                    slackPrompt,
-                    agent,
-                    response,
-                    runtimeTableResults,
-                    accessRefusal: accessRefusalState.delivered
-                        ? null
-                        : accessRefusalState.selected,
-                },
-            );
+            const blocks = await this.getSlackAgentFinalBlocks({
+                user,
+                slackPrompt,
+                agent,
+                response,
+                runtimeTableResults,
+                accessRefusal: accessRefusalState.delivered
+                    ? null
+                    : accessRefusalState.selected,
+            });
             const blocksFinishedAt = Date.now();
             const visibleResponse = stripSlackVisualizationSelection(response);
             const slackResponse = stripCitationsForSlack(visibleResponse);
@@ -20794,13 +20013,12 @@ ${lines.join('\n')}${guidanceSection}${inlinedSection}`,
             );
 
             await flushTaskUpdates();
-            let delivered: { nativeChartsDropped: boolean };
             if (streamTs) {
                 finalizeToolTasksForSuccess();
                 queueReasoningTaskUpdate({ status: 'complete' });
                 await flushTaskUpdates();
                 await updatePlanTitle(completionTitle());
-                delivered = await this.deliverSlackAnswerWithCard({
+                await this.deliverSlackAnswerWithCard({
                     slackPrompt,
                     threadTs,
                     streamTs,
@@ -20809,13 +20027,12 @@ ${lines.join('\n')}${guidanceSection}${inlinedSection}`,
                     slackResponse,
                     slackifiedMarkdown,
                     trailingBlocks: blocks,
-                    chartBlocks,
                     accessRefusalState,
                     deliveryGuard,
                 });
                 await persistCardResponseTs();
             } else {
-                delivered = await this.deliverSlackAnswerMessages({
+                await this.deliverSlackAnswerMessages({
                     slackPrompt,
                     threadTs,
                     agentUuid: agent?.uuid,
@@ -20823,7 +20040,6 @@ ${lines.join('\n')}${guidanceSection}${inlinedSection}`,
                     slackResponse,
                     slackifiedMarkdown,
                     trailingBlocks: blocks,
-                    chartBlocks,
                     accessRefusalState,
                     deliveryGuard,
                 });
@@ -20856,9 +20072,7 @@ ${lines.join('\n')}${guidanceSection}${inlinedSection}`,
                     );
                 if (delivery && !delivery.finished_at) {
                     const hasSelectedImages = getSlackArtifactCardVersions(
-                        delivered.nativeChartsDropped && chartBlocks
-                            ? toSlackImageChartBlocks(blocks, chartBlocks)
-                            : blocks,
+                        blocks,
                     ).some((version) =>
                         Object.hasOwn(delivery.render_inputs, version),
                     );

@@ -130,14 +130,13 @@ const storyQueryClient = createQueryClient({
     },
 });
 
-[FeatureFlags.ComposeSqlRunner, FeatureFlags.AiThreadRetention].forEach(
-    (flag) => {
-        storyQueryClient.setQueryData(
-            ['feature-flag', flag],
-            enabledFlag(flag),
-        );
-    },
-);
+[
+    FeatureFlags.ExternalSources,
+    FeatureFlags.ComposeSqlRunner,
+    FeatureFlags.AiThreadRetention,
+].forEach((flag) => {
+    storyQueryClient.setQueryData(['feature-flag', flag], enabledFlag(flag));
+});
 
 const health = mockHealthResponse();
 storyQueryClient.setQueryData(['health'], {

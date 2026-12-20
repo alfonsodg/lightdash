@@ -128,10 +128,6 @@ function buildService() {
         remapPreviewChartVizBindings: vi.fn().mockResolvedValue(undefined),
     };
 
-    const composerChartService = {
-        remapPreviewDataAppVizs: vi.fn().mockResolvedValue(undefined),
-    };
-
     const externalConnectionModel = {
         listAppLinks: vi.fn().mockResolvedValue([]),
         copyConnectionsToProject: vi.fn().mockResolvedValue(new Map()),
@@ -188,7 +184,6 @@ function buildService() {
         } as never,
         coderService: {} as never,
         documentService: {} as never,
-        composerChartService: composerChartService as never,
         dashboardService: {} as never,
         projectService: {} as never,
         promoteService: {} as never,
@@ -199,7 +194,6 @@ function buildService() {
         appRuntimeS3: null,
         appThumbnailClient: buildAppThumbnailClientMock(),
         chartRegistryClient: {} as never,
-        contentDraftModel: {} as never,
         contentVerificationModel: {
             getByContent: async () => null,
             verify: async () => undefined,
@@ -221,7 +215,7 @@ function buildService() {
         bucket: 'test-bucket',
     });
 
-    return { service, appModel, externalConnectionModel, composerChartService };
+    return { service, appModel, externalConnectionModel };
 }
 
 describe('version metadata propagation on app copy paths', () => {
@@ -442,7 +436,7 @@ describe('version metadata propagation on app copy paths', () => {
     });
 
     it('duplicateAppsForPreview copies viz_schema onto the preview copy', async () => {
-        const { service, appModel, composerChartService } = buildService();
+        const { service, appModel } = buildService();
 
         await service.duplicateAppsForPreview(
             PROJECT_UUID,
@@ -466,19 +460,15 @@ describe('version metadata propagation on app copy paths', () => {
         );
         const previewAppUuid =
             appModel.createWithVersion.mock.calls[0][0].app_id;
-        const mappings = [
-            {
-                sourceAppUuid: SOURCE_APP_UUID,
-                previewAppUuid,
-                previewAppVersion: 1,
-            },
-        ];
         expect(appModel.remapPreviewChartVizBindings).toHaveBeenCalledWith(
             PREVIEW_PROJECT_UUID,
-            mappings,
+            [
+                {
+                    sourceAppUuid: SOURCE_APP_UUID,
+                    previewAppUuid,
+                    previewAppVersion: 1,
+                },
+            ],
         );
-        expect(
-            composerChartService.remapPreviewDataAppVizs,
-        ).toHaveBeenCalledWith(PREVIEW_PROJECT_UUID, mappings);
     });
 });

@@ -1,6 +1,5 @@
 import { Ability } from '@casl/ability';
 import {
-    MergeJoinType,
     type Account,
     type CreateSavedChart,
     type DashboardDAO,
@@ -101,13 +100,10 @@ const catalogModel = {
     updateFieldsChartUsage: vi.fn(async () => undefined),
 };
 
-const buildService = (lightdashConfig = lightdashConfigMock) =>
-    new SavedChartService({
-        getProjectService: () => ({
-            getCustomMetricsNeedingPermission: vi.fn(async () => []),
-        }),
+describe('SavedChartService.create into a dashboard', () => {
+    const service = new SavedChartService({
         analytics: analyticsMock,
-        lightdashConfig,
+        lightdashConfig: lightdashConfigMock,
         projectModel,
         savedChartModel,
         dashboardModel,
@@ -133,9 +129,6 @@ const buildService = (lightdashConfig = lightdashConfigMock) =>
         contentDraftModel: {},
     } as never);
 
-describe('SavedChartService.create into a dashboard', () => {
-    const service = buildService();
-
     beforeEach(() => {
         vi.clearAllMocks();
     });
@@ -152,59 +145,5 @@ describe('SavedChartService.create into a dashboard', () => {
             writeActor.userUuid,
             expect.objectContaining({ dashboardUuid: DASHBOARD_UUID }),
         );
-    });
-
-    test('refuses a merged chart from an actor without the merge scope', async () => {
-        await expect(
-            service.create(embedAccount, 'project-uuid', {
-                ...chartSavedBySlug,
-                merge: {
-                    queries: {},
-                    join: MergeJoinType.FULL,
-                    keys: {},
-                    limit: 500,
-                },
-            }),
-        ).rejects.toThrow('User cannot save merged charts');
-        expect(savedChartModel.create).not.toHaveBeenCalled();
-    });
-
-    test('refuses a merged chart from an actor with the merge scope when merge authoring is disabled', async () => {
-        const mergeActor = {
-            ...writeActor,
-            ability: new Ability<PossibleAbilities>([
-                ...writeActor.ability.rules,
-                {
-                    subject: 'MergeQuery',
-                    action: ['manage'],
-                    conditions: { organizationUuid: 'org-uuid' },
-                },
-            ]),
-        };
-        const mergeAccount = {
-            ...embedAccount,
-            embedWriteUser: mergeActor,
-        } as unknown as Account;
-        const mergedChart = {
-            ...chartSavedBySlug,
-            merge: {
-                queries: {},
-                join: MergeJoinType.FULL,
-                keys: {},
-                limit: 500,
-            },
-        };
-
-        await service.create(mergeAccount, 'project-uuid', mergedChart);
-        expect(savedChartModel.create).toHaveBeenCalledTimes(1);
-
-        const disabledService = buildService({
-            ...lightdashConfigMock,
-            mergeQueryAuthoring: { enabled: false },
-        });
-        await expect(
-            disabledService.create(mergeAccount, 'project-uuid', mergedChart),
-        ).rejects.toThrow('User cannot save merged charts');
-        expect(savedChartModel.create).toHaveBeenCalledTimes(1);
     });
 });

@@ -1,27 +1,16 @@
 .sortItem {
-    min-width: 500px;
     border-radius: var(--mantine-radius-sm);
     transition: box-shadow 100ms ease;
 }
 
 .sortItemDragging {
-    background-color: var(--mantine-color-body);
     box-shadow: var(--mantine-shadow-md);
 }
 
 .dragHandle {
-    display: flex;
-    color: var(--mantine-color-ldGray-5);
-    cursor: grab;
+    opacity: 0.6;
 }
 
 .dragHandle:hover {
-    color: var(--mantine-color-ldGray-7);
-}
-
-/* One sort has nothing to reorder against: the grip stays, switched off */
-.dragHandle[data-disabled] {
-    color: var(--mantine-color-ldGray-3);
-    cursor: default;
-    pointer-events: none;
+    opacity: 1;
 }

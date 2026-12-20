@@ -142,8 +142,9 @@ test.describe('Explore', () => {
         // wait for the chart to finish loading
         await expect(page.getByText('Loading chart')).toHaveCount(0);
 
-        // on a new chart Configure opens the chart gallery
+        // open the chart gallery and change chart types
         await page.getByText('Configure', { exact: true }).click();
+        await page.getByRole('button', { name: 'Change chart type' }).click();
         await expect(
             page.getByRole('button', { name: 'Table', pressed: true }),
         ).toBeVisible();

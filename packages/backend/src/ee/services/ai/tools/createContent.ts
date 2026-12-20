@@ -18,6 +18,7 @@ import type { ArtifactChartExportAccess } from '../utils/artifactChartAsCode';
 import { getContentWarnings } from '../utils/contentWarnings';
 import { resolveDocumentConversationTags } from '../utils/documentConversationTags';
 import {
+    toolFailure,
     type ExecuteStructuredToolResult,
     type ExecuteToolErrorResult,
 } from '../utils/structuredToolResult';
@@ -26,9 +27,7 @@ import { toolErrorOutput } from '../utils/toolErrorHandler';
 import {
     approveClientSql,
     SqlNotApprovedError,
-    sqlNotApprovedOutput,
     type ApproveSqlFn,
-    type SqlNotApprovedOutput,
 } from './sqlApprovals';
 import { createSqlChartGate, type SqlChartSaving } from './sqlChartApproval';
 
@@ -49,8 +48,7 @@ type ExecuteCreateContentResult =
           ToolCreateContentStructuredContent,
           Extract<ToolCreateContentOutput['metadata'], { status: 'success' }>
       >
-    | ExecuteToolErrorResult
-    | SqlNotApprovedOutput;
+    | ExecuteToolErrorResult;
 
 const toolDefinition = createContentToolDefinition.for('agent');
 
@@ -209,7 +207,7 @@ export const getCreateContent = ({
                     };
                 } catch (error) {
                     if (error instanceof SqlNotApprovedError) {
-                        return sqlNotApprovedOutput(error);
+                        return toolFailure(error.message);
                     }
                     return toolErrorOutput(
                         error,

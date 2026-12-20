@@ -1,11 +1,9 @@
 import express, { Express } from 'express';
 import { AppArguments } from '../App';
-import { isMobileAppAccessEnabled } from '../auth/mobileAppAccess';
 import {
     createPullRequestComment,
     getInstallationToken,
     getPullRequest,
-    getPullRequestComments,
 } from '../clients/github/Github';
 import { lightdashConfig } from '../config/lightdashConfig';
 import Logger from '../logging/logger';
@@ -72,7 +70,6 @@ import { ReleaseHighlightsModel } from './models/ReleaseHighlightsModel';
 import { SandboxRegistryModel } from './models/SandboxRegistryModel';
 import { SchedulerAiAugmentationModel } from './models/SchedulerAiAugmentationModel';
 import { ScimRequestLogModel } from './models/ScimRequestLogModel';
-import { SemanticStudioWorkspaceModel } from './models/SemanticStudioWorkspaceModel';
 import { ServiceAccountModel } from './models/ServiceAccountModel';
 import { createLightdashPgWireHandlers } from './postgresWire/lightdashHandlers';
 import { PostgresWireServer } from './postgresWire/PostgresWireServer';
@@ -110,7 +107,6 @@ import { AppStateService } from './services/AppStateService/AppStateService';
 import { PreAggregateStrategy } from './services/AsyncQueryService/PreAggregateStrategy';
 import { PreAggregationDuckDbClient } from './services/AsyncQueryService/PreAggregationDuckDbClient';
 import { PreAggregationExternalResolver } from './services/AsyncQueryService/PreAggregationExternalResolver';
-import { BillingService } from './services/BillingService/BillingService';
 import { CommercialCacheService } from './services/CommercialCacheService';
 import { CommercialSlackIntegrationService } from './services/CommercialSlackIntegrationService';
 import { ContentReviewNotificationService } from './services/ContentReviewNotificationService/ContentReviewNotificationService';
@@ -137,14 +133,11 @@ import { createPlaygroundAppFileStore } from './services/ProjectService/playgrou
 import { provisionPlaygroundProject } from './services/ProjectService/provisionPlaygroundProject';
 import { seedTrainingCopyAgentDocuments } from './services/ProjectService/seedPlaygroundAgentDocuments';
 import { seedPlaygroundContent } from './services/ProjectService/seedPlaygroundContent';
-import { seedTrainingCopyDeepResearchDocument } from './services/ProjectService/seedPlaygroundDeepResearchDocument';
 import { seedPlaygroundMetricsTrees } from './services/ProjectService/seedPlaygroundMetricsTrees';
 import { ReleaseHighlightsService } from './services/ReleaseHighlightsService/ReleaseHighlightsService';
 import { RoadmapService } from './services/RoadmapService/RoadmapService';
 import { SchedulerAiAugmentationService } from './services/SchedulerAiAugmentationService/SchedulerAiAugmentationService';
 import { ScimService } from './services/ScimService/ScimService';
-import { developmentViewMiddleware } from './services/SemanticStudioService/developmentViewMiddleware';
-import { RepoModelSource } from './services/SemanticStudioService/repoModels';
 import { SemanticStudioService } from './services/SemanticStudioService/SemanticStudioService';
 import { ServiceAccountService } from './services/ServiceAccountService/ServiceAccountService';
 import { CommercialSlackService } from './services/SlackService/SlackService';
@@ -203,14 +196,7 @@ export async function getEnterpriseAppArguments(): Promise<EnterpriseAppArgument
                 context,
             }) =>
                 new AnalyticsProjectService({
-                    analytics: context.lightdashAnalytics,
                     lightdashConfig: context.lightdashConfig,
-                    appModel: models.getAppModel(),
-                    getAppGenerateService: () =>
-                        repository.getAppGenerateService<AppGenerateService>(),
-                    aiAgentModel: models.getAiAgentModel<AiAgentModel>(),
-                    getAiAgentService: () =>
-                        repository.getAiAgentService<AiAgentService>(),
                     schedulerClient: clients.getSchedulerClient(),
                     contentAsCodeSnapshotModel:
                         models.getContentAsCodeSnapshotModel(),
@@ -222,8 +208,6 @@ export async function getEnterpriseAppArguments(): Promise<EnterpriseAppArgument
                         models.getContentVerificationModel(),
                     spaceModel: models.getSpaceModel(),
                     dashboardModel: models.getDashboardModel(),
-                    projectHomepageModel:
-                        models.getProjectHomepageModel<ProjectHomepageModel>(),
                     savedChartModel: models.getSavedChartModel(),
                     projectModel: models.getProjectModel(),
                     projectService: repository.getProjectService(),
@@ -246,11 +230,6 @@ export async function getEnterpriseAppArguments(): Promise<EnterpriseAppArgument
                 const scheduler =
                     clients.getSchedulerClient() as CommercialSchedulerClient;
                 const apnsClient = clients.getApnsClient();
-                const isMobileAccessEnabled = (organizationUuid: string) =>
-                    isMobileAppAccessEnabled(
-                        models.getFeatureFlagModel(),
-                        organizationUuid,
-                    );
                 const reconciler = new MobilePushNotificationReconciler({
                     notificationStore,
                     threadStore,
@@ -258,7 +237,6 @@ export async function getEnterpriseAppArguments(): Promise<EnterpriseAppArgument
                     fcmClient: clients.getFcmClient(),
                     scheduler,
                     analytics: context.lightdashAnalytics,
-                    isMobileAppAccessEnabled: isMobileAccessEnabled,
                     completionAlert: undefined,
                 });
                 return new MobilePushNotificationService({
@@ -271,7 +249,6 @@ export async function getEnterpriseAppArguments(): Promise<EnterpriseAppArgument
                     reconciler,
                     analytics: context.lightdashAnalytics,
                     apnsClient,
-                    isMobileAppAccessEnabled: isMobileAccessEnabled,
                 });
             },
             oauthService: ({ models, context, repository }) =>
@@ -290,10 +267,6 @@ export async function getEnterpriseAppArguments(): Promise<EnterpriseAppArgument
                                 userId,
                                 clientId,
                             }),
-                    onMobileAccessDenied: (grant) =>
-                        models
-                            .getMobilePushNotificationModel<MobilePushNotificationModel>()
-                            .deleteInstallationsOfGrant(grant),
                 }),
             linearAppService: ({ models, context, utils }) => {
                 const aiAgentReviewNotificationModel =
@@ -447,21 +420,8 @@ export async function getEnterpriseAppArguments(): Promise<EnterpriseAppArgument
                     projectModel: models.getProjectModel(),
                     projectModelDocumentModel:
                         models.getProjectModelDocumentModel<ProjectModelDocumentModel>(),
-                    workspaceModel:
-                        models.getSemanticStudioWorkspaceModel<SemanticStudioWorkspaceModel>(),
                     projectService: repository.getProjectService(),
                     validationService: repository.getValidationService(),
-                    repoModels: new RepoModelSource({
-                        githubAppInstallationsModel:
-                            models.getGithubAppInstallationsModel(),
-                    }),
-                    savedChartModel: models.getSavedChartModel(),
-                    jobModel: models.getJobModel(),
-                    writebackPreviewService:
-                        repository.getWritebackPreviewService<WritebackPreviewService>(),
-                    aiWritebackService:
-                        repository.getAiWritebackService<AiWritebackService>(),
-                    fileStorageClient: clients.getFileStorageClient(),
                 }),
             homepageRecommendedActionSkipsService: ({ models }) =>
                 new HomepageRecommendedActionSkipsService({
@@ -577,7 +537,6 @@ export async function getEnterpriseAppArguments(): Promise<EnterpriseAppArgument
                         createPullRequestComment,
                         getInstallationToken,
                         getPullRequest,
-                        getPullRequestComments,
                     },
                 }),
             externalSourceService: ({ context, models, clients }) =>
@@ -603,10 +562,14 @@ export async function getEnterpriseAppArguments(): Promise<EnterpriseAppArgument
                 registry.register(
                     new ApiQuerySource({
                         asyncQueryService: repository.getAsyncQueryService(),
-                        getLiveSource: (account, projectUuid, connectionUuid) =>
+                        getApiConnector: (
+                            account,
+                            projectUuid,
+                            connectionUuid,
+                        ) =>
                             repository
                                 .getExternalConnectionService<ExternalConnectionService>()
-                                .getLiveSource(
+                                .getApiConnector(
                                     account,
                                     projectUuid,
                                     connectionUuid,
@@ -666,7 +629,6 @@ export async function getEnterpriseAppArguments(): Promise<EnterpriseAppArgument
                         repository.getSpacePermissionService(),
                     coderService: repository.getCoderService(),
                     documentService: repository.getDocumentService(),
-                    composerChartService: repository.getComposerChartService(),
                     dashboardService: repository.getDashboardService(),
                     projectService: repository.getProjectService(),
                     promoteService: repository.getPromoteService(),
@@ -701,18 +663,11 @@ export async function getEnterpriseAppArguments(): Promise<EnterpriseAppArgument
                     }),
                     contentVerificationModel:
                         models.getContentVerificationModel(),
-                    contentDraftModel: models.getContentDraftModel(),
                 }),
             roadmapService: ({ context }) =>
                 new RoadmapService({
                     analytics: context.lightdashAnalytics,
                     lightdashConfig: context.lightdashConfig,
-                }),
-            billingService: ({ context, models }) =>
-                new BillingService({
-                    analytics: context.lightdashAnalytics,
-                    lightdashConfig: context.lightdashConfig,
-                    featureFlagModel: models.getFeatureFlagModel(),
                 }),
             embedService: ({ repository, context, models }) =>
                 new EmbedService({
@@ -895,7 +850,6 @@ export async function getEnterpriseAppArguments(): Promise<EnterpriseAppArgument
                     dashboardService: repository.getDashboardService(),
                     documentService: repository.getDocumentService(),
                     savedChartService: repository.getSavedChartService(),
-                    savedSqlService: repository.getSavedSqlService(),
                     contentService: repository.getContentService(),
                     aiCreditService:
                         repository.getAiCreditService<AiCreditService>(),
@@ -1106,9 +1060,8 @@ export async function getEnterpriseAppArguments(): Promise<EnterpriseAppArgument
                         aiModelCatalog,
                     }),
                 }),
-            schedulerAiAugmentationService: ({ models, repository, context }) =>
+            schedulerAiAugmentationService: ({ models, repository }) =>
                 new SchedulerAiAugmentationService({
-                    lightdashConfig: context.lightdashConfig,
                     agentPermissionService:
                         repository.getAgentPermissionService(),
                     featureFlagModel: models.getFeatureFlagModel(),
@@ -1442,34 +1395,13 @@ export async function getEnterpriseAppArguments(): Promise<EnterpriseAppArgument
                                 }),
                             analytics: context.lightdashAnalytics,
                         }),
-                    seedTrainingCopyEnterpriseContent: async (args) => {
-                        // Each sample seeds on its own, so one failing still
-                        // leaves the other in the copy.
-                        const results = await Promise.allSettled([
-                            seedTrainingCopyAgentDocuments({
-                                ...args,
-                                aiAgentModel: models.getAiAgentModel(),
-                                aiAgentDocumentModel:
-                                    models.getAiAgentDocumentModel<AiAgentDocumentModel>(),
-                            }),
-                            args.spaceUuid &&
-                                seedTrainingCopyDeepResearchDocument({
-                                    projectUuid: args.projectUuid,
-                                    spaceUuid: args.spaceUuid,
-                                    createdByUserUuid: args.createdByUserUuid,
-                                    documentModel: models.getDocumentModel(),
-                                    aiDeepResearchRunModel:
-                                        models.getAiDeepResearchRunModel<AiDeepResearchRunModel>(),
-                                    aiAgentModel:
-                                        models.getAiAgentModel<AiAgentModel>(),
-                                }),
-                        ]);
-                        const failure = results.find(
-                            (result): result is PromiseRejectedResult =>
-                                result.status === 'rejected',
-                        );
-                        if (failure) throw failure.reason;
-                    },
+                    seedTrainingCopyEnterpriseContent: (args) =>
+                        seedTrainingCopyAgentDocuments({
+                            ...args,
+                            aiAgentModel: models.getAiAgentModel(),
+                            aiAgentDocumentModel:
+                                models.getAiAgentDocumentModel<AiAgentDocumentModel>(),
+                        }),
                     provisionTrainingProject: ({ user, projectService }) =>
                         provisionTrainingProject({
                             user,
@@ -1562,8 +1494,6 @@ export async function getEnterpriseAppArguments(): Promise<EnterpriseAppArgument
                     refreshTokenRotation: models.getRefreshTokenRotation(),
                     aiAccessService: repository.getAiAccessService(),
                     getDocumentService: () => repository.getDocumentService(),
-                    getComposerChartService: () =>
-                        repository.getComposerChartService(),
                     contentDraftModel: models.getContentDraftModel(),
                     lightdashConfig: context.lightdashConfig,
                     analytics: context.lightdashAnalytics,
@@ -1623,14 +1553,14 @@ export async function getEnterpriseAppArguments(): Promise<EnterpriseAppArgument
                         repository.getPersistentDownloadFileService(),
                     organizationAccessService:
                         repository.getOrganizationAccessService(),
-                    getLiveSourceForExplore: (
+                    getApiSourceConnector: (
                         account,
                         projectUuid,
                         connectionUuid,
                     ) =>
                         repository
                             .getExternalConnectionService<ExternalConnectionService>()
-                            .getLiveSourceForExplore(
+                            .getApiSourceConnector(
                                 account,
                                 projectUuid,
                                 connectionUuid,
@@ -1686,8 +1616,6 @@ export async function getEnterpriseAppArguments(): Promise<EnterpriseAppArgument
                     directAccessService: repository.getDirectAccessService(),
                     organizationSettingsModel:
                         models.getOrganizationSettingsModel(),
-                    getAppGenerateService: () =>
-                        repository.getAppGenerateService<AppGenerateService>(),
                     getDataAppCustomSqlProvenance: (args) =>
                         repository
                             .getAppGenerateService<AppGenerateService>()
@@ -1810,8 +1738,6 @@ export async function getEnterpriseAppArguments(): Promise<EnterpriseAppArgument
                 new HomepageRecommendedActionSkipsModel({ database }),
             projectModelDocumentModel: ({ database }) =>
                 new ProjectModelDocumentModel({ database }),
-            semanticStudioWorkspaceModel: ({ database }) =>
-                new SemanticStudioWorkspaceModel({ database }),
             aiAgentModel: ({ database, utils }) =>
                 new AiAgentModel({
                     database,
@@ -1917,9 +1843,6 @@ export async function getEnterpriseAppArguments(): Promise<EnterpriseAppArgument
             (expressApp: Express) => {
                 expressApp.use('/api/v1/scim/v2', scimRequestLoggingMiddleware);
             },
-            (expressApp: Express) => {
-                expressApp.use(developmentViewMiddleware);
-            },
         ],
         schedulerWorkerFactory: (context) =>
             new CommercialSchedulerWorker({
@@ -1992,8 +1915,6 @@ export async function getEnterpriseAppArguments(): Promise<EnterpriseAppArgument
                 aiUsageLedgerModel: context.models.getAiUsageLedgerModel(),
                 learnSandboxService:
                     context.serviceRepository.getLearnSandboxService(),
-                composerChartService:
-                    context.serviceRepository.getComposerChartService(),
                 managedAgentService:
                     context.serviceRepository.getManagedAgentService<ManagedAgentService>(),
                 appGenerateService:

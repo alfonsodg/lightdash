@@ -144,8 +144,8 @@ const composerEcharts = async (vizConfig: ComposerStoredChartVizConfig) =>
     );
 
 const statusRevenueRows = [
-    { status: 'done', revenue: 10 },
-    { status: 'open', revenue: 20 },
+    { composer_result_status: 'done', composer_result_revenue: 10 },
+    { composer_result_status: 'open', composer_result_revenue: 20 },
 ];
 
 describe('getComposerSlackEchartsConfig', () => {
@@ -161,13 +161,13 @@ describe('getComposerSlackEchartsConfig', () => {
             await runQueryEcharts(
                 vizConfig,
                 {
-                    dimensions: ['status'],
-                    metrics: ['revenue'],
+                    dimensions: ['composer_result_status'],
+                    metrics: ['composer_result_revenue'],
                 },
                 {
                     defaultVizType: 'bar',
-                    xAxisDimension: 'status',
-                    yAxisMetrics: ['revenue'],
+                    xAxisDimension: 'composer_result_status',
+                    yAxisMetrics: ['composer_result_revenue'],
                     xAxisType: 'category',
                     stackBars: true,
                     xAxisLabel: 'Status',
@@ -189,13 +189,13 @@ describe('getComposerSlackEchartsConfig', () => {
             await runQueryEcharts(
                 vizConfig,
                 {
-                    dimensions: ['status'],
-                    metrics: ['revenue'],
+                    dimensions: ['composer_result_status'],
+                    metrics: ['composer_result_revenue'],
                 },
                 {
                     defaultVizType: 'horizontal',
-                    xAxisDimension: 'status',
-                    yAxisMetrics: ['revenue'],
+                    xAxisDimension: 'composer_result_status',
+                    yAxisMetrics: ['composer_result_revenue'],
                     xAxisType: 'category',
                 },
                 statusRevenueRows,
@@ -215,22 +215,28 @@ describe('getComposerSlackEchartsConfig', () => {
             await runQueryEcharts(
                 vizConfig,
                 {
-                    dimensions: ['orders_month', 'status'],
-                    metrics: ['revenue', 'order_count'],
+                    dimensions: [
+                        'composer_result_orders_month',
+                        'composer_result_status',
+                    ],
+                    metrics: [
+                        'composer_result_revenue',
+                        'composer_result_order_count',
+                    ],
                 },
                 {
                     defaultVizType: 'line',
-                    xAxisDimension: 'orders_month',
-                    yAxisMetrics: ['revenue'],
-                    groupBy: ['status'],
+                    xAxisDimension: 'composer_result_orders_month',
+                    yAxisMetrics: ['composer_result_revenue'],
+                    groupBy: ['composer_result_status'],
                     xAxisType: 'time',
-                    secondaryYAxisMetric: 'order_count',
+                    secondaryYAxisMetric: 'composer_result_order_count',
                 },
                 rows.map((row) => ({
-                    orders_month: row.orders_month,
-                    status: row.status,
-                    revenue: row.revenue,
-                    order_count: row.order_count,
+                    composer_result_orders_month: row.orders_month,
+                    composer_result_status: row.status,
+                    composer_result_revenue: row.revenue,
+                    composer_result_order_count: row.order_count,
                 })),
             ),
         );
@@ -247,19 +253,19 @@ describe('getComposerSlackEchartsConfig', () => {
             await runQueryEcharts(
                 vizConfig,
                 {
-                    dimensions: ['orders_month'],
-                    metrics: ['revenue'],
+                    dimensions: ['composer_result_orders_month'],
+                    metrics: ['composer_result_revenue'],
                 },
                 {
                     defaultVizType: 'line',
-                    xAxisDimension: 'orders_month',
-                    yAxisMetrics: ['revenue'],
+                    xAxisDimension: 'composer_result_orders_month',
+                    yAxisMetrics: ['composer_result_revenue'],
                     xAxisType: 'time',
                     lineType: 'area',
                 },
                 rows.map((row) => ({
-                    orders_month: row.orders_month,
-                    revenue: row.revenue,
+                    composer_result_orders_month: row.orders_month,
+                    composer_result_revenue: row.revenue,
                 })),
             ),
         );
@@ -278,13 +284,13 @@ describe('getComposerSlackEchartsConfig', () => {
             await runQueryEcharts(
                 vizConfig,
                 {
-                    dimensions: ['status'],
-                    metrics: ['revenue'],
+                    dimensions: ['composer_result_status'],
+                    metrics: ['composer_result_revenue'],
                 },
                 {
                     defaultVizType,
-                    xAxisDimension: 'status',
-                    yAxisMetrics: ['revenue'],
+                    xAxisDimension: 'composer_result_status',
+                    yAxisMetrics: ['composer_result_revenue'],
                     xAxisType: 'category',
                 },
                 statusRevenueRows,

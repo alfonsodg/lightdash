@@ -12,10 +12,10 @@ import {
 import SqlColumnSelect from '../dashboardFilters/FilterConfiguration/SqlColumnSelect';
 import { getUniqueSqlColumns } from '../dashboardFilters/FilterConfiguration/utils';
 import { useAddMenuBack } from './addMenuBack';
-import { useControlContractClasses } from './controlContractClasses';
 import { FieldPicker, PickerBack } from './ControlPickers';
 import { DropdownClass } from './DropdownClass';
-import { useControlsEditor } from './useControlsEditor';
+import { useRailContractClasses } from './railContractClasses';
+import { useControlsSidebar } from './useControlsSidebar';
 
 const NO_FIELDS: DashboardFilterableField[] = [];
 const NO_TILE_FIELDS: Record<string, DashboardFilterableField[]> = {};
@@ -23,9 +23,9 @@ const NO_TILE_FIELDS: Record<string, DashboardFilterableField[]> = {};
 // A filter with no field yet: the shipped field search, opened
 export const FieldsAndTiles: FC = () => {
     const { editingRule, addFirstField, addFirstSqlColumn, isViewer } =
-        useControlsEditor();
+        useControlsSidebar();
     const onBack = useAddMenuBack();
-    const contractClasses = useControlContractClasses();
+    const contractClasses = useRailContractClasses();
     const dashboardTiles = useDashboardSelector(selectDashboardTiles);
     const dashboardTabs = useDashboardSelector(selectDashboardTabs);
     const activeTabUuid = useDashboardSelector(selectActiveTabUuid);

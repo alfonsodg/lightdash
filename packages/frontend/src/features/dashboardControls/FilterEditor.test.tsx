@@ -18,23 +18,23 @@ import { DashboardStoreTestProvider } from '../../testing/DashboardStoreTestProv
 import { renderWithProviders as renderWithAppProviders } from '../../testing/testUtils';
 import { FilterBarPopoversProvider } from '../dashboardFilters/FilterRequirements/FilterBarPopoversProvider';
 import { useFilterBarPopovers } from '../dashboardFilters/FilterRequirements/useFilterBarPopovers';
-import { ControlContractClasses } from './controlContractClasses';
 import { EditorPopover } from './FilterEditor';
 import classes from './FilterEditor.module.css';
-import { type ControlsEditorContextValue } from './useControlsEditor';
+import { RailContractClasses } from './railContractClasses';
+import { type ControlsSidebarContextValue } from './useControlsSidebar';
 
-const mockEditor = vi.hoisted(() => ({
+const mockSidebar = vi.hoisted(() => ({
     current: {} as Record<string, unknown>,
 }));
 const mockDashboardContext = vi.hoisted(() => ({
     current: {} as Record<string, unknown>,
 }));
 
-vi.mock('./useControlsEditor', () => ({
-    useControlsEditor: vi.fn(() => mockEditor.current),
-    useControlsEditorSelector: (
+vi.mock('./useControlsSidebar', () => ({
+    useControlsSidebar: vi.fn(() => mockSidebar.current),
+    useControlsSidebarSelector: (
         selector: (value: Record<string, unknown>) => unknown,
-    ) => selector(mockEditor.current),
+    ) => selector(mockSidebar.current),
 }));
 
 vi.mock('../../providers/Dashboard/useDashboardContext', () => ({
@@ -139,8 +139,8 @@ const makeRule = (
     ...overrides,
 });
 
-const setEditor = (overrides: Partial<ControlsEditorContextValue>) => {
-    const value: ControlsEditorContextValue = {
+const setSidebar = (overrides: Partial<ControlsSidebarContextValue>) => {
+    const value: ControlsSidebarContextValue = {
         editing: { filterId: 'filter-1' },
         isViewer: false,
         canAddFilters: true,
@@ -148,7 +148,7 @@ const setEditor = (overrides: Partial<ControlsEditorContextValue>) => {
         isPlaceholder: false,
         editingRule: makeRule({}),
         editorFilters: { dimensions: [], metrics: [], tableCalculations: [] },
-        isEditorOpen: true,
+        isSidebarOpen: true,
         isMapping: false,
         canChooseTiles: true,
         startMapping: vi.fn(),
@@ -188,7 +188,7 @@ const setEditor = (overrides: Partial<ControlsEditorContextValue>) => {
         dismissLink: vi.fn(),
         ...overrides,
     };
-    mockEditor.current = value;
+    mockSidebar.current = value;
     return value;
 };
 
@@ -278,7 +278,7 @@ describe('EditorPopover', () => {
     const button = (name: string) => screen.getByRole('button', { name });
 
     it('draws nothing at its target the moment it closes, and arrives through its own CSS', () => {
-        setEditor({});
+        setSidebar({});
         const { rerender } = renderWithProviders(<Editor />);
         expect(editor()).toHaveClass(classes.dropdown);
         expect(screen.getByRole('dialog')).toBeInTheDocument();
@@ -293,11 +293,11 @@ describe('EditorPopover', () => {
     });
 
     it('hands the settings the tiles the filter is on, over every tab', () => {
-        setEditor({});
+        setSidebar({});
         const { rerender } = renderWithProviders(<Editor />);
         expect(appliesTo()).toBe('Applies to 2 tiles. Choose tiles');
 
-        setEditor({
+        setSidebar({
             editingRule: makeRule({ tileTargets: { a: false, b: REGION } }),
         });
         rerender(<Editor />);
@@ -308,7 +308,7 @@ describe('EditorPopover', () => {
             dashboardTiles: [tile('a', 't1'), tile('b', 't1'), tile('c', 't2')],
             dashboardTabs: [tab('t1', 0), tab('t2', 1)],
         };
-        setEditor({});
+        setSidebar({});
         rerender(<Editor />);
         expect(appliesTo()).toBe('Applies to 2 tiles. Choose tiles');
     });
@@ -325,7 +325,7 @@ describe('EditorPopover', () => {
                 } as DashboardTile,
             ],
         };
-        setEditor({
+        setSidebar({
             editingRule: makeRule({ tileTargets: { b: false } }),
         });
         renderWithProviders(<Editor />);
@@ -334,13 +334,13 @@ describe('EditorPopover', () => {
     });
 
     it('renders nothing while no filter is edited', () => {
-        setEditor({ editing: null, editingRule: null, isEditorOpen: false });
+        setSidebar({ editing: null, editingRule: null, isSidebarOpen: false });
         renderWithProviders(<Editor />);
         expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     });
 
     it('is a dialog named by the filter: no header, badge or X', () => {
-        setEditor({
+        setSidebar({
             isNew: false,
             editingRule: makeRule({ label: 'Order status' }),
         });
@@ -357,7 +357,7 @@ describe('EditorPopover', () => {
     });
 
     it('ends with Cancel and Apply, the only filled button', () => {
-        const { close, discard } = setEditor({ isNew: false });
+        const { close, discard } = setSidebar({ isNew: false });
         renderWithProviders(<Editor />);
 
         const apply = button('Apply');
@@ -374,7 +374,7 @@ describe('EditorPopover', () => {
     });
 
     it('opens a new filter on its field search alone, then the value view once a field is picked', () => {
-        setEditor({
+        setSidebar({
             isPlaceholder: true,
             editingRule: placeholder,
         });
@@ -388,7 +388,7 @@ describe('EditorPopover', () => {
         expect(screen.queryByRole('button', { name: 'Apply' })).toBeNull();
         expect(screen.queryByRole('button', { name: 'Cancel' })).toBeNull();
 
-        const { discard } = setEditor({
+        const { discard } = setSidebar({
             isPlaceholder: false,
             editingRule: makeRule({}),
         });
@@ -400,7 +400,7 @@ describe('EditorPopover', () => {
     });
 
     it('keeps the name of an existing control left with no field, Apply disabled', () => {
-        setEditor({
+        setSidebar({
             isNew: false,
             isPlaceholder: true,
             emptiedFieldLabel: 'Status',
@@ -419,7 +419,7 @@ describe('EditorPopover', () => {
 
     describe('Apply guards', () => {
         it('lets an editor apply a required filter with no value: viewers set it', () => {
-            setEditor({
+            setSidebar({
                 isNew: false,
                 editingRule: makeRule({
                     required: true,
@@ -432,7 +432,7 @@ describe('EditorPopover', () => {
         });
 
         it("disables a viewer's Apply on a required filter they cleared, with the shipped wording", async () => {
-            setEditor({
+            setSidebar({
                 isViewer: true,
                 isNew: false,
                 canChooseTiles: false,
@@ -445,7 +445,7 @@ describe('EditorPopover', () => {
                 await screen.findByText('Filter field and value required'),
             ).toBeInTheDocument();
 
-            setEditor({
+            setSidebar({
                 isViewer: true,
                 isNew: false,
                 canChooseTiles: false,
@@ -456,7 +456,7 @@ describe('EditorPopover', () => {
         });
 
         it('lets a viewer apply a required filter saved with no value they did not touch', () => {
-            setEditor({
+            setSidebar({
                 isViewer: true,
                 isNew: false,
                 canChooseTiles: false,
@@ -473,7 +473,7 @@ describe('EditorPopover', () => {
         it("disables a viewer's Apply on a required group only while no member has a value", () => {
             const a = makeRule({ id: 'filter-a', requiredGroupId: 'g' });
             const b = makeRule({ requiredGroupId: 'g', values: [] });
-            setEditor({
+            setSidebar({
                 isViewer: true,
                 canChooseTiles: false,
                 isNew: false,
@@ -483,7 +483,7 @@ describe('EditorPopover', () => {
             const { rerender } = renderWithProviders(<Editor />);
             expect(button('Apply')).toBeEnabled();
 
-            setEditor({
+            setSidebar({
                 isViewer: true,
                 canChooseTiles: false,
                 isNew: false,
@@ -502,7 +502,7 @@ describe('EditorPopover', () => {
                 disabled: true,
                 values: ['x'],
             });
-            setEditor({
+            setSidebar({
                 isViewer: true,
                 canChooseTiles: false,
                 isNew: false,
@@ -517,7 +517,7 @@ describe('EditorPopover', () => {
                 requiredGroupId: 'g',
                 required: true,
             });
-            setEditor({
+            setSidebar({
                 isViewer: true,
                 canChooseTiles: false,
                 isNew: false,
@@ -529,7 +529,7 @@ describe('EditorPopover', () => {
         });
 
         it('disables Apply on a filter that reaches no tile', async () => {
-            setEditor({
+            setSidebar({
                 isNew: false,
                 editingRule: makeRule({ tileTargets: { a: false, b: false } }),
             });
@@ -544,7 +544,7 @@ describe('EditorPopover', () => {
         });
 
         it("never blocks a viewer's own filter", () => {
-            setEditor({
+            setSidebar({
                 isViewer: true,
                 isNew: false,
                 editingRule: makeRule({ tileTargets: { a: false, b: false } }),
@@ -556,7 +556,7 @@ describe('EditorPopover', () => {
 
     describe('a pill or Add with changes unapplied', () => {
         it('asks at the top: Discard or Apply, with the rest dimmed and inert', () => {
-            const { resolvePending, close, discard } = setEditor({
+            const { resolvePending, close, discard } = setSidebar({
                 isNew: false,
                 isAsking: true,
             });
@@ -590,7 +590,7 @@ describe('EditorPopover', () => {
         });
 
         it('focuses Discard when Apply cannot answer', () => {
-            setEditor({
+            setSidebar({
                 isNew: false,
                 isAsking: true,
                 editingRule: makeRule({ tileTargets: { a: false, b: false } }),
@@ -600,7 +600,7 @@ describe('EditorPopover', () => {
         });
 
         it('has no prompt and a live footer otherwise', () => {
-            setEditor({ isNew: false });
+            setSidebar({ isNew: false });
             renderWithProviders(<Editor />);
             expect(screen.queryByRole('status')).not.toBeInTheDocument();
             expect(button('Cancel').closest('[inert]')).toBeNull();
@@ -608,7 +608,7 @@ describe('EditorPopover', () => {
         });
 
         it('cannot Apply from the prompt what Apply could not', () => {
-            setEditor({
+            setSidebar({
                 isNew: false,
                 isAsking: true,
                 editingRule: makeRule({ tileTargets: { a: false, b: false } }),
@@ -622,7 +622,7 @@ describe('EditorPopover', () => {
     });
 
     it('names the open filter after its field while it has no label', () => {
-        setEditor({});
+        setSidebar({});
         renderWithProviders(<Editor />);
 
         expect(
@@ -636,7 +636,7 @@ describe('EditorPopover', () => {
     });
 
     it('names a filter whose field is gone "Filter name", with a text value', () => {
-        setEditor({
+        setSidebar({
             editingRule: makeRule({
                 target: { fieldId: 'orders_gone', tableName: 'orders' },
             }),
@@ -651,7 +651,7 @@ describe('EditorPopover', () => {
     });
 
     it('uses the type a SQL column filter carries', () => {
-        setEditor({
+        setSidebar({
             editingRule: makeRule({
                 target: {
                     fieldId: 'ordered_at',
@@ -673,7 +673,7 @@ describe('EditorPopover', () => {
         );
 
         it('closes the editor, then opens the filter rules of the bar', () => {
-            const { close } = setEditor({ isNew: false });
+            const { close } = setSidebar({ isNew: false });
             renderWithProviders(
                 <FilterBarPopoversProvider>
                     <Editor />
@@ -687,7 +687,7 @@ describe('EditorPopover', () => {
         });
 
         it('offers no way to the filter rules where the bar cannot be reached', () => {
-            setEditor({ isNew: false });
+            setSidebar({ isNew: false });
             renderWithProviders(<Editor />);
             fireEvent.click(button('Settings'));
             expect(
@@ -695,8 +695,8 @@ describe('EditorPopover', () => {
             ).not.toBeInTheDocument();
         });
 
-        it('writes the other filters Required changes through the editor', () => {
-            const { updateOtherFilters } = setEditor({ isNew: false });
+        it('writes the other filters Required changes through the sidebar', () => {
+            const { updateOtherFilters } = setSidebar({ isNew: false });
             renderWithProviders(<Editor />);
             fireEvent.click(button('Settings'));
             fireEvent.click(button('change others'));
@@ -727,7 +727,7 @@ describe('EditorPopover', () => {
         });
 
         it('is named by its metric and hands it to its settings', () => {
-            setEditor({ editingRule: metricRule });
+            setSidebar({ editingRule: metricRule });
             renderWithProviders(<Editor />);
 
             expect(
@@ -743,7 +743,7 @@ describe('EditorPopover', () => {
     });
 
     it('names a SQL column filter by its column, with settings with no field', () => {
-        setEditor({
+        setSidebar({
             editingRule: makeRule({
                 target: {
                     fieldId: 'country',
@@ -762,7 +762,7 @@ describe('EditorPopover', () => {
     });
 
     it('moves focus to the field search when a new filter opens', async () => {
-        setEditor({
+        setSidebar({
             isPlaceholder: true,
             editingRule: makeRule({ target: { fieldId: '', tableName: '' } }),
         });
@@ -774,7 +774,7 @@ describe('EditorPopover', () => {
     });
 
     it('keeps focus inside while it is open: Tab from Apply goes around', async () => {
-        setEditor({ isNew: false });
+        setSidebar({ isNew: false });
         renderWithProviders(<Editor />);
         act(() => button('Apply').focus());
         await userEvent.tab();
@@ -785,7 +785,7 @@ describe('EditorPopover', () => {
     });
 
     it('stays open on Enter with no label', () => {
-        const { close } = setEditor({});
+        const { close } = setSidebar({});
         renderWithProviders(<Editor />);
 
         fireEvent.keyDown(nameInput(), {
@@ -798,50 +798,46 @@ describe('EditorPopover', () => {
         const own = makeRule({ id: 'own', label: undefined });
 
         it('carries the classes an embed gives the editor and its lists', () => {
-            setEditor({
+            setSidebar({
                 isViewer: true,
                 editing: { filterId: 'own' },
                 editingRule: own,
             });
             renderWithProviders(
-                <ControlContractClasses.Provider
+                <RailContractClasses.Provider
                     value={{
-                        editor: 'ld-dashboard-control-editor',
+                        rail: 'ld-dashboard-filter-rail',
                         addFilterDropdown: 'add-list',
                         filterDropdown: 'ld-dashboard-filter-dropdown',
                         parameter: 'ld-dashboard-parameter',
                         parameterDropdown: 'ld-dashboard-parameter-dropdown',
-                        dateZoom: 'ld-dashboard-date-zoom',
-                        dateZoomDropdown: 'ld-dashboard-date-zoom-dropdown',
                     }}
                 >
                     <Editor />
-                </ControlContractClasses.Provider>,
+                </RailContractClasses.Provider>,
             );
-            expect(editor()).toHaveClass('ld-dashboard-control-editor');
+            expect(editor()).toHaveClass('ld-dashboard-filter-rail');
             expect(editor()).toHaveClass('ld-dashboard-filter-dropdown');
         });
 
         it("carries the embed's list class on the operator menu", async () => {
-            setEditor({
+            setSidebar({
                 isViewer: true,
                 editing: { filterId: 'own' },
                 editingRule: own,
             });
             renderWithProviders(
-                <ControlContractClasses.Provider
+                <RailContractClasses.Provider
                     value={{
-                        editor: 'ld-dashboard-control-editor',
+                        rail: 'ld-dashboard-filter-rail',
                         addFilterDropdown: 'add-list',
                         filterDropdown: 'ld-dashboard-filter-dropdown',
                         parameter: 'ld-dashboard-parameter',
                         parameterDropdown: 'ld-dashboard-parameter-dropdown',
-                        dateZoom: 'ld-dashboard-date-zoom',
-                        dateZoomDropdown: 'ld-dashboard-date-zoom-dropdown',
                     }}
                 >
                     <Editor />
-                </ControlContractClasses.Provider>,
+                </RailContractClasses.Provider>,
             );
             await userEvent.click(
                 screen.getByRole('button', { name: /^Operator:/ }),
@@ -852,7 +848,7 @@ describe('EditorPopover', () => {
         });
 
         it('edits their own filter in the same editor, with Cancel and Apply', () => {
-            const { close, discard } = setEditor({
+            const { close, discard } = setSidebar({
                 isViewer: true,
                 isNew: false,
                 editing: { filterId: 'own' },
@@ -866,7 +862,7 @@ describe('EditorPopover', () => {
         });
 
         it('shows the name as text they cannot edit', () => {
-            setEditor({
+            setSidebar({
                 isViewer: true,
                 isNew: false,
                 editing: { filterId: 'own' },
@@ -886,7 +882,7 @@ describe('EditorPopover', () => {
                 ...mockDashboardContext.current,
                 dashboard: { filters: filters([saved]) },
             };
-            const { updateFilter, close } = setEditor({
+            const { updateFilter, close } = setSidebar({
                 isViewer: true,
                 isNew: false,
                 canChooseTiles: false,
@@ -901,7 +897,7 @@ describe('EditorPopover', () => {
         });
 
         it('creates a new filter of theirs with Apply', () => {
-            setEditor({
+            setSidebar({
                 isViewer: true,
                 isNew: true,
                 editing: { filterId: 'own' },

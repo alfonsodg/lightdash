@@ -6,38 +6,6 @@ import {
 import dashboardAsCodeSchema from './json/dashboard-as-code-1.0.json';
 
 describe('generateDashboardAsCodeSchema', () => {
-    test('accepts the optional legacy ownership flag on saved chart tiles', () => {
-        const ajv = new Ajv({ strict: false, validateFormats: false });
-        const validate = ajv.compile(dashboardAsCodeSchema);
-        const validateChartTile = (legacyProperties: Record<string, unknown>) =>
-            validate({
-                name: 'Dashboard',
-                slug: 'dashboard',
-                spaceSlug: 'space',
-                version: 1,
-                tabs: [],
-                tiles: [
-                    {
-                        type: 'saved_chart',
-                        x: 0,
-                        y: 0,
-                        w: 12,
-                        h: 6,
-                        properties: {
-                            chartSlug: 'orders',
-                            ...legacyProperties,
-                        },
-                    },
-                ],
-            });
-
-        expect(validateChartTile({})).toBe(true);
-        expect(validateChartTile({ belongsToDashboard: true })).toBe(true);
-        expect(validateChartTile({ belongsToDashboard: false })).toBe(true);
-        expect(validateChartTile({ belongsToDashboard: 'true' })).toBe(false);
-        expect(validateChartTile({ unknownProperty: true })).toBe(false);
-    });
-
     test('section uploads accept portable and name-derived slugs with complete object schemas', () => {
         const ajv = new Ajv({ strict: false, validateFormats: false });
         const validate = ajv.compile(dashboardAsCodeSchema);
@@ -93,53 +61,6 @@ describe('generateDashboardAsCodeSchema', () => {
                         tileTargets: {},
                     },
                 },
-            }),
-        ).toBe(false);
-    });
-
-    test('date zooms take optional slugs beside their required uuids', () => {
-        const ajv = new Ajv({ strict: false, validateFormats: false });
-        const validate = ajv.compile(dashboardAsCodeSchema);
-        const withZoom = (dateZoomConfig: unknown) =>
-            validate({
-                name: 'Dashboard',
-                slug: 'dashboard',
-                spaceSlug: 'space',
-                version: 1,
-                tiles: [],
-                tabs: [],
-                config: { isDateZoomDisabled: false, dateZoomConfig },
-            });
-        const target = { fieldId: 'orders_date', tableName: 'orders' };
-        const zoom = { name: 'Week', granularity: 'WEEK' };
-        expect(
-            withZoom({
-                controls: [{ uuid: 'week', slug: 'week', ...zoom }],
-                tileTargets: {
-                    orders: {
-                        controlUuid: 'week',
-                        controlSlug: 'week',
-                        ...target,
-                    },
-                },
-            }),
-        ).toBe(true);
-        expect(
-            withZoom({
-                controls: [{ uuid: 'week', ...zoom }],
-                tileTargets: { orders: { controlUuid: 'week', ...target } },
-            }),
-        ).toBe(true);
-        expect(
-            withZoom({
-                controls: [{ slug: 'week', ...zoom }],
-                tileTargets: {},
-            }),
-        ).toBe(false);
-        expect(
-            withZoom({
-                controls: [{ uuid: 'week', ...zoom }],
-                tileTargets: { orders: { controlSlug: 'week', ...target } },
             }),
         ).toBe(false);
     });

@@ -3,11 +3,11 @@ import {
     type ToolEditDbtProjectOutput,
 } from '@lightdash/common';
 import {
-    Anchor,
     Box,
     Button,
     getDefaultZIndex,
     Group,
+    Menu,
     Paper,
     Stack,
     Text,
@@ -16,13 +16,16 @@ import {
 import {
     IconAlertTriangle,
     IconCheck,
+    IconChevronDown,
+    IconEye,
+    IconFileDiff,
     IconGitMerge,
     IconGitPullRequest,
     IconGitPullRequestClosed,
     IconSettings,
 } from '@tabler/icons-react';
 import confetti from 'canvas-confetti';
-import { useContext, useEffect, useRef, useState, type FC } from 'react';
+import { useEffect, useRef, useState, type FC } from 'react';
 import { Link } from 'react-router';
 import MantineIcon from '../../../../../../components/common/MantineIcon';
 import { useClosePullRequest } from '../../../hooks/useClosePullRequest';
@@ -34,7 +37,6 @@ import {
 import { usePullRequestCiChecks } from '../../../hooks/usePullRequestCiChecks';
 import { POST_MERGE_MIGRATION_PROMPT } from '../../../postMergeMigrationPrompt';
 import styles from './AiEditDbtProjectToolCall.module.css';
-import { DbtTurnSummaryCard } from './DbtTurnSummaryCard';
 import { isMergeable } from './pullRequestActions';
 import {
     INSTALL_ACTIONS,
@@ -42,9 +44,7 @@ import {
     isBitbucketPullRequest,
 } from './pullRequestCardUtils';
 import { PullRequestCiChecks } from './PullRequestCiChecks';
-import { PullRequestViewMenu } from './PullRequestViewMenu';
-import { QuietCardsContext } from './quietCards';
-import { WritebackProgressCard } from './WritebackProgressCard';
+import { WritebackDiffModal } from './WritebackDiffModal';
 
 type Props = {
     metadata: ToolEditDbtProjectOutput['metadata'];
@@ -57,11 +57,6 @@ type Props = {
      */
     agentUuid?: string;
     threadUuid?: string;
-    /** When the change was asked for, so a running one can say how long it has been. */
-    startedAt?: string;
-    isLatest?: boolean;
-    note?: string | null;
-    options?: string[];
 };
 
 // ts-unused-exports:disable-next-line
@@ -83,6 +78,84 @@ export const InstallAppButton: FC<{
     </Group>
 );
 
+/**
+ * The "View" half of the card's action group: a single dropdown that opens the
+ * Lightdash preview, the pull request on its host, or the diff viewer. The
+ * preview entry is omitted when there's no preview (non-GitHub run, failed
+ * preview, or a setup PR). Owns the diff modal it launches.
+ */
+// ts-unused-exports:disable-next-line
+export const PullRequestViewMenu: FC<{
+    projectUuid: string;
+    prUrl: string;
+    previewUrl: string | null;
+    commitSha: string | null;
+}> = ({ projectUuid, prUrl, previewUrl, commitSha }) => {
+    const [diffOpened, setDiffOpened] = useState(false);
+
+    return (
+        <>
+            <Menu position="bottom-start">
+                <Menu.Target>
+                    <Button
+                        variant="default"
+                        size="compact-xs"
+                        leftSection={<MantineIcon icon={IconEye} size={14} />}
+                        rightSection={
+                            <MantineIcon icon={IconChevronDown} size={14} />
+                        }
+                    >
+                        View
+                    </Button>
+                </Menu.Target>
+                <Menu.Dropdown>
+                    {previewUrl && (
+                        <Menu.Item
+                            component="a"
+                            href={previewUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            leftSection={
+                                <MantineIcon icon={IconEye} size={14} />
+                            }
+                        >
+                            Preview
+                        </Menu.Item>
+                    )}
+                    <Menu.Item
+                        component="a"
+                        href={prUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        leftSection={
+                            <MantineIcon icon={IconGitPullRequest} size={14} />
+                        }
+                    >
+                        Pull request
+                    </Menu.Item>
+                    {!isBitbucketPullRequest(prUrl) && (
+                        <Menu.Item
+                            leftSection={
+                                <MantineIcon icon={IconFileDiff} size={14} />
+                            }
+                            onClick={() => setDiffOpened(true)}
+                        >
+                            Diff
+                        </Menu.Item>
+                    )}
+                </Menu.Dropdown>
+            </Menu>
+            <WritebackDiffModal
+                projectUuid={projectUuid}
+                prUrl={prUrl}
+                commitSha={commitSha}
+                opened={diffOpened}
+                onClose={() => setDiffOpened(false)}
+            />
+        </>
+    );
+};
+
 // ts-unused-exports:disable-next-line
 export const PullRequestActionButtons: FC<{
     ciChecks: CiChecks | null;
@@ -91,7 +164,6 @@ export const PullRequestActionButtons: FC<{
     onMerge: () => void;
     onClose: () => void;
 }> = ({ ciChecks, isMerging, isClosing, onMerge, onClose }) => {
-    const quiet = useContext(QuietCardsContext);
     const [armed, setArmed] = useState<'merge' | 'close' | null>(null);
     const armTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
     const mergeButtonRef = useRef<HTMLButtonElement>(null);
@@ -194,35 +266,27 @@ export const PullRequestActionButtons: FC<{
         onClose();
     };
 
-    const mergeLabel = quiet ? 'Merge' : 'Merge PR';
     return (
         <Button.Group>
-            {quiet ? null : (
-                <Button
-                    variant="default"
-                    size="compact-xs"
-                    loading={isClosing}
-                    onBlur={disarm}
-                    leftSection={
-                        <MantineIcon
-                            icon={
-                                closeArmed
-                                    ? IconCheck
-                                    : IconGitPullRequestClosed
-                            }
-                            size={14}
-                        />
-                    }
-                    onClick={handleCloseClick}
-                >
-                    {closeArmed ? 'Confirm' : 'Close PR'}
-                </Button>
-            )}
+            <Button
+                variant="default"
+                size="compact-xs"
+                loading={isClosing}
+                onBlur={disarm}
+                leftSection={
+                    <MantineIcon
+                        icon={closeArmed ? IconCheck : IconGitPullRequestClosed}
+                        size={14}
+                    />
+                }
+                onClick={handleCloseClick}
+            >
+                {closeArmed ? 'Confirm' : 'Close PR'}
+            </Button>
             <Button
                 ref={mergeButtonRef}
                 color="green"
                 size="compact-xs"
-                className={styles.merge}
                 loading={isMerging}
                 disabled={!isMergeable(ciChecks)}
                 onBlur={disarm}
@@ -234,7 +298,7 @@ export const PullRequestActionButtons: FC<{
                 }
                 onClick={handleMergeClick}
             >
-                {mergeArmed ? 'Confirm' : mergeLabel}
+                {mergeArmed ? 'Confirm' : 'Merge PR'}
             </Button>
         </Button.Group>
     );
@@ -252,12 +316,7 @@ export const AiEditDbtProjectToolCall: FC<Props> = ({
     projectUuid,
     agentUuid,
     threadUuid,
-    startedAt,
-    isLatest = true,
-    note = null,
-    options = [],
 }) => {
-    const quiet = useContext(QuietCardsContext);
     // Hooks must run before the early returns below; the query is disabled until
     // there's a PR URL, so the error/no-PR branches don't fetch anything.
     const prUrl = metadata.status === 'success' ? metadata.prUrl : null;
@@ -455,11 +514,21 @@ export const AiEditDbtProjectToolCall: FC<Props> = ({
 
     if (metadata.status === 'pending') {
         return (
-            <WritebackProgressCard
-                projectUuid={projectUuid}
-                aiWritebackRunUuid={metadata.aiWritebackRunUuid}
-                startedAt={startedAt ?? null}
-            />
+            <Paper p="sm" radius="md">
+                <Group gap="xs" align="center" wrap="nowrap">
+                    <ThemeIcon
+                        variant="light"
+                        color="ldGray"
+                        radius="md"
+                        size="sm"
+                    >
+                        <MantineIcon icon={IconGitPullRequest} size={14} />
+                    </ThemeIcon>
+                    <Text size="xs" c="dimmed">
+                        Working on the change — this can take a few minutes.
+                    </Text>
+                </Group>
+            </Paper>
         );
     }
 
@@ -487,23 +556,6 @@ export const AiEditDbtProjectToolCall: FC<Props> = ({
                     </Text>
                 </Group>
             </Paper>
-        );
-    }
-
-    // In Studio the turn ends with its summary: what changed, whether it compiles, and what to do next.
-    if (quiet) {
-        return (
-            <DbtTurnSummaryCard
-                projectUuid={projectUuid}
-                prUrl={metadata.prUrl}
-                commitSha={metadata.commitSha ?? null}
-                previewUrl={isBitbucket ? null : (metadata.previewUrl ?? null)}
-                changedModels={metadata.changedModels ?? []}
-                ciChecks={ciChecks ?? null}
-                isLatestTurn={isLatest}
-                note={note}
-                options={options}
-            />
         );
     }
 
@@ -545,36 +597,24 @@ export const AiEditDbtProjectToolCall: FC<Props> = ({
                             size={16}
                             color="ldGray.7"
                         />
-                        <Stack gap={0} miw={0}>
-                            <Text size="xs" fw={500} className={styles.wordy}>
+                        <Stack gap={0}>
+                            <Text size="xs" fw={500}>
                                 {title}
                             </Text>
                             {summary && (
-                                <Group gap={6} wrap="nowrap" miw={0}>
-                                    <Anchor
-                                        href={resolvedPrUrl}
-                                        target="_blank"
-                                        rel="noopener noreferrer"
-                                        fz="xs"
-                                        c="dimmed"
-                                        truncate
-                                    >
+                                <Group gap={6} wrap="nowrap">
+                                    <Text size="xs" c="dimmed">
                                         {summary}
-                                    </Anchor>
+                                    </Text>
                                     {shortCommitSha && (
                                         <>
-                                            <Text
-                                                size="xs"
-                                                c="dimmed"
-                                                className={styles.commit}
-                                            >
+                                            <Text size="xs" c="dimmed">
                                                 ·
                                             </Text>
                                             <Text
                                                 size="xs"
                                                 c="dimmed"
                                                 ff="monospace"
-                                                className={styles.commit}
                                                 title={
                                                     metadata.commitSha ??
                                                     undefined
@@ -585,11 +625,7 @@ export const AiEditDbtProjectToolCall: FC<Props> = ({
                                         </>
                                     )}
                                     {hasDiffStat && (
-                                        <Group
-                                            gap={4}
-                                            wrap="nowrap"
-                                            flex="none"
-                                        >
+                                        <Group gap={4} wrap="nowrap">
                                             {additions !== null && (
                                                 <Text
                                                     size="xs"

@@ -9,7 +9,7 @@ const state = vi.hoisted(() => ({
 }));
 
 vi.mock('../../aiCopilot/hooks/useAiAgentsButtonVisibility', () => ({
-    useProjectAiAgentButtonVisibility: () => state.isAiVisible,
+    useAiAgentButtonVisibility: () => state.isAiVisible,
 }));
 
 vi.mock('../../aiCopilot/hooks/useIsCopilotEnabled', () => ({

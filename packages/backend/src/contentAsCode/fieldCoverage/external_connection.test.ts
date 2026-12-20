@@ -6,11 +6,7 @@ describeContentAsCodeSchemaContract({
     documentSchema: 'ExternalConnectionAsCode',
     skippedModelFields: [
         // Live API sources are configured in the app, not as code.
-        'aiHint',
         'apiSource',
-        // A live data source's freshness window and last purge.
-        'cachePurgedAt',
-        'cacheTtlSeconds',
         'createdAt',
         'createdByUserUuid',
         'externalConnectionUuid',
@@ -20,8 +16,6 @@ describeContentAsCodeSchemaContract({
         'liveSourceName',
         'organizationUuid',
         'projectUuid',
-        // Saved from the connection picker of a live API source.
-        'targetLabel',
         // Carried by the document as `authType`.
         'type',
         'updatedAt',

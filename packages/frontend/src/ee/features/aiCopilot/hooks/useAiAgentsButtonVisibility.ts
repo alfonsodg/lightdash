@@ -10,7 +10,10 @@ import { useProjectAiAgents } from './useProjectAiAgents';
  * This hook is used to determine if the ai agent button should be visible
  * @returns true if the ai agent button should be visible
  */
-export const useProjectAiAgentButtonVisibility = (projectUuid?: string) => {
+export const useAiAgentButtonVisibility = () => {
+    const activeProjectQuery = useActiveProject();
+    const projectUuid = activeProjectQuery.data ?? undefined;
+
     const appQuery = useApp();
     const aiOrganizationSettingsQuery = useAiOrganizationSettings();
     const agentsQuery = useProjectAiAgents({
@@ -68,11 +71,4 @@ export const useProjectAiAgentButtonVisibility = (projectUuid?: string) => {
     }
 
     return true;
-};
-
-export const useAiAgentButtonVisibility = () => {
-    const activeProjectQuery = useActiveProject();
-    return useProjectAiAgentButtonVisibility(
-        activeProjectQuery.data ?? undefined,
-    );
 };

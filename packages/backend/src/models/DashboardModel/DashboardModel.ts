@@ -5,7 +5,6 @@ import {
     ContentType,
     CreateDashboard,
     CreateDashboardChartTile,
-    CreateDashboardComposerChartTile,
     CreateDashboardDataAppTile,
     CreateDashboardHeadingTile,
     CreateDashboardLoomTile,
@@ -56,10 +55,6 @@ import { Knex } from 'knex';
 import { validate as isValidUuid, v4 as uuidv4 } from 'uuid';
 import { AppsTableName } from '../../database/entities/apps';
 import {
-    ComposerChartsTableName,
-    DashboardTileComposerChartsTableName,
-} from '../../database/entities/composerCharts';
-import {
     DashboardsTableName,
     DashboardTable,
     DashboardTabsTableName,
@@ -109,15 +104,6 @@ import {
 } from '../../utils/SlugUtils';
 import { ContentVerificationModel } from '../ContentVerificationModel';
 import { type OnContentVersionCreated } from '../OnContentVersionCreated';
-import {
-    insertComposerChartTiles,
-    onComposerChartTile,
-    onNonDeletedComposerChart,
-    restoreDashboardComposerCharts,
-    softDeleteDashboardComposerCharts,
-    toComposerChartTile,
-} from './composerChartTiles';
-import { leftJoinLatestDashboardVersion } from './latestDashboardVersion';
 import Transaction = Knex.Transaction;
 import { dismissOpenContentDrafts } from '../ContentDraftModel';
 import { cancelPendingContentReviewRequests } from '../ContentReviewRequestModel';
@@ -377,7 +363,6 @@ export class DashboardModel {
             | (CreateDashboardSqlChartTile & { uuid: string })
             | (CreateDashboardHeadingTile & { uuid: string })
             | (CreateDashboardDataAppTile & { uuid: string })
-            | (CreateDashboardComposerChartTile & { uuid: string })
         > = version.tiles.map((tile) => ({
             ...tile,
             uuid: tile.uuid || uuidv4(),
@@ -521,13 +506,6 @@ export class DashboardModel {
             );
         }
 
-        await insertComposerChartTiles(
-            trx,
-            dashboardId,
-            versionId.dashboard_version_id,
-            tilesWithUuids,
-        );
-
         const tileUuids = tilesWithUuids.map((tile) => tile.uuid);
 
         // Local pick keeps the stored key order of tileTargets
@@ -604,7 +582,11 @@ export class DashboardModel {
             .with(cteTableName, (queryBuilder) => {
                 void queryBuilder
                     .table(DashboardsTableName)
-                    .modify(leftJoinLatestDashboardVersion)
+                    .leftJoin(
+                        DashboardVersionsTableName,
+                        `${DashboardsTableName}.dashboard_id`,
+                        `${DashboardVersionsTableName}.dashboard_id`,
+                    )
                     .leftJoin(
                         SpaceTableName,
                         `${DashboardsTableName}.space_id`,
@@ -1366,7 +1348,6 @@ export class DashboardModel {
                     app_uuid: string | null;
                     app_slug: string | null;
                     data_app_deleted_at: Date | null;
-                    composer_chart_uuid: string | null;
                 }[]
             >(
                 `${DashboardTilesTableName}.x_offset`,
@@ -1380,15 +1361,13 @@ export class DashboardModel {
                 database.raw(
                     ` COALESCE(
                         ${SavedChartsTableName}.name,
-                        ${SavedSqlTableName}.name,
-                        ${ComposerChartsTableName}.name
+                        ${SavedSqlTableName}.name
                     ) AS name`,
                 ),
                 database.raw(
                     ` COALESCE(
                         ${SavedChartsTableName}.slug,
-                        ${SavedSqlTableName}.slug,
-                        ${ComposerChartsTableName}.slug
+                        ${SavedSqlTableName}.slug
                     ) AS chart_slug`,
                 ),
                 `${SavedChartsTableName}.last_version_chart_kind`,
@@ -1402,8 +1381,7 @@ export class DashboardModel {
                         ${DashboardTileLoomsTableName}.title,
                         ${DashboardTileMarkdownsTableName}.title,
                         ${DashboardTileSqlChartTableName}.title,
-                        ${DashboardTileDataAppsTableName}.title,
-                        ${DashboardTileComposerChartsTableName}.title
+                        ${DashboardTileDataAppsTableName}.title
                     ) AS title`,
                 ),
                 database.raw(
@@ -1411,8 +1389,7 @@ export class DashboardModel {
                         ${DashboardTileLoomsTableName}.hide_title,
                         ${DashboardTileChartTableName}.hide_title,
                         ${DashboardTileSqlChartTableName}.hide_title,
-                        ${DashboardTileDataAppsTableName}.hide_title,
-                        ${DashboardTileComposerChartsTableName}.hide_title
+                        ${DashboardTileDataAppsTableName}.hide_title
                     ) AS hide_title`,
                 ),
                 `${DashboardTileLoomsTableName}.url`,
@@ -1421,7 +1398,6 @@ export class DashboardModel {
                 `${DashboardTileHeadingsTableName}.text`,
                 `${DashboardTileHeadingsTableName}.show_divider`,
                 `${DashboardTileDataAppsTableName}.app_uuid`,
-                `${DashboardTileComposerChartsTableName}.composer_chart_uuid`,
                 database.raw(`${AppsTableName}.slug AS app_slug`),
                 database.raw(
                     `${AppsTableName}.deleted_at AS data_app_deleted_at`,
@@ -1522,8 +1498,6 @@ export class DashboardModel {
                 `${DashboardTileDataAppsTableName}.app_uuid`,
                 `${AppsTableName}.app_id`,
             )
-            .leftJoin(DashboardTileComposerChartsTableName, onComposerChartTile)
-            .leftJoin(ComposerChartsTableName, onNonDeletedComposerChart)
             .where(
                 `${DashboardTilesTableName}.dashboard_version_id`,
                 dashboard.dashboard_version_id,
@@ -1615,7 +1589,6 @@ export class DashboardModel {
                     app_uuid,
                     app_slug,
                     data_app_deleted_at,
-                    composer_chart_uuid,
                 }) => {
                     const base: Omit<
                         DashboardDAO['tiles'][number],
@@ -1700,14 +1673,6 @@ export class DashboardModel {
                                         null,
                                 },
                             };
-                        case DashboardTileTypes.COMPOSER_CHART:
-                            return toComposerChartTile(base, {
-                                title,
-                                hide_title,
-                                composer_chart_uuid,
-                                name,
-                                chart_slug,
-                            });
                         default: {
                             return assertUnreachable(
                                 type,
@@ -1893,11 +1858,6 @@ export class DashboardModel {
                     'deleted_by_user_uuid',
                     deletedDashboard.deleted_by_user_uuid,
                 );
-            await restoreDashboardComposerCharts(
-                trx,
-                deletedDashboard.dashboard_uuid,
-                deletedDashboard.deleted_by_user_uuid,
-            );
         }
 
         const versionUuid = await DashboardModel.createVersion(
@@ -2226,17 +2186,6 @@ export class DashboardModel {
         );
     }
 
-    /** Holds the dashboard against new versions and deletion until the transaction ends. */
-    async lockForVersioning(
-        dashboardUuid: string,
-        trx: Knex.Transaction,
-    ): Promise<void> {
-        await trx(DashboardsTableName)
-            .select('dashboard_id')
-            .where('dashboard_uuid', dashboardUuid)
-            .forUpdate();
-    }
-
     async permanentDelete(dashboardUuid: string): Promise<DashboardDAO> {
         const dashboard = await this.getByIdOrSlug(dashboardUuid, {
             deleted: 'any',
@@ -2302,10 +2251,6 @@ export class DashboardModel {
             .where('dashboard_uuid', dashboardUuid)
             .whereNull('space_id')
             .whereNull('deleted_at');
-        await softDeleteDashboardComposerCharts(this.database, dashboardUuid, {
-            at: now,
-            userUuid,
-        });
         await this.dismissContentDrafts(
             dashboardUuid,
             await this.getDashboardScopedChartUuids(dashboardUuid),
@@ -2346,11 +2291,6 @@ export class DashboardModel {
                     'deleted_by_user_uuid',
                     dashboardRow.deleted_by_user_uuid,
                 );
-            await restoreDashboardComposerCharts(
-                this.database,
-                dashboardUuid,
-                dashboardRow.deleted_by_user_uuid,
-            );
         }
     }
 
@@ -2393,8 +2333,7 @@ export class DashboardModel {
             await this.database.transaction(async (trx) => doWork(trx));
         }
 
-        // In the caller's transaction, which may hold the dashboard locked
-        return this.getByIdOrSlug(dashboardUuid, undefined, tx);
+        return this.getByIdOrSlug(dashboardUuid);
     }
 
     /**
@@ -2960,7 +2899,6 @@ export class DashboardModel {
                     app_uuid: string | null;
                     app_slug: string | null;
                     data_app_deleted_at: Date | null;
-                    composer_chart_uuid: string | null;
                 }[]
             >(
                 `${DashboardTilesTableName}.x_offset`,
@@ -2974,15 +2912,13 @@ export class DashboardModel {
                 this.database.raw(
                     ` COALESCE(
                         ${SavedChartsTableName}.name,
-                        ${SavedSqlTableName}.name,
-                        ${ComposerChartsTableName}.name
+                        ${SavedSqlTableName}.name
                     ) AS name`,
                 ),
                 this.database.raw(
                     ` COALESCE(
                         ${SavedChartsTableName}.slug,
-                        ${SavedSqlTableName}.slug,
-                        ${ComposerChartsTableName}.slug
+                        ${SavedSqlTableName}.slug
                     ) AS chart_slug`,
                 ),
                 `${SavedChartsTableName}.last_version_chart_kind`,
@@ -2996,8 +2932,7 @@ export class DashboardModel {
                         ${DashboardTileLoomsTableName}.title,
                         ${DashboardTileMarkdownsTableName}.title,
                         ${DashboardTileSqlChartTableName}.title,
-                        ${DashboardTileDataAppsTableName}.title,
-                        ${DashboardTileComposerChartsTableName}.title
+                        ${DashboardTileDataAppsTableName}.title
                     ) AS title`,
                 ),
                 this.database.raw(
@@ -3005,8 +2940,7 @@ export class DashboardModel {
                         ${DashboardTileLoomsTableName}.hide_title,
                         ${DashboardTileChartTableName}.hide_title,
                         ${DashboardTileSqlChartTableName}.hide_title,
-                        ${DashboardTileDataAppsTableName}.hide_title,
-                        ${DashboardTileComposerChartsTableName}.hide_title
+                        ${DashboardTileDataAppsTableName}.hide_title
                     ) AS hide_title`,
                 ),
                 `${DashboardTileLoomsTableName}.url`,
@@ -3015,7 +2949,6 @@ export class DashboardModel {
                 `${DashboardTileHeadingsTableName}.text`,
                 `${DashboardTileHeadingsTableName}.show_divider`,
                 `${DashboardTileDataAppsTableName}.app_uuid`,
-                `${DashboardTileComposerChartsTableName}.composer_chart_uuid`,
                 this.database.raw(`${AppsTableName}.slug AS app_slug`),
                 this.database.raw(
                     `${AppsTableName}.deleted_at AS data_app_deleted_at`,
@@ -3108,8 +3041,6 @@ export class DashboardModel {
                 `${DashboardTileDataAppsTableName}.app_uuid`,
                 `${AppsTableName}.app_id`,
             )
-            .leftJoin(DashboardTileComposerChartsTableName, onComposerChartTile)
-            .leftJoin(ComposerChartsTableName, onNonDeletedComposerChart)
             .where(
                 `${DashboardTilesTableName}.dashboard_version_id`,
                 dashboard.dashboard_version_id,
@@ -3190,7 +3121,6 @@ export class DashboardModel {
                     app_uuid,
                     app_slug,
                     data_app_deleted_at,
-                    composer_chart_uuid,
                 }) => {
                     const base: Omit<
                         DashboardDAO['tiles'][number],
@@ -3275,14 +3205,6 @@ export class DashboardModel {
                                         null,
                                 },
                             };
-                        case DashboardTileTypes.COMPOSER_CHART:
-                            return toComposerChartTile(base, {
-                                title,
-                                hide_title,
-                                composer_chart_uuid,
-                                name,
-                                chart_slug,
-                            });
                         default: {
                             return assertUnreachable(
                                 type,

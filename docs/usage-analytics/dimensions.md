@@ -100,8 +100,8 @@ Dimension-only storage does not bypass the existing no-event-data state. The
 shared bucket contains separate files per organization; the connection never
 receives other organizations' files and does not rely on a SQL org filter.
 
-After deployment, background sync compiles the new fields in existing projects
-before updating managed sample dashboards.
+After deployment, click **Sync content** as an organization admin to compile the
+new fields in an existing project before updating managed sample dashboards.
 Re-running `POST /api/v1/org/analytics-project` also refreshes the models while
 preserving the project and saved content. New projects include them immediately.
 Existing authorization and deployment availability checks apply. No database migration or
@@ -152,12 +152,14 @@ dashboards include a `space_name` attribute.
 ## Local verification
 
 Start an isolated instance and configure its local MinIO usage-events settings
-as described in [local testing](local-testing.md). Set
-`USAGE_DIMENSIONS_SMOKE_PGPORT` to the Postgres port of that instance. The test uses a disposable schema in that instance's
+as described in [local testing](local-testing.md). Load its assigned environment
+before running the test. The test uses a disposable schema in that instance's
 Postgres and a dedicated MinIO bucket; it cleans up both.
 
 ```bash
-USAGE_DIMENSIONS_SMOKE_PGPORT=<instance-postgres-port> \
+export INSTANCE_ID=<your-instance>
+eval "$(./scripts/dev-ports.sh env)"
+USAGE_DIMENSIONS_SMOKE_PGPORT="$LD_PG_PORT" \
 USAGE_DIMENSIONS_SMOKE_ROWS=1000000 \
 pnpm exec dotenv -e .env.development.local -e .env.development -- \
   pnpm -F backend test src/analytics/eventStream/UsageDimensions.smoke.test.ts \

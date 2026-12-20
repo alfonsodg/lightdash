@@ -67,7 +67,7 @@ const AgentPage = () => {
     });
 
     const [isAgentSidebarCollapsed, setIsAgentSidebarCollapsed] =
-        useState(true);
+        useState(false);
 
     const { data: agent, isLoading: isLoadingAgent } = useAiAgent(
         projectUuid!,
@@ -136,19 +136,13 @@ const AgentPage = () => {
                 );
             } else {
                 const chartUuid = searchParams.get('chartUuid');
-                const sqlChartUuid = searchParams.get('sqlChartUuid');
                 const dashboardUuid = searchParams.get('dashboardUuid');
                 const dataAppUuid = searchParams.get('dataAppUuid');
                 const documentUuid = searchParams.get('documentUuid');
                 const pendingContext =
-                    chartUuid ||
-                    sqlChartUuid ||
-                    dashboardUuid ||
-                    dataAppUuid ||
-                    documentUuid
+                    chartUuid || dashboardUuid || dataAppUuid || documentUuid
                         ? {
                               chartUuid: chartUuid ?? undefined,
-                              sqlChartUuid: sqlChartUuid ?? undefined,
                               dashboardUuid: dashboardUuid ?? undefined,
                               dataAppUuid: dataAppUuid ?? undefined,
                               documentUuid: documentUuid ?? undefined,
@@ -241,15 +235,18 @@ const AgentPage = () => {
         ? `/projects/${projectUuid}/ai-agents/${agent.uuid}/edit`
         : undefined;
 
-    const newThreadHref = `/projects/${projectUuid}/ai-agents/${agent.uuid}/threads`;
-
     return (
         <AiAgentPageLayout
             isEmbed={isEmbed}
             setIsAgentSidebarCollapsed={setIsAgentSidebarCollapsed}
             isAgentSidebarCollapsed={isAgentSidebarCollapsed}
             SidebarHeader={
-                isEmbed ? undefined : <NewThreadButton to={newThreadHref} />
+                isEmbed ? undefined : (
+                    <NewThreadButton
+                        to={`/projects/${projectUuid}/ai-agents/${agent.uuid}/threads`}
+                        isCollapsed={isAgentSidebarCollapsed}
+                    />
+                )
             }
             Sidebar={
                 isEmbed ? undefined : (
@@ -257,6 +254,7 @@ const AgentPage = () => {
                         agent={agent}
                         projectUuid={projectUuid!}
                         threadUuid={threadUuid}
+                        isAgentSidebarCollapsed={isAgentSidebarCollapsed}
                     />
                 )
             }
@@ -286,11 +284,6 @@ const AgentPage = () => {
                         }
                         onMinimize={() => handleMinimize()}
                         settingsHref={agentSettingsHref}
-                        newThreadHref={
-                            isAgentSidebarCollapsed && threadUuid
-                                ? newThreadHref
-                                : undefined
-                        }
                     />
                 ) : undefined
             }

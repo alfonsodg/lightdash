@@ -15,30 +15,25 @@ import {
     Title,
 } from '@mantine/core';
 import {
-    IconClockHour4,
     IconDots,
     IconPencil,
     IconPlus,
     IconRefresh,
-    IconRefreshDot,
     IconReload,
     IconTrash,
 } from '@tabler/icons-react';
+import dayjs from 'dayjs';
 import { type FC, type KeyboardEvent, type MouseEvent } from 'react';
 import MantineIcon from '../../../components/common/MantineIcon';
-import { useResultsCacheStatus } from '../../../hooks/useProjectResultsCacheSettings';
 import { useExternalConnectionApiUsage } from '../../externalConnections/hooks/useExternalConnectionApiUsage';
 import { useExternalConnections } from '../../externalConnections/hooks/useExternalConnections';
 import {
     useLiveSourceFields,
     useRefreshLiveSourceFields,
 } from '../../externalConnections/hooks/useLiveSourceFields';
-import { formatChartCount } from '../../externalConnections/liveSources/liveSourceCatalog';
 import { LiveSourceIcon } from '../../externalConnections/liveSources/LiveSourceIcon';
 import { useLiveSourceActions } from './liveSourceActions';
 import {
-    formatFreshness,
-    getLiveSourceFreshness,
     toLiveSourceRow,
     toLiveSourceRows,
     type LiveSourceConnection,
@@ -98,19 +93,6 @@ const LiveSourceMenu: FC<{
                         Sign in again
                     </Menu.Item>
                 ) : null}
-                <Menu.Divider />
-                <Menu.Item
-                    leftSection={<MantineIcon icon={IconClockHour4} />}
-                    onClick={() => actions.cacheSettings(connection)}
-                >
-                    Cache settings
-                </Menu.Item>
-                <Menu.Item
-                    leftSection={<MantineIcon icon={IconRefreshDot} />}
-                    onClick={() => actions.purgeCache(connection)}
-                >
-                    Purge cache
-                </Menu.Item>
                 <Menu.Divider />
                 <Menu.Item
                     color="red"
@@ -210,9 +192,6 @@ export const LiveSourcesTable: FC<{
                     API calls
                 </span>
                 <span role="columnheader" className={classes.number}>
-                    Cache hits
-                </span>
-                <span role="columnheader" className={classes.number}>
                     Median latency
                 </span>
                 <span />
@@ -249,9 +228,6 @@ export const LiveSourcesTable: FC<{
                     <span role="cell" className={classes.number}>
                         {used.apiCalls}
                     </span>
-                    <span role="cell" className={classes.number}>
-                        {used.cacheHits}
-                    </span>
                     <Text
                         span
                         role="cell"
@@ -273,21 +249,15 @@ export const LiveSourcesTable: FC<{
     );
 };
 
-/** A label over a value, with an optional dimmed detail after it, such as (902ms). */
-const Stat: FC<{
-    label: string;
-    value: string;
-    detail?: string | null;
-    title?: string;
-}> = ({ label, value, detail, title }) => (
+const Stat: FC<{ label: string; value: string; title?: string }> = ({
+    label,
+    value,
+    title,
+}) => (
     <Box className={classes.stat}>
         <span className={classes.statLabel}>{label}</span>
-        <span
-            className={classes.statValue}
-            title={title ?? (detail ? `${value} (${detail})` : value)}
-        >
+        <span className={classes.statValue} title={title ?? value}>
             {value}
-            {detail && <span className={classes.statDetail}> ({detail})</span>}
         </span>
     </Box>
 );
@@ -296,31 +266,19 @@ const Stat: FC<{
 export const LiveSourceSummary: FC<{
     projectUuid: string;
     connection: LiveSourceConnection;
-    /** The labels of the source's explores, when it has several. */
-    exploreLabels?: string[];
-}> = ({ projectUuid, connection, exploreLabels = [] }) => {
+}> = ({ projectUuid, connection }) => {
     const { data: usage } = useExternalConnectionApiUsage(projectUuid);
     const { data: fields } = useLiveSourceFields({
         projectUuid,
         connectionUuid: connection.externalConnectionUuid,
     });
-    const { data: projectCache } = useResultsCacheStatus(projectUuid);
-    const isProjectCacheOff = projectCache?.enabled === false;
     const row = toLiveSourceRow(connection, usage);
-    const freshness = getLiveSourceFreshness(connection);
-    const cachingTitle =
-        freshness.seconds === 0
-            ? 'Every query calls the integration'
-            : `A result answers the same query for everyone for ${formatFreshness(freshness.seconds)}${freshness.isDefault ? ', the default' : ''}`;
     const inUse = fields?.fields.filter((field) => field.inUse).length;
+    const scannedAt = fields?.scannedAt ? dayjs(fields.scannedAt) : null;
     return (
         <Box className={classes.summary} aria-label="Live data source">
             <Stat label="Integration" value={row.integration} />
-            {exploreLabels.length > 1 ? (
-                <Stat label="Explores" value={exploreLabels.join(', ')} />
-            ) : (
-                <Stat label="Explore" value={fields?.exploreName ?? '—'} />
-            )}
+            <Stat label="Reads" value={row.target} />
             <Stat
                 label="Access"
                 value={
@@ -330,33 +288,17 @@ export const LiveSourceSummary: FC<{
                 }
             />
             <Stat
-                label="Used by"
-                value={fields ? formatChartCount(fields.usedByChartCount) : '—'}
+                label="Fields refreshed"
+                value={scannedAt ? scannedAt.fromNow() : 'Never'}
+                title={
+                    scannedAt ? scannedAt.format('YYYY-MM-DD HH:mm') : undefined
+                }
             />
             <Stat label="Data read" value={row.usage.dataRead} />
+            <Stat label="API calls" value={row.usage.apiCalls} />
             <Stat
-                label="API calls"
-                value={row.usage.apiCalls}
-                detail={row.usage.medianLatency}
-                title={
-                    row.usage.medianLatency
-                        ? `${row.usage.apiCalls} calls, median latency ${row.usage.medianLatency}`
-                        : undefined
-                }
-            />
-            <Stat
-                label="Caching"
-                value={
-                    isProjectCacheOff
-                        ? 'Not cached'
-                        : formatFreshness(freshness.seconds)
-                }
-                detail={isProjectCacheOff ? null : row.usage.cacheHitsLabel}
-                title={
-                    isProjectCacheOff
-                        ? 'Results caching is off for this project'
-                        : cachingTitle
-                }
+                label="Median latency"
+                value={row.usage.medianLatency ?? '—'}
             />
             <Stat
                 label="Fields in use"

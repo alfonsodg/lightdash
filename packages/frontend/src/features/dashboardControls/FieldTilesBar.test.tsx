@@ -27,7 +27,7 @@ import { renderWithProviders as renderWithAppProviders } from '../../testing/tes
 import { FieldTilesBar } from './FieldTilesBar';
 import { useFieldTileActions } from './useFieldTileActions';
 
-const mockEditor = vi.hoisted(() => ({
+const mockSidebar = vi.hoisted(() => ({
     current: {} as Record<string, unknown>,
 }));
 const mockDashboardContext = vi.hoisted(() => ({
@@ -37,24 +37,15 @@ const mockSqlColumnsByTile = vi.hoisted(() => ({
     current: {} as Record<string, { reference: string; type: string }[]>,
 }));
 
-vi.mock('./useControlsEditor', () => ({
-    useControlsEditor: () => mockEditor.current,
-    useControlsEditorSelector: (
+vi.mock('./useControlsSidebar', () => ({
+    useControlsSidebar: () => mockSidebar.current,
+    useControlsSidebarSelector: (
         selector: (value: Record<string, unknown>) => unknown,
-    ) => selector(mockEditor.current),
+    ) => selector(mockSidebar.current),
 }));
 vi.mock('../../providers/Dashboard/useDashboardContext', () => ({
     default: vi.fn((selector) => selector(mockDashboardContext.current)),
 }));
-const mockEmbedMode = vi.hoisted(() => ({
-    current: 'direct' as 'direct' | 'sdk',
-}));
-vi.mock('../../ee/providers/Embed/useEmbed', async (importOriginal) => {
-    const actual = await importOriginal<{ default: () => object }>();
-    return {
-        default: () => ({ ...actual.default(), mode: mockEmbedMode.current }),
-    };
-});
 vi.mock('./useSqlColumnsByTile', () => ({
     useSqlColumnsByTile: () => mockSqlColumnsByTile.current,
 }));
@@ -107,11 +98,11 @@ const setHoveredFieldId = vi.fn();
 const removeWaitingField = vi.fn();
 const removeLastField = vi.fn();
 
-const setEditor = (
+const setSidebar = (
     editingRule: DashboardFilterRule | null,
     overrides: Record<string, unknown> = {},
 ) => {
-    mockEditor.current = {
+    mockSidebar.current = {
         editingRule,
         isPlaceholder: false,
         isMapping: true,
@@ -220,7 +211,7 @@ describe('FieldTilesBar', () => {
 
     describe('when it shows', () => {
         it('is hidden while no field is clicked, even a hovered one', () => {
-            setEditor(rule('orders_status'), {
+            setSidebar(rule('orders_status'), {
                 highlightedFieldId: null,
                 hoveredFieldId: 'orders_status',
             });
@@ -230,52 +221,36 @@ describe('FieldTilesBar', () => {
         });
 
         it('is hidden outside mapping, with no control open, and for a placeholder', () => {
-            setEditor(rule('orders_status'), { isMapping: false });
+            setSidebar(rule('orders_status'), { isMapping: false });
             const { rerender } = renderWithProviders(<Dashboard />);
             expect(queryBar()).not.toBeInTheDocument();
 
-            setEditor(null);
+            setSidebar(null);
             rerender(<Dashboard />);
             expect(queryBar()).not.toBeInTheDocument();
 
-            setEditor(rule(''), { isPlaceholder: true });
+            setSidebar(rule(''), { isPlaceholder: true });
             rerender(<Dashboard />);
             expect(queryBar()).not.toBeInTheDocument();
         });
 
-        it('floats off the grid, with room after it, and leaves when the field is unclicked', () => {
-            setEditor(rule('orders_status'));
+        it('sits right after the tile grid and leaves when the field is unclicked', () => {
+            setSidebar(rule('orders_status'));
             const { rerender } = renderWithProviders(<Dashboard />);
 
             const grid = screen.getByTestId('grid');
-            // Room after the grid, so the bar never covers the last tile row
-            // (Mantine's test env draws the fixed bar in place, in its Affix)
-            expect(grid.nextElementSibling).toContainElement(bar());
-            expect(grid.nextElementSibling).not.toBe(bar().parentElement);
+            // After the grid, so it takes no space above the tiles
+            expect(grid.nextElementSibling).toBe(bar().parentElement);
             expect(grid.previousElementSibling).toBeNull();
-            expect(bar()).toHaveAttribute('data-dashboard-floating-bar');
 
-            setEditor(rule('orders_status'), { highlightedFieldId: null });
+            setSidebar(rule('orders_status'), { highlightedFieldId: null });
             rerender(<Dashboard />);
             expect(queryBar()).not.toBeInTheDocument();
             expect(grid.nextElementSibling).toBeNull();
         });
 
-        it('sits right after the tile grid in an SDK embed', () => {
-            mockEmbedMode.current = 'sdk';
-            try {
-                setEditor(rule('orders_status'));
-                renderWithProviders(<Dashboard />);
-                expect(screen.getByTestId('grid').nextElementSibling).toBe(
-                    bar().parentElement,
-                );
-            } finally {
-                mockEmbedMode.current = 'direct';
-            }
-        });
-
         it('is one field only: the clicked one', () => {
-            setEditor(rule('orders_status', { 'tile-1': REGION }), {
+            setSidebar(rule('orders_status', { 'tile-1': REGION }), {
                 highlightedFieldId: 'orders_region',
             });
             renderWithProviders(<Dashboard />);
@@ -287,7 +262,7 @@ describe('FieldTilesBar', () => {
 
     describe('its count and actions', () => {
         it('shows the field, its count, Filter and Clear, all without hover', () => {
-            setEditor(rule('orders_status', { 'tile-1': false }));
+            setSidebar(rule('orders_status', { 'tile-1': false }));
             renderWithProviders(<Dashboard />);
 
             expect(within(bar()).getByText('Status')).toBeInTheDocument();
@@ -301,7 +276,7 @@ describe('FieldTilesBar', () => {
         });
 
         it('says "tile" for one tile', () => {
-            setEditor(rule('orders_status', { 'tile-1': REGION }), {
+            setSidebar(rule('orders_status', { 'tile-1': REGION }), {
                 highlightedFieldId: 'orders_region',
             });
             renderWithProviders(<Dashboard />);
@@ -310,7 +285,7 @@ describe('FieldTilesBar', () => {
         });
 
         it('has no Undo, nor its divider, until there is something to undo', () => {
-            setEditor(rule('orders_status', { 'tile-1': false }));
+            setSidebar(rule('orders_status', { 'tile-1': false }));
             renderWithProviders(<Dashboard />);
 
             expect(queryUndo()).not.toBeInTheDocument();
@@ -318,7 +293,7 @@ describe('FieldTilesBar', () => {
         });
 
         it('offers Undo as a quiet icon at the end after an apply or a clear, and runs it', async () => {
-            setEditor(rule('orders_status', { 'tile-1': false }), {
+            setSidebar(rule('orders_status', { 'tile-1': false }), {
                 fieldUndo: {
                     kind: 'apply',
                     fieldId: 'orders_status',
@@ -342,7 +317,7 @@ describe('FieldTilesBar', () => {
         });
 
         it('fills Undo right after a field is added, as the one step to take', () => {
-            setEditor(rule('orders_status', { 'tile-1': REGION }), {
+            setSidebar(rule('orders_status', { 'tile-1': REGION }), {
                 highlightedFieldId: 'orders_region',
                 fieldUndo: {
                     kind: 'add',
@@ -365,7 +340,7 @@ describe('FieldTilesBar', () => {
         });
 
         it("fills Filter right after a tile card's pick, as the one step to take", () => {
-            setEditor(rule('orders_status', { 'tile-1': false }), {
+            setSidebar(rule('orders_status', { 'tile-1': false }), {
                 fieldUndo: {
                     kind: 'pick',
                     fieldId: 'orders_status',
@@ -387,7 +362,7 @@ describe('FieldTilesBar', () => {
         });
 
         it('switches Filter off, and keeps the bar, when every tile that has the field is filtered by it', () => {
-            setEditor(rule('orders_status'));
+            setSidebar(rule('orders_status'));
             renderWithProviders(<Dashboard />);
 
             expect(filterAllButton()).toHaveTextContent(/^Filter more$/);
@@ -408,7 +383,7 @@ describe('FieldTilesBar', () => {
                     'tile-3': [status],
                 },
             };
-            setEditor(
+            setSidebar(
                 rule('orders_status', { 'tile-1': REGION, 'tile-2': false }),
             );
             renderWithProviders(<Dashboard />);
@@ -427,7 +402,7 @@ describe('FieldTilesBar', () => {
         });
 
         it('says in a tooltip which fields Filter all tiles replaces', async () => {
-            setEditor(rule('orders_status', { 'tile-1': REGION }));
+            setSidebar(rule('orders_status', { 'tile-1': REGION }));
             renderWithProviders(<Dashboard />);
 
             await userEvent.hover(filterAllButton());
@@ -437,7 +412,7 @@ describe('FieldTilesBar', () => {
         });
 
         it("switches Clear off on the filter's only field, and says why", async () => {
-            setEditor(rule('orders_status'));
+            setSidebar(rule('orders_status'));
             renderWithProviders(<Dashboard />);
 
             // No count on a Clear that cannot act; its wrapper says why
@@ -450,7 +425,7 @@ describe('FieldTilesBar', () => {
         });
 
         it('clears a field from every tile while the filter has another', () => {
-            setEditor(rule('orders_status', { 'tile-1': REGION }), {
+            setSidebar(rule('orders_status', { 'tile-1': REGION }), {
                 highlightedFieldId: 'orders_region',
             });
             renderWithProviders(<Dashboard />);
@@ -469,7 +444,7 @@ describe('FieldTilesBar', () => {
         });
 
         it('has every action switched off for a field no tile offers', () => {
-            setEditor(rule('orders_status'), {
+            setSidebar(rule('orders_status'), {
                 highlightedFieldId: 'customers_city',
                 waitingFieldIds: ['customers_city'],
             });
@@ -519,14 +494,14 @@ describe('FieldTilesBar', () => {
         });
 
         it('counts over every tab and fills and clears the tab in view first', () => {
-            setEditor(
+            setSidebar(
                 rule('orders_status', { 'tile-1': REGION, 'tile-3': false }),
             );
             renderWithProviders(<TabbedDashboard />);
 
-            expect(
-                screen.getByTestId('grid-1').nextElementSibling,
-            ).toContainElement(bar());
+            expect(screen.getByTestId('grid-1').nextElementSibling).toBe(
+                bar().parentElement,
+            );
             // The total stays over every tab
             expect(countOf()).toHaveTextContent(/^1 of 3 tiles$/);
             expect(buttonTexts()).toEqual(['Filter 1 more', 'Clear 1']);
@@ -543,7 +518,7 @@ describe('FieldTilesBar', () => {
         });
 
         it('records for Undo only the tiles Filter changes, as its label counts', () => {
-            setEditor(rule('orders_status', { 'tile-2': false }));
+            setSidebar(rule('orders_status', { 'tile-2': false }));
             renderWithProviders(<TabbedDashboard />);
 
             expect(filterAllButton()).toHaveTextContent(/^Filter 1 more$/);
@@ -556,7 +531,7 @@ describe('FieldTilesBar', () => {
         });
 
         it('clears the tab in view only', () => {
-            setEditor(rule('orders_status', { 'tile-1': REGION }));
+            setSidebar(rule('orders_status', { 'tile-1': REGION }));
             renderWithProviders(<TabbedDashboard />);
 
             fireEvent.click(button('Clear 1'));
@@ -572,7 +547,7 @@ describe('FieldTilesBar', () => {
         });
 
         it('fills the other tabs once the tab in view is done', () => {
-            setEditor(rule('orders_status', { 'tile-3': false }));
+            setSidebar(rule('orders_status', { 'tile-3': false }));
             renderWithProviders(<TabbedDashboard />);
 
             expect(countOf()).toHaveTextContent(/^2 of 3 tiles$/);
@@ -589,7 +564,7 @@ describe('FieldTilesBar', () => {
         });
 
         it('clears the other tabs once the tab in view has none', () => {
-            setEditor(
+            setSidebar(
                 rule('orders_status', { 'tile-1': REGION, 'tile-2': false }),
             );
             renderWithProviders(<TabbedDashboard />);
@@ -612,14 +587,14 @@ describe('FieldTilesBar', () => {
         });
 
         it('switches Filter off, and keeps the bar, once every tab is done', () => {
-            setEditor(rule('orders_status'));
+            setSidebar(rule('orders_status'));
             renderWithProviders(<TabbedDashboard />);
 
             expect(filterAllButton()).toHaveTextContent(/^Filter more$/);
             expect(filterAllButton()).toBeDisabled();
         });
         it('slides in when a chip is selected, and not again on a tab switch', () => {
-            setEditor(rule('orders_status'));
+            setSidebar(rule('orders_status'));
             const { rerender } = renderWithProviders(<TabbedDashboard />);
             expect(bar()).toHaveAttribute('data-arrive');
 
@@ -628,22 +603,22 @@ describe('FieldTilesBar', () => {
                 activeTab: TAB_2,
             };
             rerender(<TabbedDashboard />);
-            expect(
-                screen.getByTestId('grid-2').nextElementSibling,
-            ).toContainElement(bar());
+            expect(screen.getByTestId('grid-2').nextElementSibling).toBe(
+                bar().parentElement,
+            );
             expect(bar()).not.toHaveAttribute('data-arrive');
 
             // Unselected and selected again: it arrives again
-            setEditor(rule('orders_status'), { highlightedFieldId: null });
+            setSidebar(rule('orders_status'), { highlightedFieldId: null });
             rerender(<TabbedDashboard />);
-            setEditor(rule('orders_status'));
+            setSidebar(rule('orders_status'));
             rerender(<TabbedDashboard />);
             expect(bar()).toHaveAttribute('data-arrive');
         });
 
         it('slides in again when another chip is selected straight away, after a tab switch too', () => {
             const regionRule = rule('orders_status', { 'tile-1': REGION });
-            setEditor(regionRule);
+            setSidebar(regionRule);
             const { rerender } = renderWithProviders(<TabbedDashboard />);
             mockDashboardContext.current = {
                 ...mockDashboardContext.current,
@@ -659,11 +634,11 @@ describe('FieldTilesBar', () => {
             rerender(<TabbedDashboard />);
             expect(bar()).not.toHaveAttribute('data-arrive');
 
-            setEditor(regionRule, { highlightedFieldId: 'orders_region' });
+            setSidebar(regionRule, { highlightedFieldId: 'orders_region' });
             rerender(<TabbedDashboard />);
             expect(bar('Region')).toHaveAttribute('data-arrive');
 
-            setEditor(regionRule);
+            setSidebar(regionRule);
             rerender(<TabbedDashboard />);
             expect(bar()).toHaveAttribute('data-arrive');
         });
@@ -687,7 +662,7 @@ describe('FieldTilesBar', () => {
                 tableName: 'mock_table',
                 isSqlColumn: true,
             };
-            setEditor(
+            setSidebar(
                 {
                     ...rule('country', { 'tile-1': column, 'tile-2': false }),
                     target: column,
@@ -728,7 +703,7 @@ describe('FieldTilesBar', () => {
                 ...mockDashboardContext.current,
                 filterableFieldsByTileUuid: {},
             };
-            setEditor(
+            setSidebar(
                 {
                     ...rule(REF, { 'tile-1': column, 'tile-2': false }),
                     target: column,
@@ -787,7 +762,7 @@ describe('FieldTilesBar', () => {
 
     describe('keyboard between the bar and its chip', () => {
         it('goes back to the selected chip on Shift+Tab from its first action', async () => {
-            setEditor(rule('orders_status', { 'tile-1': false }));
+            setSidebar(rule('orders_status', { 'tile-1': false }));
             renderWithProviders(
                 <Dashboard>
                     <button data-controls-chip="orders_status" aria-pressed>
@@ -807,11 +782,11 @@ describe('FieldTilesBar', () => {
 
     describe('focus after an action', () => {
         it('goes to the bar when the pressed button is switched off', async () => {
-            setEditor(rule('orders_status', { 'tile-1': false }));
+            setSidebar(rule('orders_status', { 'tile-1': false }));
             const { rerender } = renderWithProviders(<Dashboard />);
 
             await userEvent.click(filterAllButton());
-            setEditor(getAppliedRule());
+            setSidebar(getAppliedRule());
             rerender(<Dashboard />);
 
             expect(filterAllButton()).toBeDisabled();
@@ -819,9 +794,9 @@ describe('FieldTilesBar', () => {
         });
 
         it('is not taken while nothing was pressed', () => {
-            setEditor(rule('orders_status', { 'tile-1': false }));
+            setSidebar(rule('orders_status', { 'tile-1': false }));
             const { rerender } = renderWithProviders(<Dashboard />);
-            setEditor(rule('orders_status'));
+            setSidebar(rule('orders_status'));
             rerender(<Dashboard />);
 
             expect(bar()).not.toHaveFocus();
@@ -829,7 +804,7 @@ describe('FieldTilesBar', () => {
     });
 
     it('hands back the same actions while nothing they read has changed', () => {
-        setEditor(rule('orders_status'));
+        setSidebar(rule('orders_status'));
         const columns = {};
         const store = seedDashboardEditState(
             createDashboardTestStore(),
@@ -849,8 +824,8 @@ describe('FieldTilesBar', () => {
         expect(first).not.toBeNull();
 
         // A hover is no input of the actions
-        mockEditor.current = {
-            ...mockEditor.current,
+        mockSidebar.current = {
+            ...mockSidebar.current,
             hoveredFieldId: 'orders_status',
         };
         rerender();
@@ -858,7 +833,7 @@ describe('FieldTilesBar', () => {
     });
 
     it('never empties a field filter from a SQL column, which is not its field', () => {
-        setEditor(rule('orders_status'));
+        setSidebar(rule('orders_status'));
         const columns = {};
         const store = seedDashboardEditState(
             createDashboardTestStore(),
@@ -913,7 +888,7 @@ describe('FieldTilesBar', () => {
                     'tile-3': [joinedStatus],
                 },
             };
-            setEditor(rule('orders_status', { 'tile-2': false }));
+            setSidebar(rule('orders_status', { 'tile-2': false }));
         });
 
         it('is a chip per label, each counting and acting on its own tiles', () => {
@@ -941,7 +916,7 @@ describe('FieldTilesBar', () => {
 
         it('keeps its name and offers its tiles again once Clear took it off every tile', async () => {
             // The joined chip's tiles are both left out: its key is no chip now
-            setEditor(
+            setSidebar(
                 rule('orders_status', { 'tile-2': false, 'tile-3': false }),
                 { highlightedFieldId: JOINED_KEY },
             );
@@ -996,7 +971,7 @@ describe('FieldTilesBar', () => {
                 filterableFieldsByTileUuid: undefined,
             };
             // tile-2 is left out: a blind write would lose that
-            setEditor(
+            setSidebar(
                 rule('orders_status', { 'tile-1': REGION, 'tile-2': false }),
                 { highlightedFieldId: 'orders_region' },
             );

@@ -130,22 +130,6 @@ export const DEFAULT_UI_STRINGS = {
     'tileMenu.downloadData': 'Download data',
     'tileMenu.exportImage': 'Export image',
     'tileMenu.viewUnderlyingData': 'View underlying data',
-    'tileMenu.viewLineage': 'View lineage',
-    'tile.composerChart.notAvailable': 'This chart is not available here',
-    'tile.composerChart.lineageTitle': 'Lineage: {chart}',
-    'tile.composerChart.lineageRunFailed': 'The pipeline did not run',
-    'tile.composerChart.lineageSavedSql':
-        "Saved query, without this dashboard's filters and parameters",
-    'tile.error.couldNotLoad': 'This chart could not load',
-    'tile.error.showDetails': 'Show details',
-    'tile.filters.dashboardApplied.singular': 'Dashboard filter applied:',
-    'tile.filters.dashboardApplied.plural': 'Dashboard filters applied:',
-    'tile.filters.chart.singular': 'Chart filter:',
-    'tile.filters.chart.plural': 'Chart filters:',
-    'tile.filters.overriddenByDashboard': '(overridden by dashboard)',
-    'tile.filters.unknownField':
-        'Tried to reference field with unknown id: {fieldId}',
-    'tile.parameters.title': 'Parameters',
     'dateZoom.defaultZoom': 'Default zoom',
     'dateZoom.none': 'None',
     'dateZoom.viewModeTooltip':
@@ -169,8 +153,6 @@ export const DEFAULT_UI_STRINGS = {
     'filters.summary.filterPlural': 'filters',
     'filters.summary.parameterSingular': 'parameter',
     'filters.summary.parameterPlural': 'parameters',
-    'filters.summary.dateZoomSingular': 'date zoom',
-    'filters.summary.dateZoomPlural': 'date zooms',
     'parameters.is': 'is',
     'parameters.clear': 'Clear parameter',
     'parameters.source.chart': 'from chart',
@@ -321,8 +303,6 @@ export const DEFAULT_UI_STRINGS = {
     'filters.config.collapseTab': 'Collapse tab',
     'filters.config.noTilesInTab': 'No tiles in this tab',
     'filters.config.noFieldsMatchingType': 'No fields matching filter type',
-    'filters.config.tileFieldsGroup': 'Fields',
-    'filters.config.tileSqlColumnsGroup': 'SQL columns',
     'filters.config.fieldNotAvailableInChart':
         "The selected field '{field}' is not available in this chart",
     'filters.coverage.noMatchingCharts':
@@ -400,6 +380,38 @@ export const DEFAULT_UI_STRINGS = {
     'filters.unsavedFiltersTooltip': 'Filters you add are not saved',
     'filters.summary.hideFilters': 'Hide filters',
     'filters.summary.hide': 'Hide',
+    'filters.rail.newFilter': 'New filter',
+    'filters.rail.filterName': 'Filter name',
+    'filters.rail.removeFilter': 'Remove filter',
+    'filters.rail.onlyYouSeeFilter': 'Only you see this filter',
+    'filters.rail.collapse': 'Collapse',
+    'filters.rail.tileCount.singular': '{count} tile',
+    'filters.rail.tileCount.plural': '{count} tiles',
+    'filters.rail.countOf': '{applied} of {total}',
+    'filters.rail.tabFraction': '{applied}/{total}',
+    'filters.rail.searchFields': 'Search fields',
+    'filters.rail.noOtherField':
+        'No tile has another field this filter could use',
+    'filters.rail.sqlColumn': 'SQL column',
+    'filters.rail.thisFilter': 'this filter',
+    'filters.rail.tabCountTooltip.singular':
+        '{applied} of {total} tile on this tab is filtered by {subject}',
+    'filters.rail.tabCountTooltip.plural':
+        '{applied} of {total} tiles on this tab are filtered by {subject}',
+    'filters.rail.sectionCount.singular': '{count} filter',
+    'filters.rail.sectionCount.plural': '{count} filters',
+    'filters.rail.untitledSection': 'Untitled section',
+    'filters.rail.collapseSection': 'Collapse section {section}',
+    'filters.rail.expandSection': 'Expand section {section}',
+    'filters.rail.add': 'Add',
+    'filters.rail.discard': 'Discard',
+    'filters.rail.applyChangesFirst': 'Apply changes to {filter} first?',
+    'filters.rail.appliesTo': 'Applies to {tiles}',
+    'filters.rail.chooseTiles': 'Choose tiles',
+    'filters.rail.addField': 'Add a field',
+    'filters.rail.mappingFilters': 'filters',
+    'filters.rail.backToFilter': 'Back to filter',
+    'filters.rail.mappingUsing': 'using',
     'controls.newFilter': 'New filter',
     'controls.filterName': 'Filter name',
     'controls.removeFilter': 'Remove filter',
@@ -462,21 +474,6 @@ export const DEFAULT_UI_STRINGS = {
         "Set by {control} on {count} of this control's tiles",
     'controls.parameter.moveFrom': 'Move from {controls}?',
     'controls.parameter.nameList': '{list} and {name}',
-    'controls.dateZoom.appliesToNoTiles': 'Applies to no tiles',
-    'controls.dateZoom.clearedKeepsOwnGrain':
-        'If cleared, tiles keep their own grain.',
-    'controls.dateZoom.custom': 'Custom',
-    'controls.dateZoom.clearGrain': 'Clear grain',
-    'controls.summary.showControls': 'Show controls',
-    'controls.dateZoom.appliesToWord': 'applies to',
-    'controls.dateZoom.backToDateZoom': 'Back to date zoom',
-    'controls.dateZoom.dateField': 'Date field',
-    'controls.dateZoom.stopZooming': 'Stop zooming this tile',
-    'controls.dateZoom.usesParameter': 'Uses the date zoom parameter',
-    'controls.dateZoom.inZoom': 'In {zoom}',
-    'controls.dateZoom.noDateField': 'This tile has no date to zoom',
-    'controls.dateZoom.tilesLocked':
-        'Tiles are locked while a date zoom is edited',
     'filters.tileCard.locked': 'Tiles are locked while a filter is edited',
     'filters.tileCard.unreachable':
         'This tile has no field this filter can use',
@@ -493,9 +490,8 @@ export const DEFAULT_UI_STRINGS = {
     'filters.tileCard.thisTile': 'this tile',
     'filters.tileCard.selectName': '{filter} on {tile}',
     'filters.tileCard.filteredBy': 'Filtered by {field}',
-    'filters.tileCard.filteredByHeading': 'Filtered by',
-    // No longer rendered; shipped keys stay so host overrides keep typing
     'filters.tileCard.filteredVia': 'Filtered via {field}',
+    'filters.tileCard.filteredByHeading': 'Filtered by',
     'filters.tileCard.filteredViaHeading': 'Filtered via',
     'filters.tileCard.notFilteredLabel': 'Not filtered',
     'filters.tileCard.fieldNotOnTile':
@@ -574,7 +570,6 @@ export const DEFAULT_UI_STRINGS = {
     'aiAgent.artifact.pending.building': 'Building…',
     'aiAgent.stepFailure.title': 'Step failed',
     'aiAgent.stepFailure.openInSqlRunner': 'Open in SQL Runner',
-    'aiAgent.toolCall.sqlNotApproved': 'SQL not approved',
     'aiAgent.message.responseTiming': 'Response timing',
     'aiAgent.mcpApps.available.singular': '{count} app available to connect',
     'aiAgent.mcpApps.available.plural': '{count} apps available to connect',
@@ -622,39 +617,6 @@ export const DEFAULT_UI_STRINGS = {
     'aiAgent.composer.semanticNode.rows.singular': '{count} row',
     'aiAgent.composer.semanticNode.rows.plural': '{count} rows',
     'aiAgent.composer.node.rowsReachedLimit': '{rows} · reached limit',
-    'aiAgent.composer.mergeNode.setup': 'Merge setup',
-    'aiAgent.composer.mergeNode.summary': 'Joined on {key} · {rows}',
-    'aiAgent.composer.mergeNode.sources': 'Merged steps',
-    'aiAgent.composer.mergeNode.joinedOn': 'on',
-    'aiAgent.composer.mergeNode.joinType': 'Join type',
-    'aiAgent.composer.mergeNode.joinType.inner': 'Matches only',
-    'aiAgent.composer.mergeNode.joinType.left': 'From {source}',
-    'aiAgent.composer.mergeNode.joinType.full': 'All rows',
-    'aiAgent.composer.mergeNode.joinTypeHelp.inner':
-        'Only {key} values found in every source. Everything unmatched is dropped.',
-    'aiAgent.composer.mergeNode.joinTypeHelp.left':
-        'Only {key} values in {source}. Anything found solely in another source is dropped.',
-    'aiAgent.composer.mergeNode.joinTypeHelp.full':
-        'Every {key} from any source. Where a source has no match, its columns are blank.',
-    'aiAgent.composer.mergeNode.repeatsValues': 'Repeats values',
-    'aiAgent.composer.mergeNode.repeatsValuesHelp':
-        'Its values repeat on every {others} row with the same {key}.',
-    'aiAgent.composer.mergeNode.calculations': 'Calculations',
-    'aiAgent.composer.mergeNode.limit': 'Limit',
-    'aiAgent.composer.mergeNode.title': 'Merge',
-    'aiAgent.composer.mergeNode.stepCount': '{count} steps',
-    'aiAgent.composer.mergeNode.joinTypeName.inner': 'Inner join',
-    'aiAgent.composer.mergeNode.joinTypeName.left': 'Left join',
-    'aiAgent.composer.mergeNode.joinTypeName.full': 'Full join',
-    'aiAgent.composer.mergeNode.sentence': '{joinType} of {sources}',
-    'aiAgent.composer.mergeNode.sentence.left':
-        '{joinType} of {first} with {others}',
-    'aiAgent.composer.mergeNode.onKey': 'on {key}',
-    'aiAgent.composer.mergeNode.keepsAllRows': 'Keeps all its rows',
-    'aiAgent.composer.mergeNode.stepExplore': 'Queries {explore}',
-    'aiAgent.composer.mergeNode.stepKey': 'Joins on {fields}',
-    'aiAgent.composer.mergeNode.columnFrom': '{column} from {step}',
-    'aiAgent.composer.mergeNode.compileError': 'Could not compile this merge.',
     'aiAgent.thread.boundDashboard': 'Linked dashboard',
     'aiAgent.thread.boundDashboardUnavailable': 'Dashboard no longer available',
     'aiAgent.thread.boundChart': 'Linked chart',
@@ -664,9 +626,6 @@ export const DEFAULT_UI_STRINGS = {
     'explorer.backToChart': 'Back to Chart',
     'explorer.backToAi': 'Back to AI',
     'explorer.backToMetricsCatalog': 'Back to Metrics Catalog',
-    'explorer.loadingChart': 'Loading chart',
-    'explorer.loadingChartResults': 'Loading chart results',
-    'explorer.runningQuery': 'Running query',
 } as const satisfies Record<string, string>;
 
 export type UiStringKey = keyof typeof DEFAULT_UI_STRINGS;
@@ -675,11 +634,51 @@ export type SdkUiOverrides = Partial<Record<UiStringKey, string>>;
 
 export type UiStringResolver = (key: UiStringKey) => string;
 
-/** Prefer the override, then the English default. */
+const LEGACY_CONTROL_KEYS: Partial<Record<UiStringKey, UiStringKey>> = {
+    'controls.newFilter': 'filters.rail.newFilter',
+    'controls.filterName': 'filters.rail.filterName',
+    'controls.removeFilter': 'filters.rail.removeFilter',
+    'controls.onlyYouSeeFilter': 'filters.rail.onlyYouSeeFilter',
+    'controls.collapse': 'filters.rail.collapse',
+    'controls.tileCount.singular': 'filters.rail.tileCount.singular',
+    'controls.tileCount.plural': 'filters.rail.tileCount.plural',
+    'controls.countOf': 'filters.rail.countOf',
+    'controls.tabFraction': 'filters.rail.tabFraction',
+    'controls.searchFields': 'filters.rail.searchFields',
+    'controls.noOtherField': 'filters.rail.noOtherField',
+    'controls.sqlColumn': 'filters.rail.sqlColumn',
+    'controls.thisFilter': 'filters.rail.thisFilter',
+    'controls.tabCountTooltip.singular':
+        'filters.rail.tabCountTooltip.singular',
+    'controls.tabCountTooltip.plural': 'filters.rail.tabCountTooltip.plural',
+    'controls.sectionCount.singular': 'filters.rail.sectionCount.singular',
+    'controls.sectionCount.plural': 'filters.rail.sectionCount.plural',
+    'controls.untitledSection': 'filters.rail.untitledSection',
+    'controls.collapseSection': 'filters.rail.collapseSection',
+    'controls.expandSection': 'filters.rail.expandSection',
+    'controls.add': 'filters.rail.add',
+    'controls.discard': 'filters.rail.discard',
+    'controls.applyChangesFirst': 'filters.rail.applyChangesFirst',
+    'controls.appliesTo': 'filters.rail.appliesTo',
+    'controls.chooseTiles': 'filters.rail.chooseTiles',
+    'controls.addField': 'filters.rail.addField',
+    'controls.mappingFilters': 'filters.rail.mappingFilters',
+    'controls.backToFilter': 'filters.rail.backToFilter',
+    'controls.mappingUsing': 'filters.rail.mappingUsing',
+};
+
+/** Prefer the current override, then the equivalent shipped SDK key. */
 export const resolveUiString = (
     key: UiStringKey,
     override?: (key: UiStringKey) => string | undefined,
-): string => override?.(key) ?? DEFAULT_UI_STRINGS[key];
+): string => {
+    const legacyKey = LEGACY_CONTROL_KEYS[key];
+    return (
+        override?.(key) ??
+        (legacyKey === undefined ? undefined : override?.(legacyKey)) ??
+        DEFAULT_UI_STRINGS[key]
+    );
+};
 
 export const interpolateUiString = (
     template: string,

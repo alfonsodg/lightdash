@@ -7,7 +7,6 @@ import {
     shouldSelfRegisterHttpInstrumentation,
 } from './prometheus/otelHttpMetrics';
 import { dropIgnoredErrors } from './sentry/ignoredErrors';
-import { scrubProvisioningRequest } from './sentry/scrubProvisioningRequest';
 import { otelTracingEnabled } from './tracing/tracing';
 import { VERSION } from './version';
 
@@ -177,7 +176,7 @@ Sentry.init({
                     ]
                   : []),
           ],
-    beforeSend: (event) => dropIgnoredErrors(scrubProvisioningRequest(event)),
+    beforeSend: dropIgnoredErrors,
     ...(otelTracingEnabled()
         ? {}
         : {

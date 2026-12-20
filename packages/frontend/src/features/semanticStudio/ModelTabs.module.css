@@ -29,9 +29,6 @@
 .codeEditor {
     flex: 1;
     min-height: 0;
-    overflow: auto;
-    --diffs-font-size: 12px;
-    --diffs-line-height: 18px;
 }
 
 .changeControl {

@@ -5,17 +5,14 @@ import {
     generateOAuthRedirectPage,
     getErrorMessage,
     isManagedSignInError,
-    MOBILE_ORG_DISABLED_CODE,
     MOBILE_SIGN_IN_CODE_TOKEN_TYPE,
     OAuthIntrospectResponse,
     ParameterError,
     parseScopeString,
-    TOKEN_EXCHANGE_GRANT_TYPE,
     type OAuthUserInfoResponse,
 } from '@lightdash/common';
 import OAuth2Server from '@node-oauth/oauth2-server';
 import express, { type Router } from 'express';
-import { MobileOrgDisabledOAuthError } from '../auth/mobileAppAccess';
 import {
     oauthApiResource,
     oauthMcpResource,
@@ -28,15 +25,11 @@ import {
     unauthorisedInDemo,
 } from '../controllers/authentication';
 import Logger from '../logging/logger';
-import {
-    DEFAULT_OAUTH_CLIENT_ID,
-    isMobileOAuthClient,
-} from '../models/OAuth2Model';
+import { DEFAULT_OAUTH_CLIENT_ID } from '../models/OAuth2Model';
 import { MobileSignInOAuthError } from '../services/MobileSignInService/MobileSignInOAuthError';
 import { isClientIdMetadataDocumentUrl } from '../services/OAuthService/clientIdMetadataDocument';
 import { InvalidRedirectUriError } from '../services/OAuthService/InvalidRedirectUriError';
 import {
-    getTokenRequestSourceProject,
     MobileSignInGrantError,
     setTokenRequestClientIp,
 } from '../services/OAuthService/managedSignIn/microsoftTokenExchangeGrantType';
@@ -169,52 +162,6 @@ const sendMissingOrganizationResponse = async (
     return sendOAuthRedirectResponse(req, res, redirectUrl, message);
 };
 
-const refuseDisabledMobileOrg = async (
-    req: express.Request,
-    res: express.Response,
-    params: {
-        clientId: unknown;
-        redirectUri: unknown;
-        state: unknown;
-        organizationUuid: string;
-    },
-): Promise<boolean> => {
-    if (
-        typeof params.clientId !== 'string' ||
-        !(await getOAuthService(req).isMobileAppAccessDenied(
-            params.clientId,
-            params.organizationUuid,
-        ))
-    )
-        return false;
-    const redirectUrl = await getValidatedRedirectUrl(req, {
-        clientId: params.clientId,
-        redirectUri: params.redirectUri,
-    });
-    if (!redirectUrl) {
-        sendInvalidRedirectResponse(res);
-        return true;
-    }
-    redirectUrl.searchParams.set('error', 'access_denied');
-    redirectUrl.searchParams.set('error_description', MOBILE_ORG_DISABLED_CODE);
-    if (isMobileOAuthClient(redirectUrl.href)) {
-        redirectUrl.searchParams.set(
-            'organization_uuid',
-            params.organizationUuid,
-        );
-    }
-    if (typeof params.state === 'string' && params.state !== '') {
-        redirectUrl.searchParams.set('state', params.state);
-    }
-    await sendOAuthRedirectResponse(
-        req,
-        res,
-        redirectUrl,
-        'The mobile app is turned off for your organization. Redirecting you back to the app...',
-    );
-    return true;
-};
-
 // Get authorization - use OAuth2Server
 oauthRouter.get('/authorize', async (req, res, next) => {
     try {
@@ -250,16 +197,6 @@ oauthRouter.get('/authorize', async (req, res, next) => {
                 state,
             });
         }
-
-        if (
-            await refuseDisabledMobileOrg(req, res, {
-                clientId: client_id,
-                redirectUri: redirect_uri,
-                state,
-                organizationUuid: identity.organizationUuid,
-            })
-        )
-            return undefined;
 
         if (
             ((await getOAuthService(req).isSecurityStrict(req.user)) ||
@@ -412,16 +349,6 @@ oauthRouter.post('/authorize', async (req, res, next) => {
             });
         }
 
-        if (
-            await refuseDisabledMobileOrg(req, res, {
-                clientId: req.body.client_id,
-                redirectUri: req.body.redirect_uri,
-                state: req.body.state,
-                organizationUuid: identity.organizationUuid,
-            })
-        )
-            return undefined;
-
         const redirectUrl = await getValidatedRedirectUrl(req, {
             clientId: req.body.client_id,
             redirectUri: req.body.redirect_uri,
@@ -517,7 +444,6 @@ oauthRouter.post('/token', async (req, res, next) => {
 
     try {
         const token = await oauthService.token(oauthReq, oauthRes);
-        const sourceProjectUuid = getTokenRequestSourceProject(oauthReq);
         res.json({
             access_token: token.accessToken,
             token_type: 'Bearer',
@@ -539,19 +465,8 @@ oauthRouter.post('/token', async (req, res, next) => {
             scope: Array.isArray(token.scope)
                 ? token.scope.join(' ')
                 : token.scope,
-            ...(req.body?.grant_type === TOKEN_EXCHANGE_GRANT_TYPE &&
-            req.body?.subject_token_type === MOBILE_SIGN_IN_CODE_TOKEN_TYPE &&
-            (req.body?.include_source_project === true ||
-                req.body?.include_source_project === 'true') &&
-            sourceProjectUuid
-                ? { source_project_uuid: sourceProjectUuid }
-                : {}),
         });
     } catch (error) {
-        if (error instanceof MobileOrgDisabledOAuthError) {
-            res.status(error.code).json(error.toJSON());
-            return;
-        }
         Logger.error(`Token endpoint error: ${error}`);
         if (error instanceof MobileSignInGrantError) {
             if (error.retryAfterSeconds !== undefined) {
@@ -562,9 +477,6 @@ oauthRouter.post('/token', async (req, res, next) => {
                 ...(error.message === error.name
                     ? {}
                     : { error_description: error.message }),
-                ...(error.organizationUuid === undefined
-                    ? {}
-                    : { organization_uuid: error.organizationUuid }),
             });
             return;
         }
@@ -589,22 +501,6 @@ oauthRouter.post('/token', async (req, res, next) => {
     }
 });
 
-const sendMobileSignInError = (
-    res: express.Response,
-    error: unknown,
-    operation: 'claim' | 'cancel',
-) => {
-    if (error instanceof MobileSignInOAuthError) {
-        if (error.retryAfterSeconds !== undefined) {
-            res.set('Retry-After', String(error.retryAfterSeconds));
-        }
-        res.status(error.statusCode).json(error.toJSON());
-        return;
-    }
-    Logger.error(`Mobile sign-in ${operation} error: ${error}`);
-    res.status(500).json({ error: 'server_error' });
-};
-
 oauthRouter.post('/mobile-sign-in/claim', async (req, res) => {
     res.set('Cache-Control', 'no-store');
     try {
@@ -615,21 +511,15 @@ oauthRouter.post('/mobile-sign-in/claim', async (req, res) => {
         });
         res.json(claim);
     } catch (error) {
-        sendMobileSignInError(res, error, 'claim');
-    }
-});
-
-oauthRouter.post('/mobile-sign-in/cancel', async (req, res) => {
-    res.set('Cache-Control', 'no-store');
-    try {
-        const mobileSignInService = req.services.getMobileSignInService();
-        await mobileSignInService.cancelFromPhone(req.body ?? {}, {
-            ip: mobileSignInService.getClientAddress(req),
-            userAgent: req.get('user-agent') ?? undefined,
-        });
-        res.json({});
-    } catch (error) {
-        sendMobileSignInError(res, error, 'cancel');
+        if (error instanceof MobileSignInOAuthError) {
+            if (error.retryAfterSeconds !== undefined) {
+                res.set('Retry-After', String(error.retryAfterSeconds));
+            }
+            res.status(error.statusCode).json(error.toJSON());
+            return;
+        }
+        Logger.error(`Mobile sign-in claim error: ${error}`);
+        res.status(500).json({ error: 'server_error' });
     }
 });
 

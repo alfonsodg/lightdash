@@ -1757,8 +1757,9 @@ describe('ChartTypeBuilder', () => {
             screen.getAllByText('Choosing a horizontal layout').length,
         ).toBeGreaterThan(0);
         expect(screen.getByText('Activity')).toBeInTheDocument();
-        // Steps render the verb and its target as separate elements.
-        expect(screen.getAllByText('Chart.tsx').length).toBeGreaterThan(0);
+        expect(
+            screen.getAllByText('Updating Chart.tsx').length,
+        ).toBeGreaterThan(0);
     });
 
     it('renders the current version and lists its history on demand', () => {

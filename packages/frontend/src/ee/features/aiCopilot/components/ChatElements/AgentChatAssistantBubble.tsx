@@ -3,9 +3,6 @@ import {
     type AiAgentMessageAssistant,
     type AiAgentMessageUser,
     type AiMcpServer,
-    DBT_SAVE_CARD_REPLY,
-    describeSemanticLayerProposals,
-    getEditDbtProjectCardExtras,
     isToolEditDbtProjectResult,
     isToolProposeSemanticLayerChangeResult,
     isToolEditRepoResult,
@@ -47,7 +44,6 @@ import { clsx } from 'clsx';
 import {
     memo,
     useCallback,
-    useContext,
     useMemo,
     useState,
     type FC,
@@ -56,11 +52,9 @@ import {
 import { Link } from 'react-router';
 import { type CustomRendererProps, type StreamdownProps } from 'streamdown';
 import { AiMarkdown } from '../../../../../components/common/AiMarkdown';
-import { AiMarkdownErrorBoundary } from '../../../../../components/common/AiMarkdown/AiMarkdownErrorBoundary';
 import { CopyActionIcon } from '../../../../../components/common/CopyActionIcon';
 import MantineIcon from '../../../../../components/common/MantineIcon';
 import { SemanticLayerProposalCard } from '../../../../../features/semanticStudio/SemanticLayerProposalCard';
-import { TurnSummaryCard } from '../../../../../features/semanticStudio/TurnSummaryCard';
 import { useServerFeatureFlag } from '../../../../../hooks/useServerOrClientFeatureFlag';
 import { useAbilityContext } from '../../../../../providers/Ability/useAbilityContext';
 import useApp from '../../../../../providers/App/useApp';
@@ -109,7 +103,6 @@ import {
 } from './DataAppBuildCard/AiDataAppBuildCard';
 import { AiDataAppRestoreCard } from './DataAppBuildCard/AiDataAppRestoreCard';
 import { getDataAppRestoreItem } from './DataAppBuildCard/dataAppBuildCardState';
-import { DiffMarkdownCodeBlock } from './DiffMarkdownCodeBlock';
 import { isHiddenToolName } from './hiddenToolNames';
 import {
     MEMORY_CITATION_ALLOWED_TAGS,
@@ -131,7 +124,6 @@ import {
     LiveActivityCard,
     type LiveActivityToolGroup,
 } from './ToolCalls/LiveActivityCard';
-import { QuietCardsContext, StudioAskContext } from './ToolCalls/quietCards';
 import { toReasoningTexts } from './ToolCalls/reasoningHelpers';
 import { StepFailureSummary } from './ToolCalls/StepFailureSummary';
 import { getMessageFinalStepFailure } from './ToolCalls/utils/getFinalStepFailure';
@@ -450,10 +442,6 @@ const AssistantBubbleContent: FC<{
                         />
                     ),
                 },
-                {
-                    language: ['diff', 'patch'],
-                    component: DiffMarkdownCodeBlock,
-                },
             ],
         }),
         [canOpenSqlRunner, projectUuid],
@@ -536,7 +524,7 @@ const AssistantBubbleContent: FC<{
     const editDbtProjectResult: {
         metadata: ToolEditDbtProjectOutput['metadata'];
     } | null = (() => {
-        const writebackResult = message.toolResults.findLast(
+        const writebackResult = message.toolResults.find(
             isToolEditDbtProjectResult,
         );
         if (writebackResult) return { metadata: writebackResult.metadata };
@@ -551,8 +539,6 @@ const AssistantBubbleContent: FC<{
         return { metadata: liveOutput.metadata };
     })();
 
-    const quietCards = useContext(QuietCardsContext);
-    const askStudio = useContext(StudioAskContext);
     // Persisted once the turn is saved; until then the stream carries them.
     const persistedProposals: SemanticLayerProposal[] = message.toolResults
         .filter(isToolProposeSemanticLayerChangeResult)
@@ -858,16 +844,7 @@ const AssistantBubbleContent: FC<{
                     isStreaming || isPending
                         ? null
                         : getMessageFinalStepFailure(message);
-                // In Studio a turn that only changed the draft ends on its card; the line kept for history is not shown twice.
-                const cardReply =
-                    semanticLayerProposals.length > 0
-                        ? describeSemanticLayerProposals(semanticLayerProposals)
-                        : editDbtProjectResult
-                          ? DBT_SAVE_CARD_REPLY
-                          : null;
-                const hasAnswerText =
-                    messageContent.length > 0 &&
-                    !(quietCards && messageContent.trim() === cardReply);
+                const hasAnswerText = messageContent.length > 0;
                 const failureSummary = finalStepFailure ? (
                     <StepFailureSummary
                         failure={finalStepFailure}
@@ -986,45 +963,19 @@ const AssistantBubbleContent: FC<{
                 message={message}
                 streamParts={streamingState?.parts}
             />
-            {quietCards && semanticLayerProposals.length > 0 ? (
-                <AiMarkdownErrorBoundary
-                    fallback={
-                        <Text fz="sm">
-                            {describeSemanticLayerProposals(
-                                semanticLayerProposals,
-                            )}
-                        </Text>
-                    }
-                >
-                    <TurnSummaryCard
-                        projectUuid={projectUuid}
-                        proposals={semanticLayerProposals}
-                        onAsk={askStudio}
-                        isLatest={isLastMessage}
-                    />
-                </AiMarkdownErrorBoundary>
-            ) : (
-                semanticLayerProposals.map((proposal, index) => (
-                    <SemanticLayerProposalCard
-                        key={index}
-                        projectUuid={projectUuid}
-                        proposal={proposal}
-                    />
-                ))
-            )}
+            {semanticLayerProposals.map((proposal, index) => (
+                <SemanticLayerProposalCard
+                    key={index}
+                    projectUuid={projectUuid}
+                    proposal={proposal}
+                />
+            ))}
             {editDbtProjectResult && (
                 <AiEditDbtProjectToolCall
                     metadata={editDbtProjectResult.metadata}
                     projectUuid={projectUuid}
                     agentUuid={agentUuid}
                     threadUuid={message.threadUuid}
-                    startedAt={message.createdAt}
-                    isLatest={isLastMessage}
-                    {...getEditDbtProjectCardExtras(
-                        message.toolCalls.findLast(
-                            ({ toolName }) => toolName === 'editDbtProject',
-                        )?.toolArgs,
-                    )}
                 />
             )}
             {editRepoMetadata && (

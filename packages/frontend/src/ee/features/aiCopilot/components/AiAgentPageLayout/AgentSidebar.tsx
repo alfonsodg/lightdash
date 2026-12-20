@@ -548,12 +548,14 @@ type AgentSidebarProps = {
     agent: AiAgent;
     projectUuid: string;
     threadUuid?: string;
+    isAgentSidebarCollapsed: boolean;
 };
 
 export const AgentSidebar: FC<AgentSidebarProps> = ({
     agent,
     projectUuid,
     threadUuid,
+    isAgentSidebarCollapsed,
 }) => {
     const aiOrganizationSettingsQuery = useAiOrganizationSettings();
     const isTrial =
@@ -561,15 +563,19 @@ export const AgentSidebar: FC<AgentSidebarProps> = ({
         aiOrganizationSettingsQuery.data.isTrial;
 
     return (
-        <Stack gap="sm" className={classes.sidebarSurface}>
-            {projectUuid && (
+        <Stack
+            gap="sm"
+            className={classes.sidebarSurface}
+            data-collapsed={isAgentSidebarCollapsed ? 'true' : undefined}
+        >
+            {projectUuid && !isAgentSidebarCollapsed && (
                 <ThreadList
                     projectUuid={projectUuid}
                     threadUuid={threadUuid}
                     agentUuid={agent.uuid}
                 />
             )}
-            {isTrial && <TrialAlert />}
+            {isTrial && !isAgentSidebarCollapsed && <TrialAlert />}
         </Stack>
     );
 };
@@ -577,11 +583,13 @@ export const AgentSidebar: FC<AgentSidebarProps> = ({
 type AutoModeSidebarProps = {
     projectUuid: string;
     threadUuid?: string;
+    isAgentSidebarCollapsed: boolean;
 };
 
 export const AutoModeSidebar: FC<AutoModeSidebarProps> = ({
     projectUuid,
     threadUuid,
+    isAgentSidebarCollapsed,
 }) => {
     const aiOrganizationSettingsQuery = useAiOrganizationSettings();
     const isTrial =
@@ -589,8 +597,12 @@ export const AutoModeSidebar: FC<AutoModeSidebarProps> = ({
         aiOrganizationSettingsQuery.data.isTrial;
 
     return (
-        <Stack gap="sm" className={classes.sidebarSurface}>
-            {projectUuid && (
+        <Stack
+            gap="sm"
+            className={classes.sidebarSurface}
+            data-collapsed={isAgentSidebarCollapsed ? 'true' : undefined}
+        >
+            {projectUuid && !isAgentSidebarCollapsed && (
                 <ThreadList
                     projectUuid={projectUuid}
                     threadUuid={threadUuid}
@@ -598,7 +610,7 @@ export const AutoModeSidebar: FC<AutoModeSidebarProps> = ({
                 />
             )}
 
-            {isTrial && <TrialAlert />}
+            {isTrial && !isAgentSidebarCollapsed && <TrialAlert />}
         </Stack>
     );
 };

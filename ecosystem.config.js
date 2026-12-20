@@ -7,9 +7,10 @@
  * Multi-instance support:
  *   Set LD_INSTANCE_ID to namespace PM2 process names (default: 'lightdash').
  *   Port env vars (PORT, FE_PORT, SCHEDULER_PORT, etc.) override defaults.
+ *   Use scripts/dev-ports.sh to manage port allocation across worktrees.
  *
  * Prerequisites:
- *   - Docker services running (Postgres, MinIO)
+ *   - Docker services running: `/docker-dev`
  *   - Dependencies installed: `pnpm install`
  *
  * Process overview:

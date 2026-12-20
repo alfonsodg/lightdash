@@ -17,7 +17,6 @@ export type AddOnName =
     | 'repoDiscovery'
     | 'editProjectContext'
     | 'readAttachments'
-    | 'readPinnedThread'
     | 'intentRouting'
     | 'skills'
     | 'mcp'
@@ -25,8 +24,7 @@ export type AddOnName =
     | 'projectContext'
     | 'memories'
     | 'customChartTypes'
-    | 'userIdentity'
-    | 'askUser';
+    | 'userIdentity';
 
 /** Agent tools built by `getAgentTools`; MCP server tools are dynamic and not listed. */
 export const AGENT_TOOL_NAMES = [
@@ -42,7 +40,6 @@ export const AGENT_TOOL_NAMES = [
     'readPinnedThread',
     'resolveUrl',
     'updateUserName',
-    'askUser',
     'readContent',
     'editContent',
     'listContent',
@@ -64,7 +61,6 @@ export const AGENT_TOOL_NAMES = [
     'editDbtProject',
     'editProjectContext',
     'proposeSemanticLayerChange',
-    'listChanges',
     'readSemanticModel',
     'syncDbtProject',
     'exploreRepo',
@@ -145,10 +141,7 @@ export type LoadoutInput = Pick<
     | 'enableRepoDiscovery'
     | 'enableEditProjectContext'
     | 'isSemanticStudioThread'
-    | 'semanticStudioDrafts'
     | 'enableReadAttachments'
-    | 'enableReadPinnedThread'
-    | 'enableAskUser'
     | 'customSkills'
     | 'projectContextEnabled'
     | 'aiAgentMemoryEnabled'

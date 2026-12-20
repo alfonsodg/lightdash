@@ -3,16 +3,15 @@ import {
     getAppDisplayName,
     type AppVersionStatus,
     type ContentVerificationInfo,
-    type DataAppConsumerAccess,
 } from '@lightdash/common';
-import { Group, Popover, Title, Tooltip, UnstyledButton } from '@mantine/core';
-import { IconChevronDown, IconCircleCheckFilled } from '@tabler/icons-react';
+import { ActionIcon, Group, Popover, Title, Tooltip } from '@mantine/core';
+import { IconCircleCheckFilled, IconInfoCircle } from '@tabler/icons-react';
 import { useState, type FC, type ReactNode } from 'react';
 import { FavoriteActionIcon } from '../../../components/common/FavoriteActionIcon';
 import MantineIcon from '../../../components/common/MantineIcon';
 import PageHeader from '../../../components/common/Page/PageHeader';
-import { useFavoriteToggle } from '../../../hooks/favorites/useFavoriteToggle';
-import AppConsumerAccessIndicator from './AppConsumerAccessIndicator';
+import { useFavoriteMutation } from '../../../hooks/favorites/useFavoriteMutation';
+import { useFavorites } from '../../../hooks/favorites/useFavorites';
 import classes from './AppHeader.module.css';
 import AppInfoOverlay from './AppInfoOverlay';
 import { FavoritePersonalDataAppModal } from './FavoritePersonalDataAppModal';
@@ -31,8 +30,6 @@ type AppHeaderApp = {
     views: number | null;
     slug: string | null;
     verification: ContentVerificationInfo | null;
-    /** Sent only to people who can manage the app; absent elsewhere. */
-    consumerAccess?: DataAppConsumerAccess | null;
 };
 
 type Props = {
@@ -42,8 +39,6 @@ type Props = {
      *  the right. The builder and viewer have different actions, so each owns
      *  its own slot while sharing this header chrome. */
     rightSection: ReactNode;
-    /** Which version the page shows, next to the title; null hides it. */
-    versionBadge: ReactNode;
 };
 
 /**
@@ -70,16 +65,13 @@ const appInSpaceTourProps = {
     'data-tour-resultdocs': 'data-apps.mdx#sharing-an-app:2-3',
 };
 
-const AppHeader: FC<Props> = ({
-    projectUuid,
-    app,
-    rightSection,
-    versionBadge,
-}) => {
+const AppHeader: FC<Props> = ({ projectUuid, app, rightSection }) => {
     const displayName = getAppDisplayName(app.name, app.uuid);
 
-    const favorite = useFavoriteToggle(projectUuid);
-    const isFavorited = favorite.isFavorite(app.uuid);
+    const { data: favorites } = useFavorites(projectUuid);
+    const favoriteMutation = useFavoriteMutation(projectUuid);
+    const isFavorited =
+        favorites?.some((favorite) => favorite.data.uuid === app.uuid) ?? false;
     const [favoriteSpaceModalOpen, setFavoriteSpaceModalOpen] = useState(false);
 
     return (
@@ -90,31 +82,26 @@ const AppHeader: FC<Props> = ({
             }}
         >
             <Group gap="xs" flex={1} wrap="nowrap" miw={0}>
+                <Title
+                    order={6}
+                    lineClamp={1}
+                    miw={0}
+                    {...(app.spaceUuid ? appInSpaceTourProps : {})}
+                >
+                    {displayName}
+                </Title>
+
                 <Popover
                     withArrow
-                    position="bottom-start"
-                    offset={{ mainAxis: 4 }}
+                    offset={{
+                        mainAxis: -2,
+                        crossAxis: 6,
+                    }}
                 >
                     <Popover.Target>
-                        <UnstyledButton
-                            className={classes.titleButton}
-                            aria-haspopup="dialog"
-                            title="App details"
-                        >
-                            <Title
-                                order={6}
-                                lineClamp={1}
-                                miw={0}
-                                {...(app.spaceUuid ? appInSpaceTourProps : {})}
-                            >
-                                {displayName}
-                            </Title>
-                            <MantineIcon
-                                icon={IconChevronDown}
-                                size={14}
-                                className={classes.titleChevron}
-                            />
-                        </UnstyledButton>
+                        <ActionIcon size="md" aria-label="App information">
+                            <MantineIcon icon={IconInfoCircle} />
+                        </ActionIcon>
                     </Popover.Target>
 
                     <Popover.Dropdown
@@ -133,7 +120,6 @@ const AppHeader: FC<Props> = ({
                         />
                     </Popover.Dropdown>
                 </Popover>
-                {versionBadge}
 
                 {app.verification && (
                     <Tooltip
@@ -149,6 +135,7 @@ const AppHeader: FC<Props> = ({
                 <FavoriteActionIcon
                     size="md"
                     isFavorite={isFavorited}
+                    disabled={favoriteMutation.isLoading}
                     onToggle={() => {
                         // Personal apps must be filed in a space before they
                         // can be favorited.
@@ -156,16 +143,15 @@ const AppHeader: FC<Props> = ({
                             setFavoriteSpaceModalOpen(true);
                             return;
                         }
-                        favorite.toggle(ContentType.DATA_APP, app.uuid);
+                        favoriteMutation.mutate({
+                            contentType: ContentType.DATA_APP,
+                            contentUuid: app.uuid,
+                        });
                     }}
                 />
-
-                {app.consumerAccess && (
-                    <AppConsumerAccessIndicator access={app.consumerAccess} />
-                )}
             </Group>
 
-            <Group gap="xs" wrap="wrap">
+            <Group gap="sm" wrap="wrap">
                 {rightSection}
             </Group>
 

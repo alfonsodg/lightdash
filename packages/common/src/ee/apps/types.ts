@@ -27,7 +27,6 @@ import assertUnreachable from '../../utils/assertUnreachable';
 import { isHexCodeColor } from '../../utils/colors';
 import { toLlmJsonSchema } from '../../utils/zodJsonSchema';
 import { type ChartTypeIcon } from './chartTypeIcons';
-import { type DataAppConsumerAccess } from './consumerAccess';
 import {
     type DataAppVizConfigOption,
     type DataAppVizOptionValue,
@@ -395,20 +394,9 @@ export type ApiClarifyAppRequest = {
     fileIds?: string[];
 };
 
-/** A pre-build question with the answers the user is most likely to give. */
-export type AppClarifyQuestion = {
-    question: string;
-    /** Short likely answers, most likely first; empty when only free text fits. */
-    options: string[];
-};
-
-export type AppClarifyResult = {
-    /** @deprecated Read `items`; kept for clients that predate suggested answers. */
+export type ApiClarifyAppResponse = ApiSuccess<{
     questions: string[];
-    items: AppClarifyQuestion[];
-};
-
-export type ApiClarifyAppResponse = ApiSuccess<AppClarifyResult>;
+}>;
 
 export type ApiPreviewTokenResponse = ApiSuccess<{
     token: string;
@@ -612,10 +600,6 @@ export type ApiGetAppResponse = ApiSuccess<{
     // analysis surface would stay blank. Null when there is no ready version
     // or the source scan is unavailable.
     latestReadyVersionHasAnalyzableData: boolean | null;
-    // What users without Explore access get from the latest ready version.
-    // Null when consumer access is off for the organization, the caller
-    // cannot manage the app, or there is no ready version.
-    latestReadyVersionConsumerAccess: DataAppConsumerAccess | null;
     // Whether the builder-side "add AI analysis" offer was dismissed for
     // this app (closed, or acted on once). App-level, so the offer stops
     // nagging every builder once the build agent has declined.

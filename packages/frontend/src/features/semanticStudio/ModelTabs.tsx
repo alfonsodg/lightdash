@@ -7,92 +7,97 @@ import {
     Button,
     Group,
     Paper,
+    SegmentedControl,
     Tabs,
     Text,
-    useComputedColorScheme,
 } from '@mantine/core';
-import { File, WorkerPoolContextProvider } from '@pierre/diffs/react';
+import { WorkerPoolContextProvider } from '@pierre/diffs/react';
 import dayjs from 'dayjs';
-import { useEffect, useRef, useState, type FC, type ReactNode } from 'react';
+import { useCallback, useState, type FC, type ReactNode } from 'react';
 import { useSearchParams } from 'react-router';
 import { CopyActionIcon } from '../../components/common/CopyActionIcon';
+import {
+    Editor,
+    type BeforeMount,
+    type OnMount,
+} from '../../components/MonacoEditor';
 import {
     PIERRE_HIGHLIGHTER_OPTIONS,
     PIERRE_POOL_OPTIONS,
 } from '../../ee/features/aiCopilot/components/Admin/pierreDiffConfig';
-import useHealth from '../../hooks/health/useHealth';
-import useToaster from '../../hooks/toaster/useToaster';
+import { useEditorTheme } from '../../hooks/useEditorTheme';
+import { getLightdashMonacoTheme } from '../sqlRunner/utils/monaco';
 import { ChangeDiff } from './ChangeDiff';
 import {
     CHANGE_KIND_VERBS,
-    DRAFT_PARAM,
-    DRAFT_REVIEW,
     getChangeKind,
     changeTitle,
-    findFieldBlock,
+    findFieldLine,
     VIEW_PARAM,
 } from './modelCode';
-import { ModelPreAggregates } from './ModelPreAggregates';
 import classes from './ModelTabs.module.css';
 import {
+    useSemanticLayerDraft,
     useSemanticLayerModel,
-    useAppliesAsPullRequest,
     useUndoSemanticLayerChanges,
 } from './useSemanticLayerModel';
-import { findCheckedOutModel, useStudioCheckout } from './useStudioCheckout';
 
-/** Fades the lines around the marked definition; hovering the code brings them back. */
-const ISOLATE_BLOCK_CSS = `
-[data-line]:not([data-selected-line]),
-[data-column-number]:not([data-selected-line]) {
-    opacity: 0.3;
-    transition: opacity 150ms ease;
-}
-:host(:hover) :is([data-line], [data-column-number]) { opacity: 1; }
-`;
+const EDITOR_OPTIONS = {
+    readOnly: true,
+    domReadOnly: true,
+    minimap: { enabled: false },
+    scrollBeyondLastLine: false,
+    automaticLayout: true,
+    wordWrap: 'on',
+    fontSize: 12,
+} as const;
 
-/** A model's YAML, read only, as the checked-out change leaves it. */
+const defineThemes: BeforeMount = (monaco) => {
+    monaco.editor.defineTheme('lightdash-light', {
+        base: 'vs',
+        inherit: true,
+        ...getLightdashMonacoTheme('light'),
+    });
+    monaco.editor.defineTheme('lightdash-dark', {
+        base: 'vs-dark',
+        inherit: true,
+        ...getLightdashMonacoTheme('dark'),
+    });
+};
+
+/** A model's YAML, read only: its draft when it has one, or what is live. */
 export const ModelCodeView: FC<{
     projectUuid: string;
     modelName: string;
     fieldName: string | null;
 }> = ({ projectUuid, modelName, fieldName }) => {
-    const colorScheme = useComputedColorScheme('light');
+    const { monaco: theme } = useEditorTheme();
     const { data: model, isLoading } = useSemanticLayerModel(
         projectUuid,
         modelName,
     );
-    const { shown } = useStudioCheckout();
-    const drafted = findCheckedOutModel(shown, modelName);
-    const isDraft = drafted !== null;
-    const content = drafted ? drafted.contentAfter : (model?.content ?? null);
-    const block =
-        fieldName && content ? findFieldBlock(content, fieldName) : null;
-    const line = block?.start ?? null;
-    const editor = useRef<HTMLDivElement>(null);
-    // The viewer marks the line but does not bring it into view, and it renders after this does.
-    useEffect(() => {
-        if (line === null) return undefined;
-        let frame = 0;
-        let tries = 0;
-        const reveal = () => {
-            const target = editor.current
-                ?.querySelector('diffs-container')
-                ?.shadowRoot?.querySelector(`[data-line="${line}"]`);
-            if (target) target.scrollIntoView({ block: 'center' });
-            else if (tries < 60) {
-                tries += 1;
-                frame = requestAnimationFrame(reveal);
-            }
-        };
-        reveal();
-        return () => cancelAnimationFrame(frame);
-    }, [line, modelName]);
+    const { data: draft } = useSemanticLayerDraft(projectUuid);
+    const draftContent = draft?.models.find(
+        (drafted) => drafted.model === modelName,
+    )?.contentAfter;
+    const [version, setVersion] = useState<'draft' | 'live'>('draft');
+    const isDraft = draftContent !== undefined && version === 'draft';
+    const content = isDraft ? draftContent : (model?.content ?? null);
+    const onMount: OnMount = useCallback(
+        (editor) => {
+            const line =
+                fieldName && content ? findFieldLine(content, fieldName) : null;
+            if (line === null) return;
+            editor.revealLineInCenter(line);
+            editor.setPosition({ lineNumber: line, column: 1 });
+        },
+        [fieldName, content],
+    );
     if (isLoading) return null;
-    if (!model && !isDraft) {
+    if (!model && draftContent === undefined) {
         return (
             <Text fz="sm" c="dimmed" ta="center" py="xl">
-                This model was deployed from elsewhere, so its YAML is not here.
+                This model has no YAML here. It comes from a connected project.
             </Text>
         );
     }
@@ -105,43 +110,42 @@ export const ModelCodeView: FC<{
             >
                 <Text fz="xs" c="dimmed" truncate>
                     {modelName}.yml
-                    {isDraft
-                        ? ', not published yet'
-                        : `, version ${model?.version}`}
+                    {isDraft ? ', your draft' : `, version ${model?.version}`}
                 </Text>
                 <Group gap="xs" wrap="nowrap" flex="none">
+                    {draftContent !== undefined && model ? (
+                        <SegmentedControl
+                            size="xs"
+                            value={version}
+                            onChange={(next) =>
+                                setVersion(next === 'live' ? 'live' : 'draft')
+                            }
+                            data={[
+                                { value: 'draft', label: 'Draft' },
+                                { value: 'live', label: 'Live' },
+                            ]}
+                        />
+                    ) : null}
                     {content !== null ? (
                         <CopyActionIcon value={content} copyLabel="Copy YAML" />
                     ) : null}
                 </Group>
             </Group>
-            <Box className={classes.codeEditor} ref={editor}>
+            <Box className={classes.codeEditor}>
                 {content === null ? (
                     <Text fz="sm" c="dimmed" p="md">
-                        This draft removes this model.
+                        Your draft removes this model.
                     </Text>
                 ) : (
-                    <WorkerPoolContextProvider
-                        poolOptions={PIERRE_POOL_OPTIONS}
-                        highlighterOptions={PIERRE_HIGHLIGHTER_OPTIONS}
-                    >
-                        <File
-                            file={{
-                                name: `${modelName}.yml`,
-                                contents: content,
-                            }}
-                            selectedLines={block}
-                            options={{
-                                theme:
-                                    colorScheme === 'dark'
-                                        ? 'pierre-dark'
-                                        : 'pierre-light',
-                                overflow: 'wrap',
-                                disableFileHeader: true,
-                                unsafeCSS: block ? ISOLATE_BLOCK_CSS : '',
-                            }}
-                        />
-                    </WorkerPoolContextProvider>
+                    <Editor
+                        height="100%"
+                        language="yaml"
+                        theme={theme}
+                        value={content}
+                        beforeMount={defineThemes}
+                        onMount={onMount}
+                        options={EDITOR_OPTIONS}
+                    />
                 )}
             </Box>
         </Box>
@@ -154,15 +158,10 @@ const HistoryPane: FC<{
     history: SemanticLayerModelChange[];
 }> = ({ projectUuid, modelName, history }) => {
     const undo = useUndoSemanticLayerChanges(projectUuid);
-    const { showToastSuccess } = useToaster();
-    const [armed, setArmed] = useState<string | null>(null);
-    const { shown } = useStudioCheckout();
-    const [, setSearchParams] = useSearchParams();
-    const unpublished = findCheckedOutModel(shown, modelName);
     const [open, setOpen] = useState<string | null>(
         history[0]?.changeSetUuid ?? null,
     );
-    if (history.length === 0 && !unpublished) {
+    if (history.length === 0) {
         return (
             <Paper variant="dotted" p="md">
                 <Text fz="sm" c="dimmed">
@@ -177,29 +176,6 @@ const HistoryPane: FC<{
             poolOptions={PIERRE_POOL_OPTIONS}
             highlighterOptions={PIERRE_HIGHLIGHTER_OPTIONS}
         >
-            {unpublished ? (
-                <Paper variant="dotted" p="sm" mb="sm">
-                    <Group gap="sm" justify="space-between" wrap="nowrap">
-                        <Box miw={0}>
-                            <Text fz="sm">In your draft</Text>
-                            <Text fz="xs" c="dimmed">
-                                Not live. Only you see them until you publish;
-                                everything below is live.
-                            </Text>
-                        </Box>
-                        <Button
-                            size="compact-xs"
-                            variant="default"
-                            flex="none"
-                            onClick={() =>
-                                setSearchParams({ [DRAFT_PARAM]: DRAFT_REVIEW })
-                            }
-                        >
-                            Review
-                        </Button>
-                    </Group>
-                </Paper>
-            ) : null}
             <Accordion variant="contained" value={open} onChange={setOpen}>
                 {history.map((change) => (
                     <Accordion.Item
@@ -227,10 +203,6 @@ const HistoryPane: FC<{
                                 >
                                     {CHANGE_KIND_VERBS[getChangeKind(change)]}{' '}
                                     {dayjs(change.createdAt).fromNow()}
-                                    {change.by ? ` by ${change.by}` : ''}
-                                    {change.replaced
-                                        ? `, replacing ${change.replaced.by ?? 'someone'}'s ${change.replaced.paths.join(', ')}`
-                                        : ''}
                                     {change.otherModels.length > 0
                                         ? `, along with ${change.otherModels.join(', ')}`
                                         : ''}
@@ -245,24 +217,11 @@ const HistoryPane: FC<{
                                     variant="subtle"
                                     color="gray"
                                     disabled={undo.isLoading}
-                                    onBlur={() => setArmed(null)}
-                                    onClick={() => {
-                                        if (armed !== change.changeSetUuid) {
-                                            setArmed(change.changeSetUuid);
-                                            return;
-                                        }
-                                        setArmed(null);
-                                        undo.mutate([change.changeSetUuid], {
-                                            onSuccess: () =>
-                                                showToastSuccess({
-                                                    title: 'Undone for everyone',
-                                                }),
-                                        });
-                                    }}
+                                    onClick={() =>
+                                        undo.mutate([change.changeSetUuid])
+                                    }
                                 >
-                                    {armed === change.changeSetUuid
-                                        ? 'Confirm undo'
-                                        : 'Undo'}
+                                    Undo
                                 </Button>
                             ) : null}
                         </Group>
@@ -285,86 +244,34 @@ const HistoryPane: FC<{
 export const ModelTabs: FC<{
     projectUuid: string;
     modelName: string;
-    /** The explore queries run on; pre-aggregates are kept by this name. */
-    exploreName: string;
     fields: ReactNode;
-    /** The explore's lineage: its upstream dbt models and its joins; null where it does not apply. */
-    lineage?: ReactNode;
-    /** Only modelled (dbt) explores have pre-aggregates; live and external sources do not. */
-    isModelled: boolean;
-}> = ({
-    projectUuid,
-    modelName,
-    exploreName,
-    fields,
-    lineage = null,
-    isModelled,
-}) => {
+}> = ({ projectUuid, modelName, fields }) => {
     const { data: model } = useSemanticLayerModel(projectUuid, modelName);
-    // A repository keeps its own history.
-    const asPullRequest = useAppliesAsPullRequest(projectUuid);
-    const hasHistory = !!model && !asPullRequest;
-    const hasLineage = lineage !== null;
-    const preAggregatesEnabled =
-        useHealth().data?.preAggregates.enabled === true;
-    const hasPreAggregates = isModelled && preAggregatesEnabled;
     const [searchParams, setSearchParams] = useSearchParams();
-    const requested = searchParams.get(VIEW_PARAM);
     const view =
-        hasHistory && requested === 'history'
+        model && searchParams.get(VIEW_PARAM) === 'history'
             ? 'history'
-            : hasLineage && requested === 'lineage'
-              ? 'lineage'
-              : hasPreAggregates && requested === 'pre-aggregates'
-                ? 'pre-aggregates'
-                : 'fields';
+            : 'fields';
     return (
         <Tabs
             className={classes.root}
             value={view}
             onChange={(next) =>
                 setSearchParams(
-                    next === 'history' ||
-                        next === 'lineage' ||
-                        next === 'pre-aggregates'
-                        ? { [VIEW_PARAM]: next }
-                        : {},
+                    next === 'history' ? { [VIEW_PARAM]: next } : {},
                     { replace: true },
                 )
             }
         >
-            {hasHistory || hasLineage || hasPreAggregates ? (
+            {model ? (
                 <Tabs.List mb="md">
                     <Tabs.Tab value="fields">Fields</Tabs.Tab>
-                    {hasLineage ? (
-                        <Tabs.Tab value="lineage">Lineage</Tabs.Tab>
-                    ) : null}
-                    {hasPreAggregates ? (
-                        <Tabs.Tab value="pre-aggregates">
-                            Pre-aggregates
-                        </Tabs.Tab>
-                    ) : null}
-                    {hasHistory ? (
-                        <Tabs.Tab value="history">History</Tabs.Tab>
-                    ) : null}
+                    <Tabs.Tab value="history">History</Tabs.Tab>
                 </Tabs.List>
             ) : null}
             <Tabs.Panel value="fields" className={classes.panel}>
                 {fields}
             </Tabs.Panel>
-            {view === 'lineage' ? (
-                <Tabs.Panel value="lineage" className={classes.panel}>
-                    {lineage}
-                </Tabs.Panel>
-            ) : null}
-            {view === 'pre-aggregates' ? (
-                <Tabs.Panel value="pre-aggregates" className={classes.panel}>
-                    <ModelPreAggregates
-                        projectUuid={projectUuid}
-                        exploreName={exploreName}
-                    />
-                </Tabs.Panel>
-            ) : null}
             {model && view === 'history' ? (
                 <Tabs.Panel value="history" className={classes.panel}>
                     <HistoryPane

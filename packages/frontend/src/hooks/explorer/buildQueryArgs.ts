@@ -27,11 +27,7 @@ export function buildQueryArgs(options: {
     parameters: ParametersValuesMap | undefined;
     isEditMode: boolean;
     viewModeQueryArgs?:
-        | {
-              chartUuid: string;
-              context?: QueryExecutionContext;
-              includeUnpublishedDraft?: boolean;
-          }
+        | { chartUuid: string; context?: QueryExecutionContext }
         | { chartUuid: string; chartVersionUuid: string };
     dateZoomGranularity?: DateGranularity | string;
     minimal: boolean;

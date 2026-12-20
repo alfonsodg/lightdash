@@ -1,7 +1,6 @@
 import { Ability } from '@casl/ability';
 import {
     DATA_REFERENCE_EXTRACTOR_VERSION,
-    FeatureFlags,
     ForbiddenError,
     ProjectType,
     SpaceMemberRole,
@@ -72,10 +71,7 @@ const buildUser = (): SessionUser => {
     } as unknown as SessionUser;
 };
 
-const buildService = (
-    role: SpaceMemberRole,
-    { consumerAccessEnabled = false }: { consumerAccessEnabled?: boolean } = {},
-) => {
+const buildService = (role: SpaceMemberRole) => {
     const analytics = { track: vi.fn() };
     const appModel = {
         findApp: vi.fn().mockResolvedValue(app),
@@ -180,13 +176,7 @@ const buildService = (
         userModel: userModel as never,
         appModel: appModel as never,
         featureFlagModel: {
-            get: vi.fn(
-                async ({ featureFlagId }: { featureFlagId: string }) => ({
-                    enabled:
-                        featureFlagId !== FeatureFlags.DataAppConsumerAccess ||
-                        consumerAccessEnabled,
-                }),
-            ),
+            get: vi.fn().mockResolvedValue({ enabled: true }),
         } as never,
         organizationSettingsModel: {} as never,
         organizationDesignModel: {} as never,
@@ -207,7 +197,6 @@ const buildService = (
         spacePermissionService: spacePermissionService as never,
         coderService: {} as never,
         documentService: {} as never,
-        composerChartService: {} as never,
         dashboardService: {} as never,
         projectService: {} as never,
         promoteService: {} as never,
@@ -220,7 +209,6 @@ const buildService = (
         appRuntimeS3: null,
         appThumbnailClient: buildAppThumbnailClientMock(),
         chartRegistryClient: {} as never,
-        contentDraftModel: {} as never,
         contentVerificationModel: {
             getByContent: async () => null,
             verify: async () => undefined,
@@ -325,19 +313,6 @@ describe('AppGenerateService view outcomes', () => {
 });
 
 describe('AppGenerateService direct app access', () => {
-    it('limits Viewers to the latest ready version when consumer access is on', async () => {
-        const { service } = buildService(SpaceMemberRole.VIEWER, {
-            consumerAccessEnabled: true,
-        });
-        const user = buildUser();
-        await expect(
-            service.getPreviewToken(user, PROJECT_UUID, APP_UUID, 1),
-        ).rejects.toThrow('newer version');
-        await expect(
-            service.getPreviewToken(user, PROJECT_UUID, APP_UUID, 2),
-        ).resolves.toEqual(expect.any(String));
-    });
-
     it('gives a direct Viewer the normal app read surface without parent metadata', async () => {
         const { service, spacePermissionService } = buildService(
             SpaceMemberRole.VIEWER,

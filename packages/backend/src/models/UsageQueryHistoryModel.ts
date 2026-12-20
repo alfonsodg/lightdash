@@ -6,10 +6,7 @@ import {
 } from '../analytics/eventStream/queryError';
 import { queryEventsCompactedColumns } from '../analytics/eventStream/queryEventsStream';
 import { QUERY_HISTORY_BACKFILL_EVENT } from '../analytics/eventStream/queryHistoryBackfill';
-import {
-    queryHistoryExploreNameSql,
-    queryHistoryRequestColumnSql,
-} from '../database/entities/queryHistory';
+import { queryHistoryRequestColumnSql } from '../database/entities/queryHistory';
 import { isStatementTimeout } from '../database/errors';
 
 const HISTORY_WINDOW_MS = 60 * 60 * 1000;
@@ -95,7 +92,7 @@ export class UsageQueryHistoryModel {
                     )
                     .select(
                         this.database.raw(
-                            `${queryHistoryExploreNameSql('q')} as explore_name`,
+                            "q.metric_query->>'exploreName' as explore_name",
                         ),
                     )
                     .select(

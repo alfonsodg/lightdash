@@ -13,7 +13,6 @@ import {
     type DashboardParameters,
     type DateGranularity,
     type DateZoomConfig,
-    type DateZoomControl,
 } from '@lightdash/common';
 import { isEqual, pick } from 'es-toolkit/compat';
 import {
@@ -49,24 +48,6 @@ type BuildDashboardConfigArgs = {
 };
 
 /**
- * The date zoom config a save writes: pruned when it changed, omitted when no
- * control remains; else the stored config as loaded.
- */
-export const getDateZoomConfigToSave = ({
-    existingConfig,
-    dateZoomConfig,
-    hasDateZoomConfigChanged,
-}: {
-    existingConfig: DashboardConfig | undefined;
-    dateZoomConfig: DateZoomConfig;
-    hasDateZoomConfigChanged: boolean;
-}): DateZoomConfig | undefined => {
-    if (!hasDateZoomConfigChanged) return existingConfig?.dateZoomConfig;
-    const pruned = pruneDateZoomConfig(dateZoomConfig);
-    return isEmptyDateZoomConfig(pruned) ? undefined : pruned;
-};
-
-/**
  * Builds the full `dashboard.config` payload for a save. Every DashboardConfig
  * key must be produced here — a key that isn't is silently deleted on save.
  */
@@ -90,6 +71,15 @@ export const buildDashboardConfig = ({
     parameterControlsToSave,
     controlOrderToSave,
 }: BuildDashboardConfigArgs): DashboardConfig => {
+    // Prune empty controls + dangling targets on save; omit the field
+    // entirely when no controls remain so untouched dashboards don't churn.
+    const prunedDateZoomConfig = pruneDateZoomConfig(dateZoomConfig);
+    const savedDateZoomConfig = hasDateZoomConfigChanged
+        ? isEmptyDateZoomConfig(prunedDateZoomConfig)
+            ? undefined
+            : prunedDateZoomConfig
+        : existingConfig?.dateZoomConfig;
+
     return {
         isDateZoomDisabled,
         isAddFilterDisabled,
@@ -103,11 +93,7 @@ export const buildDashboardConfig = ({
         defaultDateZoomGranularity: hasDefaultDateZoomGranularityChanged
             ? defaultDateZoomGranularity
             : existingConfig?.defaultDateZoomGranularity,
-        dateZoomConfig: getDateZoomConfigToSave({
-            existingConfig,
-            dateZoomConfig,
-            hasDateZoomConfigChanged,
-        }),
+        dateZoomConfig: savedDateZoomConfig,
         requiredFiltersNote: requiredFiltersNote || undefined,
         // Staged edits win; otherwise carry the persisted registry forward.
         customMetrics: stagedCustomMetrics ?? existingConfig?.customMetrics,
@@ -139,7 +125,6 @@ export const getControlOrderToSave = ({
     metrics,
     parameterControls,
     controlSections,
-    dateZoomControls,
 }: {
     controlOrder: DashboardControlRef[] | undefined;
     hasControlOrderChanged: boolean;
@@ -147,8 +132,6 @@ export const getControlOrderToSave = ({
     metrics: DashboardFilterRule[];
     parameterControls: DashboardParameterControl[] | null;
     controlSections: DashboardControlSection[];
-    /** Their refs stay in the order; the order is their only placement */
-    dateZoomControls: DateZoomControl[];
 }): {
     controlOrder: DashboardControlRef[];
     dimensions: DashboardFilterRule[];
@@ -163,7 +146,6 @@ export const getControlOrderToSave = ({
             filters: { dimensions, metrics },
             parameterControls: parameterControls ?? [],
             sections: controlSections,
-            dateZoomControls,
         }),
     );
     if (refs.length === 0) return null;
@@ -235,7 +217,6 @@ export const getControlsToSave = ({
     controlSections,
     haveControlSectionsChanged,
     parameterInputs,
-    dateZoomConfigToSave,
 }: {
     controlOrder: DashboardControlRef[] | undefined;
     hasControlOrderChanged: boolean;
@@ -244,8 +225,6 @@ export const getControlsToSave = ({
     controlSections: DashboardControlSection[];
     haveControlSectionsChanged: boolean;
     parameterInputs: Parameters<typeof getParametersToSave>[0];
-    /** From `getDateZoomConfigToSave`: the order matches the zooms the save writes */
-    dateZoomConfigToSave: DateZoomConfig | undefined;
 }) => {
     const orderToSave = getControlOrderToSave({
         controlOrder,
@@ -254,17 +233,14 @@ export const getControlsToSave = ({
         metrics,
         parameterControls: parameterInputs.parameterControls,
         controlSections,
-        dateZoomControls: dateZoomConfigToSave?.controls ?? [],
     });
     const { parameterControlsToSave, parameters } = getParametersToSave({
         ...parameterInputs,
         parameterControls:
             orderToSave?.parameterControls ?? parameterInputs.parameterControls,
-        // An empty list has no ids to keep; saving it would stop the tile fill
         haveParameterControlsChanged:
             parameterInputs.haveParameterControlsChanged ||
-            (orderToSave !== null &&
-                (parameterInputs.parameterControls?.length ?? 0) > 0),
+            orderToSave !== null,
     });
     return {
         dimensions: orderToSave?.dimensions ?? dimensions,

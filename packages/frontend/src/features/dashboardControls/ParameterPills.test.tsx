@@ -19,9 +19,9 @@ import {
 import { DashboardStoreTestProvider } from '../../testing/DashboardStoreTestProvider';
 import { renderWithProviders } from '../../testing/testUtils';
 import { dashboardParametersActions } from '../dashboard/store';
-import { ControlContractClasses } from './controlContractClasses';
 import { ParameterEditorProvider } from './ParameterEditorProvider';
 import { ParameterPills } from './ParameterPills';
+import { RailContractClasses } from './railContractClasses';
 import {
     useParameterEditorSelector,
     type NewParameterControl,
@@ -40,8 +40,8 @@ vi.mock('../../providers/Dashboard/useDashboardContext', () => ({
         selector: (c: { setParameter: typeof setParameter }) => unknown,
     ) => selector({ setParameter }),
 }));
-vi.mock('./useControlsEditor', () => ({
-    useControlsEditorSelector: (
+vi.mock('./useControlsSidebar', () => ({
+    useControlsSidebarSelector: (
         selector: (c: {
             isMapping: boolean;
             requestSwitch: (proceed: () => void) => void;
@@ -158,20 +158,17 @@ const setup = ({
     const user = userEvent.setup();
     const ui = (mode: boolean) => (
         <DashboardStoreTestProvider store={store}>
-            <ControlContractClasses.Provider
+            <RailContractClasses.Provider
                 value={
                     isEmbed
                         ? {
-                              editor: 'ld-dashboard-control-editor',
+                              rail: 'ld-dashboard-filter-rail',
                               addFilterDropdown:
                                   'ld-dashboard-add-filter-dropdown',
                               filterDropdown: 'ld-dashboard-filter-dropdown',
                               parameter: 'ld-dashboard-parameter',
                               parameterDropdown:
                                   'ld-dashboard-parameter-dropdown',
-                              dateZoom: 'ld-dashboard-date-zoom',
-                              dateZoomDropdown:
-                                  'ld-dashboard-date-zoom-dropdown',
                           }
                         : null
                 }
@@ -189,7 +186,7 @@ const setup = ({
                     ))}
                     {added && <AddButton entry={added} />}
                 </ParameterEditorProvider>
-            </ControlContractClasses.Provider>
+            </RailContractClasses.Provider>
         </DashboardStoreTestProvider>
     );
     const { rerender } = renderWithProviders(ui(isViewer));

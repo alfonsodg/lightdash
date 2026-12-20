@@ -18,7 +18,6 @@ import { useDebouncedValue } from '@mantine/hooks';
 import {
     IconAdjustmentsHorizontal,
     IconArrowLeft,
-    IconCalendarSearch,
     IconFilter,
     IconSearch,
     type Icon,
@@ -71,12 +70,11 @@ const KindItem: FC<{
     </Menu.Item>
 );
 
-/** "Add"'s first step, inside its `Menu.Dropdown`: a filter, a parameter or a date zoom; null leaves a kind out. */
+/** "Add"'s first step, inside its `Menu.Dropdown`: a filter or a parameter. */
 export const AddKindItems: FC<{
     onFilter: () => void;
-    onParameter: (() => void) | null;
-    onDateZoom: (() => void) | null;
-}> = ({ onFilter, onParameter, onDateZoom }) => (
+    onParameter: () => void;
+}> = ({ onFilter, onParameter }) => (
     <>
         <KindItem
             icon={IconFilter}
@@ -84,22 +82,12 @@ export const AddKindItems: FC<{
             helper="Narrow the data in tiles by a field"
             onClick={onFilter}
         />
-        {onParameter !== null && (
-            <KindItem
-                icon={IconAdjustmentsHorizontal}
-                label="Parameter"
-                helper="Set a value that tiles use"
-                onClick={onParameter}
-            />
-        )}
-        {onDateZoom !== null && (
-            <KindItem
-                icon={IconCalendarSearch}
-                label="Date zoom"
-                helper="Change the date grain of some tiles"
-                onClick={onDateZoom}
-            />
-        )}
+        <KindItem
+            icon={IconAdjustmentsHorizontal}
+            label="Parameter"
+            helper="Set a value that tiles use"
+            onClick={onParameter}
+        />
     </>
 );
 

@@ -15,7 +15,6 @@ import {
     AiAgentDeepResearchRunContext,
     AiAgentRequestingUser,
     AiAgentThreadBindingContext,
-    type CustomSqlPermissions,
 } from '../types/aiAgent';
 import { escapeXmlText, xmlBuilder } from '../xmlBuilder';
 import { renderAvailableCustomChartTypes } from './availableCustomChartTypes';
@@ -71,12 +70,6 @@ const getDataAccessSection = (
         : DATA_ACCESS_DISABLED_SECTION;
 };
 
-const ALL_CUSTOM_SQL_PERMISSIONS: CustomSqlPermissions = {
-    canSaveSqlCharts: true,
-    canAuthorCustomSqlFields: true,
-    canAuthorSqlTableCalculations: true,
-};
-
 const NO_PROMPT_SECTIONS: ReadonlySet<PromptSection> = new Set();
 
 const getFilterGuidanceSection = (
@@ -95,8 +88,6 @@ export type CapabilitySectionArgs = {
     availableSkills?: AiAgentSkillReference[];
     // False when the content tools load for Documents alone. Defaults to true.
     canSaveCharts?: boolean;
-    // Defaults to all granted, so no warnings.
-    customSqlPermissions?: CustomSqlPermissions;
     enableDocumentNudges?: boolean;
     enableDocumentCustomCharts?: boolean;
     slackChannelId?: string | null;
@@ -135,9 +126,6 @@ const getCapabilitySections = (
                       ? getContentToolsSection({
                             canRunQuery,
                             viaComposerQueries: composer,
-                            customSqlPermissions:
-                                args.customSqlPermissions ??
-                                ALL_CUSTOM_SQL_PERMISSIONS,
                         })
                       : '',
                   sections.has('documents')
@@ -209,8 +197,6 @@ export const getSystemPromptV2 = (
         // Whether the repo host supports server-side code search (GitHub yes,
         // GitLab no). Defaults true; when false the prompt steers off `search`.
         repoFsSupportsCodeSearch?: boolean;
-        // Semantic Studio saves its change with a code mode script.
-        semanticStudioCodeMode?: boolean;
         // Org Slack setting: the answer may not carry query results into Slack.
         slackLinksOnly?: boolean;
         canRunSql?: boolean;
@@ -234,7 +220,6 @@ export const getSystemPromptV2 = (
         siteUrl = '',
         repoFsRoot = null,
         repoFsSupportsCodeSearch = true,
-        semanticStudioCodeMode = false,
         promptSections = NO_PROMPT_SECTIONS,
         slackChannelId = null,
         slackLinksOnly = false,
@@ -341,8 +326,8 @@ export const getSystemPromptV2 = (
         availableExploresContent = canRunSql
             ? `No explores are available to this agent yet, but you have direct warehouse access: rather than telling the user there is no data, discover the schema with listWarehouseTables and describeWarehouseTable, then answer questions with ${
                   composer ? 'query using a sql node' : 'runSql'
-              }.${" Mention once that the semantic layer's explores are unavailable, likely because of the project's Tables configuration or the agent's tags, so the user knows answers come from raw tables."}`
-            : "No explores are available to this agent. Tell the user there is no data you can query and suggest they ask an administrator to set up explores or adjust the agent configuration. Explores can be missing because the project's Tables configuration (Project settings), the agent's tags or the user's attributes hide every explore: name these as possible causes, with the Tables configuration first.";
+              }.`
+            : 'No explores are available to this agent. Tell the user there is no data you can query and suggest they ask an administrator to set up explores or adjust the agent configuration.';
     } else if (
         args.availableExplores.length <= AVAILABLE_EXPLORES_INLINE_LIMIT
     ) {
@@ -376,36 +361,6 @@ export const getSystemPromptV2 = (
                           schema: args.warehouseSchema ?? null,
                       }
                     : null,
-                // Only a dbt project's Studio thread reads the repository; it saves when the writeback tools load.
-                dbt:
-                    promptSections.has('repoFs') ||
-                    promptSections.has('aiWriteback')
-                        ? {
-                              saves: promptSections.has('aiWriteback'),
-                              codeMode: semanticStudioCodeMode,
-                              sections: [
-                                  ...(promptSections.has('aiWriteback')
-                                      ? [
-                                            getAiWritebackSection({
-                                                // The pull request card offers linking, so the reply stays short.
-                                                attribution: null,
-                                                siteUrl,
-                                                canEditContent: false,
-                                            }),
-                                        ]
-                                      : []),
-                                  ...(promptSections.has('repoFs')
-                                      ? [
-                                            getRepoFsSection({
-                                                root: repoFsRoot,
-                                                supportsCodeSearch:
-                                                    repoFsSupportsCodeSearch,
-                                            }),
-                                        ]
-                                      : []),
-                              ],
-                          }
-                        : null,
             }),
         );
     }

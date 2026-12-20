@@ -193,9 +193,7 @@ describe('Agents over MCP', () => {
         expect(
             screen.getByText('MCP access is disabled for this organization.'),
         ).toBeInTheDocument();
-        expect(
-            screen.getByRole('radio', { name: 'Custom scope' }),
-        ).toBeEnabled();
+        expect(screen.getByRole('radio', { name: 'Custom' })).toBeEnabled();
     });
     it('saves at once, shares state in both directions and stays out of draft/discard', async () => {
         const view = renderPages({
@@ -203,9 +201,7 @@ describe('Agents over MCP', () => {
             canManageOrganization: true,
             canManageOrgAiAgent: true,
         });
-        fireEvent.click(
-            await screen.findByRole('radio', { name: 'Custom scope' }),
-        );
+        fireEvent.click(await screen.findByRole('radio', { name: 'Custom' }));
         expect(screen.getByText('1 unsaved change')).toBeInTheDocument();
         fireEvent.click(
             screen.getByRole('switch', { name: 'Agents over MCP' }),

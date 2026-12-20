@@ -29,15 +29,15 @@ import {
 } from '../../database/entities/apps';
 import { SpaceTableName } from '../../database/entities/spaces';
 import {
+    getApiSourceIntegration,
+    parseStoredApiSource,
+} from '../../services/QuerySourceService/api/apiSourceIntegrations';
+import {
     parseLiveSourceFieldState,
     type LiveSourceFieldEdits,
     type LiveSourceFieldState,
     type LiveSourceScan,
-} from '../../services/QuerySourceService/live/explores/fields';
-import {
-    getLiveIntegration,
-    parseStoredApiSource,
-} from '../../services/QuerySourceService/live/registry';
+} from '../../services/QuerySourceService/api/liveSourceFields';
 import {
     normalizeCredentialUrlHref,
     normalizeCredentialUrlOrigin,
@@ -117,61 +117,29 @@ const SERVER_OWNED_API_SOURCE_KEYS = [
     'sourceName',
     'lastScan',
     'fields',
-    'aiHint',
-    'targetLabel',
-    'cache',
 ] as const;
-
-const liveSourceCacheSchema = z.object({
-    cache: z
-        .object({
-            ttlSeconds: z.number().int().nonnegative().nullish().catch(null),
-            purgedAt: z.coerce.date().nullish().catch(null),
-        })
-        .nullish()
-        .catch(null),
-});
-
-/** A live source's cache settings, kept under `cache` in `api_source`. */
-export const readLiveSourceCacheSettings = (
-    value: unknown,
-): { cacheTtlSeconds: number | null; cachePurgedAt: Date | null } => {
-    const parsed = liveSourceCacheSchema.safeParse(value);
-    const cache = parsed.success ? parsed.data.cache : null;
-    return {
-        cacheTtlSeconds: cache?.ttlSeconds ?? null,
-        cachePurgedAt: cache?.purgedAt ?? null,
-    };
-};
 
 const readSourceName = (value: unknown): string | null => {
     const parsed = z.object({ sourceName: z.string() }).safeParse(value);
     return parsed.success ? parsed.data.sourceName : null;
 };
 
-const readSourceDetails = (value: unknown) => {
-    const { aiHint, targetLabel } = parseLiveSourceFieldState(value);
-    return { aiHint, targetLabel };
-};
-
 /** Connector settings only: drops any server-owned key a caller sent. */
 const toApiSourceSettingsJson = (apiSource: ExternalConnectionApiSource) =>
     JSON.stringify(
-        getLiveIntegration(apiSource.connector).settings.parse(apiSource),
+        getApiSourceIntegration(apiSource.connector).settingsSchema.parse(
+            apiSource,
+        ),
     );
 
-/** A deleted live source, kept so a new one can reattach to its name. */
+/** A deleted live source, kept so a new one for the same target can reuse its name. */
 export type DeletedLiveSource = {
     externalConnectionUuid: string;
-    name: string;
-    deletedAt: Date;
     origin: string;
     apiSource: ExternalConnectionApiSource;
     sourceName: string | null;
     /** Null when the source was deleted before fields could be curated. */
     fieldEdits: LiveSourceFieldEdits | null;
-    aiHint: string | null;
-    targetLabel: string | null;
 };
 
 const kindOf = (
@@ -236,10 +204,6 @@ export class ExternalConnectionModel {
             kind: row.connection_kind,
             apiSource: parseApiSource(row.api_source),
             liveSourceName: readSourceName(row.api_source),
-            ...readSourceDetails(row.api_source),
-            ...(row.api_source
-                ? readLiveSourceCacheSettings(row.api_source)
-                : {}),
             hasSecret,
             createdByUserUuid: row.created_by_user_uuid,
             updatedByUserUuid: row.updated_by_user_uuid,
@@ -929,21 +893,6 @@ export class ExternalConnectionModel {
                 .where('external_connection_uuid', uuid)
                 .update(updatePayload);
 
-            if (data.aiHint !== undefined) {
-                await trx(ExternalConnectionsTableName)
-                    .where('external_connection_uuid', uuid)
-                    .update({
-                        api_source: (data.aiHint
-                            ? trx.raw(
-                                  `api_source || jsonb_build_object('aiHint', ?::text)`,
-                                  [data.aiHint],
-                              )
-                            : trx.raw(
-                                  `api_source - 'aiHint'`,
-                              )) as unknown as string,
-                    });
-            }
-
             // Secret tri-state: `null` clears it, a non-empty string sets it,
             // and undefined/blank leaves it unchanged unless the credential's
             // auth type or credential destination changes.
@@ -993,11 +942,10 @@ export class ExternalConnectionModel {
     }
 
     /**
-     * Gives a live source the first candidate no other source of the project
-     * holds, once; a name already set is kept. Deleted sources keep holding
-     * theirs, so charts on them can't start reading another target. The
-     * project lock makes two sources named at the same time pick different
-     * names. Null when every candidate is held.
+     * Gives a live source the first candidate no other active source of the
+     * project holds, once; a name already set is kept. The project lock makes
+     * two sources named at the same time pick different names. Null when
+     * every candidate is held.
      */
     async claimLiveSourceName(
         projectUuid: string,
@@ -1011,6 +959,7 @@ export class ExternalConnectionModel {
             const rows = await trx(ExternalConnectionsTableName)
                 .select('external_connection_uuid', 'api_source')
                 .where('project_uuid', projectUuid)
+                .whereNull('deleted_at')
                 .whereNotNull('api_source');
             const current = rows.find(
                 (row) => row.external_connection_uuid === uuid,
@@ -1038,175 +987,6 @@ export class ExternalConnectionModel {
                     });
             }
             return sourceName;
-        });
-    }
-
-    /** Every explore prefix held in the project, by active or deleted sources. */
-    async listHeldLiveSourceNames(
-        projectUuid: string,
-        exceptUuid: string | null,
-    ): Promise<Set<string>> {
-        const rows = await this.database(ExternalConnectionsTableName)
-            .select('external_connection_uuid', 'api_source')
-            .where('project_uuid', projectUuid)
-            .whereNotNull('api_source');
-        return new Set(
-            rows.flatMap((row) => {
-                const name = readSourceName(row.api_source);
-                return name && row.external_connection_uuid !== exceptUuid
-                    ? [name]
-                    : [];
-            }),
-        );
-    }
-
-    /**
-     * Moves a deleted source's name, and its field edits when it has any, to
-     * a new source. False when another active source holds the name.
-     */
-    async reattachLiveSourceName(
-        projectUuid: string,
-        uuid: string,
-        sourceName: string,
-        fieldEdits: LiveSourceFieldEdits | null,
-    ): Promise<boolean> {
-        return this.database.transaction(async (trx) => {
-            await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?))', [
-                `live_source_name:${projectUuid}`,
-            ]);
-            const rows = await trx(ExternalConnectionsTableName)
-                .select('external_connection_uuid', 'api_source')
-                .where('project_uuid', projectUuid)
-                .whereNull('deleted_at')
-                .whereNotNull('api_source');
-            const isHeld = rows.some(
-                (row) =>
-                    row.external_connection_uuid !== uuid &&
-                    readSourceName(row.api_source) === sourceName,
-            );
-            if (isHeld) {
-                return false;
-            }
-            const withName = trx.raw(
-                `jsonb_set(api_source, '{sourceName}', to_jsonb(?::text))`,
-                [sourceName],
-            );
-            await trx(ExternalConnectionsTableName)
-                .where('external_connection_uuid', uuid)
-                .update({
-                    api_source: (fieldEdits
-                        ? trx.raw(`jsonb_set(?, '{fields}', ?::jsonb)`, [
-                              withName,
-                              JSON.stringify(fieldEdits),
-                          ])
-                        : withName) as unknown as string,
-                });
-            return true;
-        });
-    }
-
-    /** Stores the name the connection picker showed for the source's target. */
-    async saveLiveSourceTargetLabel(
-        uuid: string,
-        targetLabel: string,
-    ): Promise<void> {
-        await this.database(ExternalConnectionsTableName)
-            .where('external_connection_uuid', uuid)
-            .update({
-                api_source: this.database.raw(
-                    `api_source || jsonb_build_object('targetLabel', ?::text)`,
-                    [targetLabel],
-                ) as unknown as string,
-            });
-    }
-
-    /** Gives a source a deleted twin's details, keeping any it already has. */
-    async restoreLiveSourceDetails(
-        uuid: string,
-        details: { aiHint: string | null; targetLabel: string | null },
-    ): Promise<void> {
-        await this.database(ExternalConnectionsTableName)
-            .where('external_connection_uuid', uuid)
-            .update({
-                api_source: this.database.raw(
-                    `jsonb_strip_nulls(jsonb_build_object('aiHint', ?::text, 'targetLabel', ?::text)) || api_source`,
-                    [details.aiHint, details.targetLabel],
-                ) as unknown as string,
-            });
-    }
-
-    /** Null puts the source back on its integration's freshness window. */
-    async setLiveSourceCacheTtl(
-        uuid: string,
-        ttlSeconds: number | null,
-    ): Promise<void> {
-        await this.database(ExternalConnectionsTableName)
-            .where('external_connection_uuid', uuid)
-            .whereNotNull('api_source')
-            .update({
-                api_source: this.database.raw(
-                    `jsonb_set(api_source, '{cache}', COALESCE(api_source->'cache', '{}'::jsonb) || jsonb_build_object('ttlSeconds', ?::int))`,
-                    [ttlSeconds],
-                ) as unknown as string,
-            });
-    }
-
-    /** Results fetched before `at` stop being reused, for everyone. */
-    async purgeLiveSourceCache(uuid: string, at: Date): Promise<void> {
-        await this.database(ExternalConnectionsTableName)
-            .where('external_connection_uuid', uuid)
-            .whereNotNull('api_source')
-            .update({
-                api_source: this.database.raw(
-                    `jsonb_set(api_source, '{cache}', COALESCE(api_source->'cache', '{}'::jsonb) || jsonb_build_object('purgedAt', ?::text))`,
-                    [at.toISOString()],
-                ) as unknown as string,
-            });
-    }
-
-    /** Every active live source, in any project. */
-    async listLiveSourceRefs(): Promise<
-        {
-            externalConnectionUuid: string;
-            projectUuid: string;
-            connector: ApiConnectorType;
-        }[]
-    > {
-        const rows = await this.database(ExternalConnectionsTableName)
-            .where('connection_kind', 'live_source')
-            .whereNull('deleted_at')
-            .whereNotNull('api_source')
-            .select<
-                {
-                    external_connection_uuid: string;
-                    project_uuid: string;
-                    connector: ApiConnectorType;
-                }[]
-            >(
-                'external_connection_uuid',
-                'project_uuid',
-                this.database.raw("api_source->>'connector' as connector"),
-            );
-        return rows.map((row) => ({
-            externalConnectionUuid: row.external_connection_uuid,
-            projectUuid: row.project_uuid,
-            connector: row.connector,
-        }));
-    }
-
-    /**
-     * Runs a rebuild alone for this source, so a rebuild that read older
-     * field edits can't overwrite one that read newer edits.
-     */
-    async withLiveSourceBuildLock<T>(
-        uuid: string,
-        rebuild: () => Promise<T>,
-    ): Promise<T> {
-        return this.database.transaction(async (trx) => {
-            await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?))', [
-                `live_source_build:${uuid}`,
-            ]);
-            return rebuild();
         });
     }
 
@@ -1288,13 +1068,7 @@ export class ExternalConnectionModel {
         projectUuid: string,
     ): Promise<DeletedLiveSource[]> {
         const rows = await this.database(ExternalConnectionsTableName)
-            .select(
-                'external_connection_uuid',
-                'name',
-                'deleted_at',
-                'origin',
-                'api_source',
-            )
+            .select('external_connection_uuid', 'origin', 'api_source')
             .where('project_uuid', projectUuid)
             .whereNotNull('deleted_at')
             .whereNotNull('api_source')
@@ -1305,14 +1079,11 @@ export class ExternalConnectionModel {
                 ? [
                       {
                           externalConnectionUuid: row.external_connection_uuid,
-                          name: row.name,
-                          deletedAt: row.deleted_at as Date,
                           origin: row.origin,
                           apiSource,
                           sourceName: readSourceName(row.api_source),
                           fieldEdits: parseLiveSourceFieldState(row.api_source)
                               .fields,
-                          ...readSourceDetails(row.api_source),
                       },
                   ]
                 : [];
@@ -1333,13 +1104,6 @@ export class ExternalConnectionModel {
             // deleted_at filter in listAppLinks/resolveAppAlias, while
             // linkToApp's onConflict(...).ignore() silently no-ops a re-link.
             await trx(AppExternalConnectionsTableName)
-                .where('external_connection_uuid', uuid)
-                .delete();
-            // There is no restore, so the credentials and the call log go now.
-            // The row stays only to keep its slug and, for a live source, its
-            // name and field edits for reattach.
-            await ExternalConnectionModel.deleteSecret(trx, uuid);
-            await trx(ApiSourceCallsTableName)
                 .where('external_connection_uuid', uuid)
                 .delete();
         });
@@ -1869,16 +1633,12 @@ export class ExternalConnectionModel {
                 {
                     external_connection_uuid: string;
                     api_calls: string | null;
-                    cache_hits: string | null;
                     response_bytes: string | null;
                     median_duration_ms: number | null;
                 }[]
             >(
                 'external_connection_uuid',
                 this.database.raw('sum(api_calls) as api_calls'),
-                this.database.raw(
-                    'count(*) filter (where cache_hit) as cache_hits',
-                ),
                 this.database.raw('sum(response_bytes) as response_bytes'),
                 // Reused results never reach the integration, so they'd drag the median to 0.
                 this.database.raw(
@@ -1888,7 +1648,6 @@ export class ExternalConnectionModel {
         return rows.map((row) => ({
             externalConnectionUuid: row.external_connection_uuid,
             apiCalls: Number(row.api_calls ?? 0),
-            cacheHits: Number(row.cache_hits ?? 0),
             responseBytes: Number(row.response_bytes ?? 0),
             medianDurationMs:
                 row.median_duration_ms === null

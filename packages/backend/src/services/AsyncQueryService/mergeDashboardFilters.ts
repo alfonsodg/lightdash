@@ -60,7 +60,7 @@ const uniqueRules = (rules: DashboardFilterRule[]): DashboardFilterRule[] =>
         (rule, index) => rules.findIndex((r) => r.id === rule.id) === index,
     );
 
-export const unionDashboardFilters = (
+const unionDashboardFilters = (
     bySourceId: Record<string, DashboardFilters>,
 ): DashboardFilters => {
     const all = Object.values(bySourceId);
@@ -71,7 +71,7 @@ export const unionDashboardFilters = (
     };
 };
 
-export const filtersForExplore = (
+const filtersForExplore = (
     explore: Explore,
     rules: DashboardFilters,
 ): DashboardFilters => {

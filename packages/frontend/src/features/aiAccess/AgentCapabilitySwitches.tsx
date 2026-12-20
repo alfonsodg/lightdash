@@ -120,8 +120,7 @@ export const AgentCapabilitySwitches = ({
             <Callout variant="info">
                 <Stack gap="xs">
                     <Text size="sm">
-                        These permissions apply to every role, custom roles
-                        included.
+                        These limits apply to every role, custom roles included.
                     </Text>
                     <Text size="sm">
                         Custom roles keep their own agent permissions.{' '}

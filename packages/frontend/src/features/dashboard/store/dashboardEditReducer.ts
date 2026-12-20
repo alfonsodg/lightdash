@@ -12,11 +12,7 @@ import {
 } from '@lightdash/common';
 import { createAction, type UnknownAction } from '@reduxjs/toolkit';
 import { isEqual, sortBy } from 'es-toolkit/compat';
-import {
-    getTilesWithTileAt,
-    getTilesWithTileWidth,
-    tidyTiles,
-} from '../../dashboardTabs/gridUtils';
+import { tidyTiles } from '../../dashboardTabs/gridUtils';
 
 /**
  * An unsaved edit of a saved setting. It applies only while the saved value
@@ -50,8 +46,6 @@ const EMPTY_TILE_LAYOUT_HISTORY: TileLayoutHistory = {
 // Each step holds one small record per tile, so a long history stays cheap
 const TILE_LAYOUT_HISTORY_LIMIT = 50;
 
-export type CanvasBackground = 'columns' | 'dots' | 'grid';
-
 export type DashboardEditState = {
     /** Undefined until the page seeds it from the loaded dashboard */
     tiles: Dashboard['tiles'] | undefined;
@@ -60,10 +54,6 @@ export type DashboardEditState = {
     tileLayoutHistory: TileLayoutHistory;
     /** How large the editor draws the tile grid; 1 is actual size */
     canvasZoom: number;
-    /** What the editor draws behind the tiles to show the grid */
-    canvasBackground: CanvasBackground;
-    /** The tile the editor picked to act on; never saved */
-    selectedTileUuid: string | null;
     /** Always sorted by `order` */
     tabs: Dashboard['tabs'];
     haveTabsChanged: boolean;
@@ -82,7 +72,7 @@ export type DashboardEditState = {
         DateGranularity | string | undefined
     > | null;
     hasDefaultDateZoomGranularityChanged: boolean;
-    /** Staged sections of the controls bar, in display order */
+    /** Staged sections of the controls rail, in display order */
     controlSections: DashboardControlSection[];
     haveControlSectionsChanged: boolean;
     /** The bar's order of every control: the saved one, or the editor's reorder */
@@ -95,8 +85,6 @@ export const initialDashboardEditState: DashboardEditState = {
     haveTilesChanged: false,
     tileLayoutHistory: EMPTY_TILE_LAYOUT_HISTORY,
     canvasZoom: 1,
-    canvasBackground: 'grid',
-    selectedTileUuid: null,
     tabs: [],
     haveTabsChanged: false,
     activeTab: undefined,
@@ -154,21 +142,9 @@ export const dashboardEditActions = {
     moveTiles: createAction<TileLayout[]>('dashboardEdit/moveTiles'),
     /** Closes gaps and widens rows to the full grid: one undo step */
     tidyTiles: createAction('dashboardEdit/tidyTiles'),
-    /** A width picked for one tile on the tab in view: one undo step */
-    setTileWidth: createAction<{ uuid: string; w: number }>(
-        'dashboardEdit/setTileWidth',
-    ),
-    /** Puts a tile on the tab in view at a cell and selects it */
-    placeTile: createAction<{ uuid: string; x: number; y: number }>(
-        'dashboardEdit/placeTile',
-    ),
-    selectTile: createAction<string | null>('dashboardEdit/selectTile'),
     undoTileLayout: createAction('dashboardEdit/undoTileLayout'),
     redoTileLayout: createAction('dashboardEdit/redoTileLayout'),
     setCanvasZoom: createAction<number>('dashboardEdit/setCanvasZoom'),
-    setCanvasBackground: createAction<CanvasBackground>(
-        'dashboardEdit/setCanvasBackground',
-    ),
     setHaveTilesChanged: createAction<boolean>(
         'dashboardEdit/setHaveTilesChanged',
     ),
@@ -455,36 +431,7 @@ export const dashboardEditReducer = (
     action: UnknownAction,
 ): DashboardEditState => {
     if (dashboardEditActions.setTiles.match(action)) {
-        const next = set(state, 'tiles', action.payload);
-        return action.payload?.some(
-            (tile) => tile.uuid === state.selectedTileUuid,
-        )
-            ? next
-            : set(next, 'selectedTileUuid', null);
-    }
-    if (dashboardEditActions.setTileWidth.match(action)) {
-        return moveTilesTo(
-            state,
-            getTilesWithTileWidth(
-                tilesInView(state),
-                action.payload.uuid,
-                action.payload.w,
-            ),
-        );
-    }
-    if (dashboardEditActions.placeTile.match(action)) {
-        const { uuid, x, y } = action.payload;
-        return set(
-            moveTilesTo(
-                state,
-                getTilesWithTileAt(tilesInView(state), uuid, { x, y }),
-            ),
-            'selectedTileUuid',
-            uuid,
-        );
-    }
-    if (dashboardEditActions.selectTile.match(action)) {
-        return set(state, 'selectedTileUuid', action.payload);
+        return set(state, 'tiles', action.payload);
     }
     if (dashboardEditActions.moveTiles.match(action)) {
         return moveTilesTo(state, action.payload);
@@ -500,9 +447,6 @@ export const dashboardEditReducer = (
     }
     if (dashboardEditActions.setCanvasZoom.match(action)) {
         return set(state, 'canvasZoom', action.payload);
-    }
-    if (dashboardEditActions.setCanvasBackground.match(action)) {
-        return set(state, 'canvasBackground', action.payload);
     }
     // A clean draft (saved or discarded) starts a new history
     if (dashboardEditActions.setHaveTilesChanged.match(action)) {
@@ -624,15 +568,16 @@ export const dashboardEditReducer = (
     if (dashboardEditActions.setHaveControlSectionsChanged.match(action)) {
         return set(state, 'haveControlSectionsChanged', action.payload);
     }
-    // A new section ends the bar's last line, stored as an order; a stored
-    // order ends the last line with it
+    // A new section joins the line of the one before it, stored as an order;
+    // the first starts one. A stored order ends the last line with it
     if (dashboardEditActions.addControlSection.match(action)) {
         const { section, barOrder } = action.payload;
         const withSection = withControlSections(state, [
             ...state.controlSections,
             section,
         ]);
-        return (state.controlOrder?.length ?? 0) === 0
+        return state.controlSections.length > 0 &&
+            (state.controlOrder?.length ?? 0) === 0
             ? {
                   ...withSection,
                   controlOrder: [

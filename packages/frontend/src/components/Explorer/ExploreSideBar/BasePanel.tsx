@@ -1,5 +1,9 @@
 import { subject } from '@casl/ability';
-import { ExploreType, type SummaryExplore } from '@lightdash/common';
+import {
+    ExploreType,
+    FeatureFlags,
+    type SummaryExplore,
+} from '@lightdash/common';
 import { TextInput, Stack, ActionIcon } from '@mantine/core';
 import { useDebouncedValue } from '@mantine/hooks';
 import {
@@ -16,6 +20,7 @@ import { useExplores } from '../../../hooks/useExplores';
 import { useOptionalProjectRoute } from '../../../hooks/useProjectRoute';
 import { useProjectTableGroups } from '../../../hooks/useProjectTableGroups';
 import { useProjectUuid } from '../../../hooks/useProjectUuid';
+import { useServerFeatureFlag } from '../../../hooks/useServerOrClientFeatureFlag';
 import { Can } from '../../../providers/Ability';
 import { getBindingConnectionUuid } from '../../common/connectionName';
 import MantineIcon from '../../common/MantineIcon';
@@ -62,6 +67,9 @@ const BasePanel = ({ onExploreClick, shouldHideExplore }: Props) => {
         useExploreConnectionFilter(projectUuid);
     const tableGroupsResult = useProjectTableGroups(projectUuid);
     const { data: org } = useOrganization();
+    const { data: externalSourcesFlag } = useServerFeatureFlag(
+        FeatureFlags.ExternalSources,
+    );
 
     const filteredExplores = useMemo(() => {
         const validSearch = debouncedSearch
@@ -135,12 +143,10 @@ const BasePanel = ({ onExploreClick, shouldHideExplore }: Props) => {
         customUngroupedExplores,
         sortedPreAggregateExplores,
         sortedExternalSourceExplores,
-        sortedLiveSourceExplores,
     ] = useMemo(() => {
         if (!filteredExplores) {
             return [
                 [],
-                [] as SummaryExplore[],
                 [] as SummaryExplore[],
                 [] as SummaryExplore[],
                 [] as SummaryExplore[],
@@ -152,15 +158,14 @@ const BasePanel = ({ onExploreClick, shouldHideExplore }: Props) => {
         const customExplores: SummaryExplore[] = [];
         const preAggregateExplores: SummaryExplore[] = [];
         const externalSourceExplores: SummaryExplore[] = [];
-        const liveSourceExplores: SummaryExplore[] = [];
 
         for (const explore of filteredExplores) {
             if (explore.type === ExploreType.PRE_AGGREGATE) {
                 preAggregateExplores.push(explore);
             } else if (explore.type === ExploreType.EXTERNAL_SOURCE) {
-                externalSourceExplores.push(explore);
-            } else if (explore.type === ExploreType.API_SOURCE) {
-                liveSourceExplores.push(explore);
+                if (externalSourcesFlag?.enabled === true) {
+                    externalSourceExplores.push(explore);
+                }
             } else if (exploreHasGroups(explore)) {
                 groupedExplores.push(explore);
             } else if (explore.type === ExploreType.VIRTUAL) {
@@ -177,7 +182,6 @@ const BasePanel = ({ onExploreClick, shouldHideExplore }: Props) => {
         defaultExplores.sort((a, b) => a.label.localeCompare(b.label));
         customExplores.sort((a, b) => a.label.localeCompare(b.label));
         externalSourceExplores.sort((a, b) => a.label.localeCompare(b.label));
-        liveSourceExplores.sort((a, b) => a.label.localeCompare(b.label));
         preAggregateExplores.sort((a, b) =>
             (getPreAggregateName(a) ?? '').localeCompare(
                 getPreAggregateName(b) ?? '',
@@ -190,9 +194,8 @@ const BasePanel = ({ onExploreClick, shouldHideExplore }: Props) => {
             customExplores,
             preAggregateExplores,
             externalSourceExplores,
-            liveSourceExplores,
         ];
-    }, [filteredExplores, tableGroupDetails]);
+    }, [externalSourcesFlag?.enabled, filteredExplores, tableGroupDetails]);
 
     const handleExploreClick = useCallback(
         (explore: SummaryExplore) => {
@@ -306,7 +309,6 @@ const BasePanel = ({ onExploreClick, shouldHideExplore }: Props) => {
                             externalSourceExplores={
                                 sortedExternalSourceExplores
                             }
-                            liveSourceExplores={sortedLiveSourceExplores}
                             searchQuery={debouncedSearch}
                             connections={connections}
                             onExploreClick={handleExploreClick}

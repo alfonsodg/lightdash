@@ -35,10 +35,10 @@ import {
     createAgentExecutionContext,
 } from '../AiAccessService/agentExecutionContext';
 import {
-    buildLiveExplores,
+    buildApiSourceExplores,
     toScannedLiveSourceFields,
-} from '../QuerySourceService/live/explores/build';
-import { getInitialLiveSourceFieldEdits } from '../QuerySourceService/live/explores/fields';
+} from '../QuerySourceService/api/apiSourceExplores';
+import { getInitialLiveSourceFieldEdits } from '../QuerySourceService/api/liveSourceFields';
 import { DocumentService } from './DocumentService';
 
 const userUuid = 'document-author';
@@ -1982,7 +1982,7 @@ describe('DocumentService live data source charts', () => {
             apiSource.connector,
             {},
         );
-        const [explore] = buildLiveExplores({
+        const [explore] = buildApiSourceExplores({
             connectionUuid: '03386598-7a51-45b2-b1f9-5ef55bd09016',
             sourceName: 'google_analytics',
             name: 'Google Analytics',

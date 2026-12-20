@@ -14,7 +14,6 @@ import {
     ContentType,
     DATA_APP_VIZ_TEMPLATE,
     dataAppVizSchema,
-    DEFAULT_COMPOSER_QUERY_MAX_LIMIT,
     DimensionType,
     DOCUMENT_CONVERSATION_TAGS,
     documentAsCodeSchema,
@@ -29,13 +28,11 @@ import {
     getAppDisplayName,
     getConnectionDefaults,
     getContentAsCodePathFromLtreePath,
-    getDateZoomXAxisFieldId,
     getDocumentSummaryMarkdown,
     getDocumentUrl,
     getErrorMessage,
     getItemMap,
     getLtreePathFromContentAsCodePath,
-    getTileControl,
     getValidAiQueryLimit,
     isDashboardChartTileType,
     isDashboardSqlChartTile,
@@ -46,7 +43,6 @@ import {
     isGitProjectType,
     JobStatusType,
     mcpDocumentEditSchema,
-    normalizeDateZoomConfig,
     NotFoundError,
     ParameterError,
     parseDocumentBlocks,
@@ -55,7 +51,6 @@ import {
     QueryHistoryStatus,
     QuerySurface,
     RequestMethod,
-    resolveTileDateZoom,
     SessionUser,
     shouldUseStaticFilterAutocomplete,
     SourceQuerySubmission,
@@ -74,18 +69,15 @@ import {
     type AppExternalConnectionLink,
     type ChartAsCode,
     type CustomChartType,
-    type Dashboard,
     type DashboardAsCode,
     type DataAppCreationExperience,
     type DataAppVizSchema,
-    type DateZoom,
     type Document,
     type FieldValueSearchResult,
     type McpCustomChartType,
     type McpListCustomChartTypesOutput,
     type ParameterDefinitions,
     type PersistedDataAppDataReferences,
-    type SavedChartDAO,
     type SchedulerAiAugmentation,
     type SqlChart,
     type SqlChartAsCode,
@@ -216,7 +208,6 @@ import {
     assertAgentKeepsDocumentMerges,
 } from '../ai/utils/agentMergeGuard';
 import { AiAgentContentValidation } from '../ai/utils/AiAgentContentValidation';
-import { readWithContentTypeFallback } from '../ai/utils/contentTypeFallback';
 import {
     expandMetricsWithPopAdditionalMetrics,
     populateCustomMetricsSQL,
@@ -540,10 +531,7 @@ type AiAgentToolsServiceDependencies = {
     projectContextModel: ProjectContextModel;
     aiAgentDocumentModel: AiAgentDocumentModel;
     aiDeepResearchRunModel: AiDeepResearchRunModel;
-    aiAgentModel: Pick<
-        AiAgentModel,
-        'findToolResultsByToolCallIds' | 'findThreadDashboardRuntimeOverrides'
-    >;
+    aiAgentModel: Pick<AiAgentModel, 'findToolResultsByToolCallIds'>;
     featureFlagService: FeatureFlagService;
     shareService: ShareService;
     userService: UserService;
@@ -3657,24 +3645,14 @@ export class AiAgentToolsService extends BaseService {
                     });
                 }
 
-                // Never edit another type in place; name it so the agent retries.
-                const { value: currentContent, type: foundType } =
-                    await readWithContentTypeFallback({
+                const currentContent = await this.readContentAsCode(
+                    context,
+                    {
                         slug,
                         type,
-                        types: ['dashboard', 'chart', 'sql_chart'],
-                        read: (readType) =>
-                            this.readContentAsCode(
-                                context,
-                                { slug, type: readType },
-                                readType === type ? 'update' : 'read',
-                            ),
-                    });
-                if (foundType !== type) {
-                    throw new NotFoundError(
-                        `No ${type} "${slug}" could be edited; "${slug}" is a ${foundType}. Edit it with type ${foundType}.`,
-                    );
-                }
+                    },
+                    'update',
+                );
                 // Charts can be persisted with a null `chartConfig.config` (e.g.
                 // table charts with no viz settings). The chart-as-code schema
                 // accepts an object or an absent config but rejects null, so
@@ -4425,10 +4403,6 @@ export class AiAgentToolsService extends BaseService {
                         `Chart not found: ${args.chartUuid}`,
                         'read',
                     );
-                    await this.assertSavedChartFieldsInScope(
-                        context,
-                        args.chartUuid,
-                    );
 
                     await context.onWarehouseQuery?.();
                     return this.asyncQueryService.executeSavedChartQueryAndGetResults(
@@ -4475,18 +4449,6 @@ export class AiAgentToolsService extends BaseService {
                         `Chart ${args.chartUuid} not found on dashboard ${args.dashboardSlug}`,
                     );
                 }
-                await this.assertSavedChartFieldsInScope(
-                    context,
-                    args.chartUuid,
-                );
-
-                const { dateZoom, savedChart } =
-                    await this.resolveDashboardTileDateZoom(
-                        context,
-                        dashboard,
-                        tile.uuid,
-                        args.chartUuid,
-                    );
 
                 await context.onWarehouseQuery?.();
                 return this.asyncQueryService.executeDashboardChartQueryAndGetResults(
@@ -4498,10 +4460,6 @@ export class AiAgentToolsService extends BaseService {
                         tileUuid: tile.uuid,
                         dashboardFilters: dashboard.filters,
                         dashboardSorts: [],
-                        ...(dateZoom ? { dateZoom } : {}),
-                        ...(savedChart
-                            ? { preloadedSavedChart: savedChart }
-                            : {}),
                         limit,
                         context: context.defaultQueryExecutionContext,
                         querySurface: context.querySurface,
@@ -4514,91 +4472,6 @@ export class AiAgentToolsService extends BaseService {
                 );
             },
         );
-    }
-
-    /** A tag-scoped agent may only run a saved chart whose explore and fields its tags expose. */
-    private async assertSavedChartFieldsInScope(
-        context: AiAgentToolsRuntimeContext,
-        chartUuid: string,
-    ) {
-        if (!context.tags || context.tags.length === 0) return;
-
-        const { metricQuery } = await this.savedChartService.get(
-            chartUuid,
-            context.account,
-            { projectUuid: context.projectUuid },
-        );
-        const explore = await this.getExploreForRuntime(context, {
-            table: metricQuery.exploreName,
-        });
-        AiAgentToolsService.assertSelectedFieldsExist(
-            explore,
-            [...metricQuery.dimensions, ...metricQuery.metrics],
-            metricQuery.additionalMetrics ?? [],
-            metricQuery.customDimensions ?? [],
-        );
-    }
-
-    /** The date zoom the dashboard applies to the tile: the viewer's picks attached to the thread, else the saved grains. */
-    private async resolveDashboardTileDateZoom(
-        context: AiAgentToolsRuntimeContext,
-        dashboard: Pick<Dashboard, 'uuid' | 'config'>,
-        tileUuid: string,
-        chartUuid: string,
-    ): Promise<{
-        dateZoom: DateZoom | undefined;
-        /** Loaded for the x-axis field, so the query need not load it again */
-        savedChart: SavedChartDAO | null;
-    }> {
-        // A viewer can pick a zoom on a dashboard that saves none, so a thread is always read
-        const overrides = context.threadUuid
-            ? await this.aiAgentModel.findThreadDashboardRuntimeOverrides(
-                  context.threadUuid,
-                  dashboard.uuid,
-              )
-            : null;
-        const config = normalizeDateZoomConfig(dashboard.config);
-        const savedGranularity = dashboard.config?.isDateZoomDisabled
-            ? undefined
-            : dashboard.config?.defaultDateZoomGranularity;
-        // Absent: as saved. Null: the viewer cleared it.
-        const globalGranularity =
-            overrides?.dateZoom === undefined
-                ? savedGranularity
-                : overrides.dateZoom?.granularity;
-
-        let savedChart: SavedChartDAO | null = null;
-        let defaultXAxisFieldId: string | undefined;
-        if (
-            globalGranularity !== undefined &&
-            getTileControl(config, tileUuid) === undefined
-        ) {
-            savedChart = await this.savedChartModel.get(chartUuid, undefined, {
-                projectUuid: context.projectUuid,
-            });
-            defaultXAxisFieldId = getDateZoomXAxisFieldId(
-                savedChart.chartConfig,
-                await this.projectService.getExplore(
-                    context.account,
-                    context.projectUuid,
-                    savedChart.metricQuery.exploreName,
-                ),
-            );
-        }
-
-        const dateZoom = resolveTileDateZoom({
-            config,
-            tileUuid,
-            // A grain stored as saved gives way to the config, which may have changed since
-            runtimeGranularities: Object.fromEntries(
-                (overrides?.dateZoomControls ?? [])
-                    .filter((control) => control.isViewerPick === true)
-                    .map((control) => [control.uuid, control.granularity]),
-            ),
-            globalGranularity,
-            defaultXAxisFieldId,
-        });
-        return { dateZoom, savedChart };
     }
 
     private runSqlJob(
@@ -4894,12 +4767,10 @@ export class AiAgentToolsService extends BaseService {
             onNodeStatus,
             deadlineMs,
             timeoutMessage,
-            readAllTerminalRows = false,
         }: Parameters<RunComposerQueriesFn>[0] & {
             deadlineMs: number;
             /** Fails the run at the deadline instead of returning running. */
             timeoutMessage?: string;
-            readAllTerminalRows?: boolean;
         },
     ): ReturnType<RunComposerQueriesUntilDeadlineFn> {
         return wrapSentryTransaction(
@@ -5048,13 +4919,12 @@ export class AiAgentToolsService extends BaseService {
                 const terminalQuery = queries.find(
                     (query) => query.nodeId === terminalNodeId,
                 );
-                const terminalLimit =
+                // Callers read only a preview; rowCount comes from the stored total.
+                const pageSize = Math.min(
                     terminalQuery?.limit ??
-                    this.lightdashConfig.ai.copilot.maxQueryLimit;
-                // Previews leave rowCount to the stored total.
-                const pageSize = readAllTerminalRows
-                    ? terminalLimit
-                    : Math.min(terminalLimit, COMPOSER_QUERY_PREVIEW_ROW_LIMIT);
+                        this.lightdashConfig.ai.copilot.maxQueryLimit,
+                    COMPOSER_QUERY_PREVIEW_ROW_LIMIT,
+                );
 
                 const otherUnreadSubmissions = submissions.filter(
                     (submission) =>
@@ -5163,7 +5033,6 @@ export class AiAgentToolsService extends BaseService {
             page: 1,
             aiAccessOnly: true,
             pageSize,
-            maxPageSize: DEFAULT_COMPOSER_QUERY_MAX_LIMIT,
         });
     }
 
@@ -5567,18 +5436,22 @@ export class AiAgentToolsService extends BaseService {
             `${AiAgentToolsService.transactionPrefix(context)}.searchFieldValues`,
             args,
             async () => {
-                // Every source may only search fields of an explore in its scope.
-                const explore = await this.getExploreForRuntime(context, {
-                    table: args.table,
-                });
-                AiAgentToolsService.assertFieldInExplore(args.fieldId, explore);
+                if (context.source === 'mcp') {
+                    const explore = await this.getExploreForRuntime(context, {
+                        table: args.table,
+                    });
+                    AiAgentToolsService.assertFieldInExplore(
+                        args.fieldId,
+                        explore,
+                    );
+                }
 
                 const query = args.query ?? '';
                 const isEmptyQuery = query.trim() === '';
 
                 // Serve values known from field metadata before the warehouse guard.
-                const curatedResult = AiAgentToolsService.getStaticFieldValues(
-                    explore,
+                const curatedResult = await this.getStaticFieldValues(
+                    context,
                     args,
                     query,
                 );
@@ -5634,9 +5507,12 @@ export class AiAgentToolsService extends BaseService {
                     context.source === 'mcp'
                         ? QueryExecutionContext.MCP_SEARCH_FIELD_VALUES
                         : QueryExecutionContext.AI;
+                const explore = await this.getExploreForRuntime(context, {
+                    table: args.table,
+                }).catch(() => null);
                 // Live sources answer through their API, which only the async query path reaches
                 const results =
-                    explore.type === ExploreType.API_SOURCE
+                    explore?.type === ExploreType.API_SOURCE
                         ? await this.asyncQueryService.searchFieldValuesAndWait(
                               {
                                   account: context.account,
@@ -5680,11 +5556,22 @@ export class AiAgentToolsService extends BaseService {
     }
 
     /** Serve values known from field metadata without querying the warehouse. */
-    private static getStaticFieldValues(
-        explore: Explore,
+    private async getStaticFieldValues(
+        context: AiAgentToolsRuntimeContext,
         args: Parameters<SearchFieldValuesFn>[0],
         query: string,
-    ): FieldValueSearchResult<string | boolean> | undefined {
+    ): Promise<FieldValueSearchResult<string | boolean> | undefined> {
+        let explore: Explore;
+        try {
+            explore = await this.getExploreForRuntime(context, {
+                table: args.table,
+            });
+        } catch (e) {
+            Logger.warn(
+                `[ai-field-values] could not resolve explore "${args.table}" for curated values: ${getErrorMessage(e)}`,
+            );
+            return undefined;
+        }
         const field = findFieldByIdInExplore(explore, args.fieldId);
         if (!field || !isDimension(field)) return undefined;
         if (
@@ -5727,14 +5614,26 @@ export class AiAgentToolsService extends BaseService {
                 if (!context.agentUuid) {
                     return [];
                 }
-                const [documents, researchDocuments] = await Promise.all([
-                    this.aiAgentDocumentModel.findAllForAgent({
-                        organizationUuid: context.organizationUuid,
-                        agentUuid: context.agentUuid,
-                        projectUuid: context.projectUuid,
-                    }),
-                    this.findThreadResearchDocuments(context),
-                ]);
+                const [documents, deepResearchRuns, researchDocuments] =
+                    await Promise.all([
+                        this.aiAgentDocumentModel.findAllForAgent({
+                            organizationUuid: context.organizationUuid,
+                            agentUuid: context.agentUuid,
+                            projectUuid: context.projectUuid,
+                        }),
+                        context.threadUuid
+                            ? this.aiDeepResearchRunModel.findReportSummariesByThreadScoped(
+                                  {
+                                      aiThreadUuid: context.threadUuid,
+                                      organizationUuid:
+                                          context.organizationUuid,
+                                      projectUuid: context.projectUuid,
+                                      createdByUserUuid: context.user.userUuid,
+                                  },
+                              )
+                            : [],
+                        this.findThreadResearchDocuments(context),
+                    ]);
                 const publishedResearchDocuments: AiAgentDocumentSummary[] =
                     researchDocuments.map(({ run, document }) => ({
                         uuid: run.ai_deep_research_run_uuid,
@@ -5763,7 +5662,38 @@ export class AiAgentToolsService extends BaseService {
                         createdAt: run.created_at,
                         updatedAt: document.updatedAt,
                     }));
-                return [...documents, ...publishedResearchDocuments];
+                const deepResearchDocuments: AiAgentDocumentSummary[] =
+                    deepResearchRuns.map((run) => ({
+                        uuid: run.ai_deep_research_run_uuid,
+                        organizationUuid: run.organization_uuid,
+                        projectUuid: run.project_uuid,
+                        name: run.prompt,
+                        originalFilename: `${run.ai_deep_research_run_uuid}.md`,
+                        mimeType: 'text/markdown',
+                        contentSizeBytes: run.content_size_bytes,
+                        alwaysIncludeInContext: false,
+                        summary: {
+                            description:
+                                'Deep Research report from this conversation.',
+                            definedTerms: [],
+                            relatedExploreNames: [],
+                            useWhen: `Answering follow-up questions about: ${run.prompt}`,
+                            relevance: 'high',
+                            warning:
+                                'Read-only and available only in this conversation.',
+                        },
+                        agentAccess: [],
+                        createdByUserUuid: run.created_by_user_uuid,
+                        updatedByUserUuid: null,
+                        createdAt: run.created_at,
+                        updatedAt: run.updated_at,
+                    }));
+
+                return [
+                    ...documents,
+                    ...deepResearchDocuments,
+                    ...publishedResearchDocuments,
+                ];
             },
         );
     }
@@ -5794,6 +5724,24 @@ export class AiAgentToolsService extends BaseService {
                     return content;
                 }
                 if (context.threadUuid) {
+                    const run =
+                        await this.aiDeepResearchRunModel.findReportByUuidThreadScoped(
+                            {
+                                aiDeepResearchRunUuid: args.documentUuid,
+                                aiThreadUuid: context.threadUuid,
+                                organizationUuid: context.organizationUuid,
+                                projectUuid: context.projectUuid,
+                                createdByUserUuid: context.user.userUuid,
+                            },
+                        );
+                    if (run?.result_markdown) {
+                        return {
+                            uuid: run.ai_deep_research_run_uuid,
+                            name: run.prompt,
+                            mimeType: 'text/markdown',
+                            content: run.result_markdown,
+                        };
+                    }
                     const published = (
                         await this.findThreadResearchDocuments(context)
                     ).find(

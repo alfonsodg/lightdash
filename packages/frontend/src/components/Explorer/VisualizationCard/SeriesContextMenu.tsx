@@ -3,7 +3,6 @@ import {
     getItemMap,
     hasCustomBinDimension,
     isField,
-    isOtherPivotReference,
     type ApiExploreResults,
     type EChartsSeries,
 } from '@lightdash/common';
@@ -214,10 +213,7 @@ export const SeriesContextMenu: FC<{
                     })}
                 >
                     {hasSourceActions &&
-                        !hasCustomBinDimension(metricQuery) &&
-                        !isOtherPivotReference(
-                            underlyingData?.pivotReference,
-                        ) && (
+                        !hasCustomBinDimension(metricQuery) && (
                             <Menu.Item
                                 leftSection={<MantineIcon icon={IconStack} />}
                                 onClick={handleViewUnderlyingData}

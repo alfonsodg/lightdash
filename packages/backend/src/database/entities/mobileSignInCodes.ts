@@ -9,14 +9,11 @@ export type DbMobileSignInCodeStatus =
     | 'declined'
     | 'redeemed';
 
-export type DbMobileSignInDeclinedBy = 'web' | 'phone' | 'failed_redeems';
-
 export type DbMobileSignInCode = {
     mobile_sign_in_code_uuid: string;
     code_hash: string;
     user_uuid: string;
     organization_uuid: string;
-    sign_in_source_project_uuid: string | null;
     session_id_hash: string;
     approval_nonce_hash: string;
     status: DbMobileSignInCodeStatus;
@@ -31,7 +28,6 @@ export type DbMobileSignInCode = {
     claimed_at: Date | null;
     decided_at: Date | null;
     redeemed_at: Date | null;
-    declined_by: DbMobileSignInDeclinedBy | null;
 };
 
 type DbMobileSignInCodeInsert = Pick<
@@ -42,16 +38,13 @@ type DbMobileSignInCodeInsert = Pick<
     | 'organization_uuid'
     | 'session_id_hash'
     | 'approval_nonce_hash'
-    | 'sign_in_source_project_uuid'
 > & {
     expires_at: Date | Knex.Raw;
 };
 
 type Updatable<T> = { [K in keyof T]?: T[K] | Knex.Raw };
 
-type DbMobileSignInCodeUpdate = Updatable<
-    Omit<DbMobileSignInCode, 'sign_in_source_project_uuid'>
->;
+type DbMobileSignInCodeUpdate = Updatable<DbMobileSignInCode>;
 
 export type MobileSignInCodesTable = Knex.CompositeTableType<
     DbMobileSignInCode,

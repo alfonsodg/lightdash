@@ -42,6 +42,7 @@ import {
     classifyFieldValueSearchError,
     type FieldValueSearchErrorKind,
 } from '../../../../hooks/fieldValueSearchError';
+import useHealth from '../../../../hooks/health/useHealth';
 import {
     MAX_AUTOCOMPLETE_RESULTS,
     useFieldValues,
@@ -247,6 +248,8 @@ const FilterStringAutoComplete: FC<Props> = ({
         throw new Error('projectUuid is required in FiltersProvider');
     }
 
+    const { data: healthData } = useHealth();
+
     const [search, setSearch] = useState('');
     const [pastePopUpOpened, setPastePopUpOpened] = useState(false);
     const [tempPasteValues, setTempPasteValues] = useState<
@@ -281,7 +284,6 @@ const FilterStringAutoComplete: FC<Props> = ({
         isInitialLoading,
         results,
         refreshedAt,
-        hasCachedResults,
         refetch,
         reset,
         error,
@@ -617,7 +619,8 @@ const FilterStringAutoComplete: FC<Props> = ({
                                 ) : null
                             }
                             footer={
-                                hasCachedResults && canRefreshAutocomplete ? (
+                                healthData?.hasCacheAutocompleResults &&
+                                canRefreshAutocomplete ? (
                                     <RefreshIndicator
                                         refreshedAtRef={refreshedAtRef}
                                         onRefresh={() => {

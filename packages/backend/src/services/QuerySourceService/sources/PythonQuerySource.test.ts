@@ -32,7 +32,6 @@ const submitArgs = (
     account,
     projectUuid,
     context: QueryExecutionContext.AI,
-    submission: [],
     query,
     resolvedReferences,
     parameters: {},
@@ -40,7 +39,6 @@ const submitArgs = (
     invalidateCache: false,
     pivotConfiguration: null,
     plan: null,
-    authority: { kind: 'request' },
 });
 
 describe('PythonQuerySource', () => {
@@ -105,7 +103,6 @@ describe('PythonQuerySource', () => {
             invalidateCache: true,
             context: QueryExecutionContext.AI,
             querySurface: undefined,
-            authority: { kind: 'request' },
         });
     });
 });

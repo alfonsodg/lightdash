@@ -78,6 +78,7 @@ type ContentProps = HeaderActionHandlers & {
 const DashboardChartEditorView: FC<
     Pick<
         ContentProps,
+        | 'editChart'
         | 'onExploreSelect'
         | 'onBackToTables'
         | 'onOpenChartPage'
@@ -87,6 +88,7 @@ const DashboardChartEditorView: FC<
         title: string;
     }
 > = ({
+    editChart,
     onExploreSelect,
     onBackToTables,
     onOpenChartPage,
@@ -109,14 +111,16 @@ const DashboardChartEditorView: FC<
             isSidebarOpen
             {...rightSidebarProps}
             withFullHeight
-            noContentPadding
+            withPaddedContent
         >
-            <DashboardChartEditorHeaderActions
-                onOpenChartPage={onOpenChartPage}
-                onOpenVersionHistory={onOpenVersionHistory}
-                onDeleted={onDeleted}
-            />
-            <Explorer />
+            <MergeProvider savedMerge={editChart?.merge ?? null}>
+                <DashboardChartEditorHeaderActions
+                    onOpenChartPage={onOpenChartPage}
+                    onOpenVersionHistory={onOpenVersionHistory}
+                    onDeleted={onDeleted}
+                />
+                <Explorer />
+            </MergeProvider>
         </Page>
     );
 };
@@ -152,21 +156,19 @@ const DashboardChartEditorContent: FC<ContentProps> = ({
 
     return (
         <Provider store={store}>
-            {/* The merge context gates the query effects and the sidebar too */}
-            <MergeProvider savedMerge={editChart?.merge ?? null}>
-                <ExplorerEffects />
-                <UnsavedChangesBridge onDirtyChange={onDirtyChange} />
-                {withUrlSync && <ChartEditorUrlSync />}
-                <SavedChartMetadataBridge chart={chartOnServer} />
-                <DashboardChartEditorView
-                    onExploreSelect={onExploreSelect}
-                    onBackToTables={onBackToTables}
-                    onOpenChartPage={onOpenChartPage}
-                    onOpenVersionHistory={onOpenVersionHistory}
-                    onDeleted={onDeleted}
-                    title={data ? data.label : 'Tables'}
-                />
-            </MergeProvider>
+            <ExplorerEffects />
+            <UnsavedChangesBridge onDirtyChange={onDirtyChange} />
+            {withUrlSync && <ChartEditorUrlSync />}
+            <SavedChartMetadataBridge chart={chartOnServer} />
+            <DashboardChartEditorView
+                editChart={editChart}
+                onExploreSelect={onExploreSelect}
+                onBackToTables={onBackToTables}
+                onOpenChartPage={onOpenChartPage}
+                onOpenVersionHistory={onOpenVersionHistory}
+                onDeleted={onDeleted}
+                title={data ? data.label : 'Tables'}
+            />
         </Provider>
     );
 };

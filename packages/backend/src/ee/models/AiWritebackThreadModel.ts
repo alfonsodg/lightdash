@@ -7,16 +7,6 @@ import {
     DbAiWritebackThread,
 } from '../database/entities/ai';
 
-export type AiWritebackWorkstreamRow = {
-    owner: string;
-    repo: string;
-    provider: string;
-    pr_url: string;
-    pr_number: number;
-    summary: string | null;
-    created_at: Date;
-};
-
 type Dependencies = {
     database: Knex;
 };
@@ -153,22 +143,29 @@ export class AiWritebackThreadModel {
      * repo. Drives the `listWorkstreams` tool so the agent can route a follow-up
      * to the right PR. Only rows with a linked PR are returned.
      */
-    private workstreamRows(targetRepo: string | null) {
+    async listByAiThreadUuid(
+        aiThreadUuid: string,
+        targetRepo: string | null,
+    ): Promise<
+        Array<{
+            owner: string;
+            repo: string;
+            provider: string;
+            pr_url: string;
+            pr_number: number;
+            summary: string | null;
+            created_at: Date;
+        }>
+    > {
         const query = this.database(AiWritebackThreadTableName)
             .innerJoin(
                 PullRequestsTableName,
                 `${PullRequestsTableName}.pull_request_uuid`,
                 `${AiWritebackThreadTableName}.pull_request_uuid`,
             )
-            .orderBy(`${AiWritebackThreadTableName}.created_at`, 'desc')
-            .select<AiWritebackWorkstreamRow[]>(
-                `${PullRequestsTableName}.owner`,
-                `${PullRequestsTableName}.repo`,
-                `${PullRequestsTableName}.provider`,
-                `${PullRequestsTableName}.pr_url`,
-                `${PullRequestsTableName}.pr_number`,
-                `${PullRequestsTableName}.summary`,
-                `${AiWritebackThreadTableName}.created_at`,
+            .where(
+                `${AiWritebackThreadTableName}.ai_thread_uuid`,
+                aiThreadUuid,
             );
         if (targetRepo !== null) {
             void query.where(
@@ -176,30 +173,16 @@ export class AiWritebackThreadModel {
                 targetRepo,
             );
         }
-        return query;
-    }
-
-    async listByAiThreadUuid(
-        aiThreadUuid: string,
-        targetRepo: string | null,
-    ): Promise<AiWritebackWorkstreamRow[]> {
-        return this.workstreamRows(targetRepo).where(
-            `${AiWritebackThreadTableName}.ai_thread_uuid`,
-            aiThreadUuid,
-        );
-    }
-
-    /** Pull requests other threads opened on the project, so a new thread can continue one instead of duplicating it. */
-    async listByProjectUuidExcludingThread(
-        projectUuid: string,
-        aiThreadUuid: string,
-        targetRepo: string | null,
-    ): Promise<AiWritebackWorkstreamRow[]> {
-        return this.workstreamRows(targetRepo)
-            .where(`${PullRequestsTableName}.project_uuid`, projectUuid)
-            .whereNot(
-                `${AiWritebackThreadTableName}.ai_thread_uuid`,
-                aiThreadUuid,
+        return query
+            .orderBy(`${AiWritebackThreadTableName}.created_at`, 'desc')
+            .select(
+                `${PullRequestsTableName}.owner`,
+                `${PullRequestsTableName}.repo`,
+                `${PullRequestsTableName}.provider`,
+                `${PullRequestsTableName}.pr_url`,
+                `${PullRequestsTableName}.pr_number`,
+                `${PullRequestsTableName}.summary`,
+                `${AiWritebackThreadTableName}.created_at`,
             );
     }
 

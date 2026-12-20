@@ -55,14 +55,7 @@ const PrivateRoute: FC<React.PropsWithChildren> = ({ children }) => {
         return <PageSpinner />;
     }
 
-    const needsEmailVerification =
-        isEmailServerConfigured && !emailStatus.data?.isVerified;
-
-    if (needsEmailVerification && account.isInitialLoading) {
-        return <PageSpinner />;
-    }
-
-    if (needsEmailVerification && !account.data?.isServiceAccount()) {
+    if (isEmailServerConfigured && !emailStatus.data?.isVerified) {
         return (
             <Navigate
                 to={{

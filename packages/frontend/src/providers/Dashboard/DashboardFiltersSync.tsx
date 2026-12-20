@@ -7,7 +7,7 @@ import {
     type DashboardFilterableField,
     type DashboardFilters,
     type InteractivityOptions,
-    type DashboardAvailableFiltersTile,
+    type SavedChartsInfoForDashboardAvailableFilters,
 } from '@lightdash/common';
 import { clone, isEqual } from 'es-toolkit/compat';
 import { useCallback, useEffect, useMemo, useRef, type FC } from 'react';
@@ -43,7 +43,9 @@ type Props = {
     dashboard: Dashboard | undefined;
     embedDashboard: (Dashboard & InteractivityOptions) | undefined;
     activeTab: Dashboard['tabs'][number] | undefined;
-    savedChartUuidsAndTileUuids: DashboardAvailableFiltersTile[] | undefined;
+    savedChartUuidsAndTileUuids:
+        | SavedChartsInfoForDashboardAvailableFilters
+        | undefined;
     filterableFieldsByTileUuid:
         | Record<string, DashboardFilterableField[]>
         | undefined;

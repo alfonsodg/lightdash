@@ -1,0 +1,631 @@
+import { subject } from '@casl/ability';
+import {
+    createContentFetchClient,
+    createDiscoveryFetchClient,
+    createExportFetchClient,
+    createLightdashV2Client,
+    createOpenAiChatClient,
+    createSkillStore,
+    createThreadStore,
+    createToolCatalog,
+    defaultCapabilityToggles,
+    defaultExportPollConfig,
+    getAgentBiConfig,
+    loadAgentBiConfig,
+    loadExternalPresets,
+    loadExternalSkills,
+    requestApproval,
+    resolveApproval,
+    runAgentTurn,
+    searchCatalogDocuments,
+    selectPresetForProject,
+    type AgentPrincipal,
+    type ApprovalRequest,
+    type AuditQueryClient,
+    type CatalogDocument,
+    type CatalogFieldSearcher,
+    type CatalogVisibility,
+    type ContentSqlApproval,
+    type ContentValidators,
+    type ExternalPreset,
+    type LlmChatClient,
+    type McpServerDeps,
+    type OrchestratorEvent,
+    type OrchestratorOutcome,
+    type RawSqlGuardrails,
+    type RuntimeOverrides,
+    type RuntimePinnedContext,
+    type SkillStore,
+    type ThreadStore,
+} from '@lightdash/agent-bi';
+import {
+    ForbiddenError,
+    NotFoundError,
+    type Account,
+    type SessionUser,
+} from '@lightdash/common';
+import type { Request } from 'express';
+import type { AgentBiModel } from '../models/AgentBiModel';
+import type { ProjectModel } from '../models/ProjectModel/ProjectModel';
+import { syncAgentBiCatalogIndex } from './AgentBiCatalogIndex';
+import {
+    assertApprovedResumeContext,
+    createContentValidators,
+    createSpaceAccessVerifier,
+    createSqlProvenanceResolvers,
+    dryRunRenderer,
+    toCatalogDocument,
+    toOrchestratorSkills,
+    toThreadHistory,
+} from './AgentBiServiceHelpers';
+import { BaseService } from './BaseService';
+
+export class AgentBiService extends BaseService {
+    private readonly agentBiModel: AgentBiModel;
+
+    private readonly projectModel: Pick<
+        ProjectModel,
+        'get' | 'findExploresFromCache'
+    >;
+
+    private readonly siteUrl: string;
+
+    private readonly validators: ContentValidators;
+
+    private readonly catalogDocsCache = new Map<
+        string,
+        { docs: CatalogDocument[]; expiresAt: number }
+    >();
+
+    private readonly turnResponseCache = new Map<
+        string,
+        {
+            events: OrchestratorEvent[];
+            text: string | null;
+            usage: { completionTokens: number; promptTokens: number };
+            expiresAt: number;
+        }
+    >();
+
+    constructor({
+        agentBiModel,
+        projectModel,
+        siteUrl,
+    }: {
+        agentBiModel: AgentBiModel;
+        projectModel: Pick<ProjectModel, 'get' | 'findExploresFromCache'>;
+        siteUrl: string;
+    }) {
+        super();
+        this.agentBiModel = agentBiModel;
+        this.projectModel = projectModel;
+        this.siteUrl = siteUrl.replace(/\/+$/, '');
+        this.validators = createContentValidators();
+    }
+
+    buildMcpServerDeps(req: Request): McpServerDeps {
+        const headers: Record<string, string> = {};
+        const { authorization } = req.headers;
+        if (typeof authorization === 'string' && authorization.length > 0) {
+            headers.Authorization = authorization;
+        }
+        return this.buildToolDeps(headers);
+    }
+
+    buildToolDeps(headers: Record<string, string>): McpServerDeps {
+        const auditClient: AuditQueryClient = {
+            query: async (text, params) =>
+                this.agentBiModel.query(text, params),
+        };
+        const catalogSearch: CatalogFieldSearcher = {
+            search: async (query, visibility, limit, projectUuid) => {
+                const { catalogIndexLimit } = getAgentBiConfig();
+                const { rows } = await this.agentBiModel.query(
+                    'SELECT project_uuid, resource_type, resource_uuid, content, explore_name, table_name, field_name, field_kind FROM agent_ext.catalog_index WHERE project_uuid = $1 LIMIT $2',
+                    [projectUuid, catalogIndexLimit],
+                );
+                const hits = searchCatalogDocuments(
+                    rows.map(toCatalogDocument),
+                    query,
+                    visibility,
+                );
+                return typeof limit === 'number'
+                    ? hits.slice(0, Math.max(0, limit))
+                    : hits;
+            },
+        };
+        const queryClient = createLightdashV2Client({
+            baseUrl: this.siteUrl,
+            headers,
+        });
+        const rawSql: RawSqlGuardrails = { readOnlyEnforced: false };
+        const sqlApproval: ContentSqlApproval = { readOnlyEnforced: false };
+        const { resolveChartSql, resolveDashboardSqlCharts } =
+            createSqlProvenanceResolvers(this.agentBiModel);
+        const verifySpaceAccess = createSpaceAccessVerifier(this.agentBiModel);
+        return {
+            auditClient,
+            catalogSearch,
+            contentFetch: createContentFetchClient({
+                baseUrl: this.siteUrl,
+                headers,
+            }),
+            discoveryFetch: createDiscoveryFetchClient({
+                baseUrl: this.siteUrl,
+                headers,
+            }),
+            exportFetch: createExportFetchClient({
+                baseUrl: this.siteUrl,
+                headers,
+            }),
+            fieldValuesClient: {
+                executeFieldValueSearch: queryClient.executeFieldValueSearch,
+                pollQueryToReady: queryClient.pollQueryToReady,
+            },
+            policyContext: { toggles: defaultCapabilityToggles() },
+            poll: defaultExportPollConfig(),
+            queryClient,
+            rawSql,
+            renderer: dryRunRenderer,
+            resolveChartSql,
+            resolveDashboardSqlCharts,
+            sqlApproval,
+            validators: this.validators,
+            verifySpaceAccess,
+        };
+    }
+
+    getThreadStore(): ThreadStore {
+        return createThreadStore({
+            query: (text, params) => this.agentBiModel.query(text, params),
+        });
+    }
+
+    getSkillStore(): SkillStore {
+        return createSkillStore({
+            query: (text, params) => this.agentBiModel.query(text, params),
+        });
+    }
+
+    private async getProjectOrThrow(projectUuid: string) {
+        return this.projectModel.get(projectUuid);
+    }
+
+    async requireProjectViewer(
+        account: Account | SessionUser,
+        projectUuid: string,
+    ): Promise<{ organizationUuid: string }> {
+        const project = await this.getProjectOrThrow(projectUuid);
+        const ability = this.createAuditedAbility(account);
+        if (
+            ability.cannot(
+                'view',
+                subject('Project', {
+                    organizationUuid: project.organizationUuid,
+                    projectUuid,
+                }),
+            )
+        ) {
+            throw new ForbiddenError();
+        }
+        return { organizationUuid: project.organizationUuid };
+    }
+
+    async requireSkillsEditor(
+        account: Account | SessionUser,
+        projectUuid: string,
+    ): Promise<{ organizationUuid: string }> {
+        const project = await this.getProjectOrThrow(projectUuid);
+        const ability = this.createAuditedAbility(account);
+        if (
+            ability.cannot(
+                'manage',
+                subject('AiAgentSkill', {
+                    organizationUuid: project.organizationUuid,
+                    projectUuid,
+                }),
+            )
+        ) {
+            throw new ForbiddenError();
+        }
+        return { organizationUuid: project.organizationUuid };
+    }
+
+    async requireSkillsViewer(
+        account: Account | SessionUser,
+        projectUuid: string,
+    ): Promise<{ organizationUuid: string }> {
+        const project = await this.getProjectOrThrow(projectUuid);
+        const ability = this.createAuditedAbility(account);
+        if (
+            ability.cannot(
+                'view',
+                subject('AiAgentSkill', {
+                    organizationUuid: project.organizationUuid,
+                    projectUuid,
+                }),
+            )
+        ) {
+            throw new ForbiddenError();
+        }
+        return { organizationUuid: project.organizationUuid };
+    }
+
+    async requireThreadCreator(
+        account: Account | SessionUser,
+        projectUuid: string,
+    ): Promise<{ organizationUuid: string }> {
+        const project = await this.getProjectOrThrow(projectUuid);
+        const ability = this.createAuditedAbility(account);
+        const canCreate = ability.can(
+            'create',
+            subject('AiAgentThread', {
+                organizationUuid: project.organizationUuid,
+                projectUuid,
+            }),
+        );
+        if (!canCreate) {
+            throw new ForbiddenError();
+        }
+        return { organizationUuid: project.organizationUuid };
+    }
+
+    isProjectAuditor(
+        account: Account | SessionUser,
+        organizationUuid: string,
+        projectUuid: string,
+    ): boolean {
+        const ability = this.createAuditedAbility(account);
+        return ability.can(
+            'manage',
+            subject('AiAgentThread', { organizationUuid, projectUuid }),
+        );
+    }
+
+    async searchCatalogForProject(
+        projectUuid: string,
+        query: string,
+        limit = getAgentBiConfig().catalogSearchLimit,
+        visibility: CatalogVisibility = { allowedExplores: new Set() },
+    ): Promise<CatalogDocument[]> {
+        const { catalogIndexLimit } = getAgentBiConfig();
+        const cacheKey = `${projectUuid}::${catalogIndexLimit}`;
+        const cached = this.catalogDocsCache.get(cacheKey);
+        let documents: CatalogDocument[];
+        if (cached && cached.expiresAt > Date.now()) {
+            documents = cached.docs;
+        } else {
+            const { rows } = await this.agentBiModel.query(
+                'SELECT project_uuid, resource_type, resource_uuid, content, explore_name, table_name, field_name, field_kind FROM agent_ext.catalog_index WHERE project_uuid = $1 LIMIT $2',
+                [projectUuid, catalogIndexLimit],
+            );
+            documents = rows
+                .map(toCatalogDocument)
+                .filter((document) => document.fieldKind !== null);
+            if (documents.length > 0) {
+                this.catalogDocsCache.set(cacheKey, {
+                    docs: documents,
+                    expiresAt: Date.now() + 5 * 60 * 1000,
+                });
+            }
+        }
+        return searchCatalogDocuments(documents, query, visibility, {
+            limit,
+        }).map((hit) => hit.document);
+    }
+
+    async getCatalogExploreNames(projectUuid: string): Promise<string[]> {
+        await syncAgentBiCatalogIndex({
+            agentBiModel: this.agentBiModel,
+            projectModel: this.projectModel,
+            projectUuid,
+        });
+        const { rows } = await this.agentBiModel.query(
+            'SELECT DISTINCT explore_name FROM agent_ext.catalog_index WHERE project_uuid = $1 AND explore_name <> $2 ORDER BY explore_name',
+            [projectUuid, ''],
+        );
+        return rows
+            .map((row) => row.explore_name)
+            .filter((name): name is string => typeof name === 'string');
+    }
+
+    buildLlmClient(): LlmChatClient {
+        const config = loadAgentBiConfig(process.env);
+        return createOpenAiChatClient({
+            apiKey: config.llmApiKey ?? '',
+            baseUrl: config.llmEndpoint ?? '',
+            model: config.model,
+            timeoutMs: config.llmTimeoutMs,
+        });
+    }
+
+    async runThreadTurn(input: {
+        access: {
+            organizationUuid: string;
+            requesterUuid: string;
+            isOrgAdmin?: boolean;
+        };
+        authorizeContext?: () => Promise<void>;
+        headers?: Record<string, string>;
+        getCatalogVisibility?: () => Promise<CatalogVisibility>;
+        llm?: LlmChatClient;
+        maxTurns?: number;
+        model?: string;
+        onEvent: (event: OrchestratorEvent) => void;
+        pinnedContext?: RuntimePinnedContext | null;
+        principal: AgentPrincipal;
+        projectUuid: string;
+        resumeApproved?: { approvalUuid: string; input: unknown; tool: string };
+        runtimeOverrides?: RuntimeOverrides | null;
+        threadUuid: string;
+        userText?: string;
+    }): Promise<OrchestratorOutcome & { threadUuid: string }> {
+        const access = {
+            isOrgAdmin: input.access.isOrgAdmin ?? false,
+            organizationUuid: input.access.organizationUuid,
+            requesterUuid: input.access.requesterUuid,
+        };
+        await input.authorizeContext?.();
+        const store = this.getThreadStore();
+        const thread = await store.getThread(input.threadUuid, access);
+        if (thread === null || thread.projectUuid !== input.projectUuid) {
+            throw new ForbiddenError();
+        }
+        const context =
+            input.pinnedContext == null && input.runtimeOverrides == null
+                ? null
+                : {
+                      pinnedContext: input.pinnedContext ?? null,
+                      runtimeOverrides: input.runtimeOverrides ?? null,
+                  };
+        if (input.resumeApproved !== undefined) {
+            await assertApprovedResumeContext(
+                store,
+                access,
+                thread.threadUuid,
+                input.resumeApproved,
+                context,
+            );
+        }
+        if (input.userText !== undefined && input.userText !== '') {
+            await store.createMessage(
+                {
+                    content: input.userText,
+                    role: 'user',
+                    threadUuid: thread.threadUuid,
+                },
+                access,
+            );
+        }
+        const normalizedUserText = (input.userText ?? '')
+            .trim()
+            .toLowerCase()
+            .replace(/\s+/g, ' ');
+        const canUseTurnCache =
+            input.resumeApproved === undefined &&
+            input.llm === undefined &&
+            normalizedUserText.length > 0;
+        const turnCacheKey = canUseTurnCache
+            ? [
+                  input.projectUuid,
+                  input.principal.userUuid,
+                  input.pinnedContext?.kind ?? '',
+                  input.pinnedContext?.slug ?? '',
+                  JSON.stringify(input.runtimeOverrides ?? null),
+                  normalizedUserText,
+              ].join('::')
+            : null;
+        if (turnCacheKey !== null) {
+            const cachedTurn = this.turnResponseCache.get(turnCacheKey);
+            if (cachedTurn && cachedTurn.expiresAt > Date.now()) {
+                await input.getCatalogVisibility?.();
+                for (const ev of cachedTurn.events) {
+                    input.onEvent(ev);
+                }
+                if (cachedTurn.text !== null) {
+                    await store.createMessage(
+                        {
+                            content: cachedTurn.text,
+                            role: 'assistant',
+                            threadUuid: thread.threadUuid,
+                        },
+                        access,
+                    );
+                }
+                return {
+                    status: 'completed',
+                    text: cachedTurn.text,
+                    usage: cachedTurn.usage,
+                    threadUuid: thread.threadUuid,
+                };
+            }
+        }
+
+        const history = toThreadHistory(
+            await store.listMessages(thread.threadUuid, access),
+        );
+        const skillStore = this.getSkillStore();
+        const dbSkills = toOrchestratorSkills(
+            await skillStore.listSkills({ projectUuid: input.projectUuid }),
+        );
+        const {
+            catalogSearchLimit,
+            model: configuredModel,
+            skillsPath,
+        } = getAgentBiConfig();
+        const fileSkills = loadExternalSkills(skillsPath);
+        const dbSkillSlugs = new Set(dbSkills.map((s) => s.slug));
+        const skills = [
+            ...dbSkills,
+            ...fileSkills.filter((s) => !dbSkillSlugs.has(s.slug)),
+        ];
+        const catalogQuery =
+            input.userText ??
+            (input.resumeApproved === undefined
+                ? ''
+                : JSON.stringify(input.resumeApproved.input ?? null));
+        const { getCatalogVisibility } = input;
+        const effectiveCatalogLimit = Math.min(catalogSearchLimit, 4);
+        let cachedMatches: CatalogDocument[] | null = null;
+        let cachedVisibilityKey: string | null = null;
+        const getCatalogContext = getCatalogVisibility
+            ? async () => {
+                  const visibility = await getCatalogVisibility();
+                  const visKey = Array.from(visibility.allowedExplores)
+                      .sort()
+                      .join('|');
+                  if (
+                      cachedMatches !== null &&
+                      cachedVisibilityKey === visKey
+                  ) {
+                      return { catalogMatches: cachedMatches, visibility };
+                  }
+                  cachedMatches = await this.searchCatalogForProject(
+                      input.projectUuid,
+                      catalogQuery,
+                      effectiveCatalogLimit,
+                      visibility,
+                  );
+                  cachedVisibilityKey = visKey;
+                  return {
+                      catalogMatches: cachedMatches,
+                      visibility,
+                  };
+              }
+            : undefined;
+        const catalogMatches = getCatalogContext
+            ? []
+            : await this.searchCatalogForProject(
+                  input.projectUuid,
+                  catalogQuery,
+                  catalogSearchLimit,
+                  { allowedExplores: new Set() },
+              );
+        const catalog = createToolCatalog(
+            this.buildToolDeps(input.headers ?? {}),
+        );
+        const recordedEvents: OrchestratorEvent[] = [];
+        const outcome = await runAgentTurn({
+            approvals: {
+                requestApproval: (tool, toolInput) =>
+                    requestApproval(store, {
+                        access,
+                        context,
+                        input: toolInput,
+                        threadUuid: thread.threadUuid,
+                        tool,
+                    }).then((approval) => ({
+                        approvalUuid: approval.approvalUuid,
+                    })),
+            },
+            authorizeContext: input.authorizeContext,
+            catalogMatches,
+            history,
+            llm: input.llm ?? this.buildLlmClient(),
+            maxTurns: input.maxTurns,
+            model: input.model ?? configuredModel ?? '',
+            pinnedContext: input.pinnedContext ?? null,
+            policyToggles: defaultCapabilityToggles(),
+            principal: input.principal,
+            projectUuid: input.projectUuid,
+            resumeApproved: input.resumeApproved ?? null,
+            runtimeOverrides: input.runtimeOverrides ?? null,
+            skills,
+            tools: {
+                execute: (tool, toolInput, principal, options) =>
+                    catalog.execute(tool, toolInput, principal, options),
+            },
+            getCatalogContext,
+            userText: input.userText ?? '',
+            onEvent: (event) => {
+                if (
+                    turnCacheKey !== null &&
+                    (event.type === 'chart_artifact' ||
+                        event.type === 'text_delta' ||
+                        event.type === 'done')
+                ) {
+                    recordedEvents.push(event);
+                }
+                input.onEvent(event);
+            },
+        });
+        if (outcome.status === 'completed' && outcome.text !== null) {
+            if (turnCacheKey !== null) {
+                if (this.turnResponseCache.size >= 100) {
+                    const firstKey = this.turnResponseCache.keys().next().value;
+                    if (firstKey !== undefined) {
+                        this.turnResponseCache.delete(firstKey);
+                    }
+                }
+                this.turnResponseCache.set(turnCacheKey, {
+                    events: recordedEvents,
+                    text: outcome.text,
+                    usage: outcome.usage,
+                    expiresAt: Date.now() + 5 * 60 * 1000,
+                });
+            }
+            await store.createMessage(
+                {
+                    content: outcome.text,
+                    role: 'assistant',
+                    threadUuid: thread.threadUuid,
+                },
+                access,
+            );
+        }
+        return { ...outcome, threadUuid: thread.threadUuid };
+    }
+
+    async resolveThreadApproval(
+        account: Account | SessionUser,
+        principal: AgentPrincipal,
+        projectUuid: string,
+        threadUuid: string,
+        approvalUuid: string,
+        decision: 'approved' | 'rejected',
+    ): Promise<ApprovalRequest> {
+        const { organizationUuid } = await this.requireProjectViewer(
+            account,
+            projectUuid,
+        );
+        const access = {
+            isOrgAdmin: this.isProjectAuditor(
+                account,
+                organizationUuid,
+                projectUuid,
+            ),
+            organizationUuid,
+            requesterUuid: principal.userUuid,
+        };
+        const store = this.getThreadStore();
+        const thread = await store.getThread(threadUuid, access);
+        if (thread === null || thread.projectUuid !== projectUuid) {
+            throw new NotFoundError('Thread was not found.');
+        }
+        return resolveApproval(store, {
+            access,
+            approvalUuid,
+            decision,
+        });
+    }
+
+    /**
+     * Resolves optional external view/domain presets (`AGENT_BI_PRESETS_PATH`)
+     * matched to the requested Lightdash project.
+     */
+    // eslint-disable-next-line class-methods-use-this
+    getProjectPresets(context: {
+        exploreNames: string[];
+        projectName?: string;
+        projectUuid: string;
+    }): { preset: ExternalPreset | null; presets: ExternalPreset[] } {
+        const file = loadExternalPresets(getAgentBiConfig().presetsPath);
+        if (!file) {
+            return { preset: null, presets: [] };
+        }
+        return {
+            preset: selectPresetForProject(file, context),
+            presets: file.presets,
+        };
+    }
+}

@@ -235,7 +235,7 @@ export const useParameterMappingModel = ({
             takeableTileUuids: tileUuids.filter(
                 (tileUuid) => cardByTile[tileUuid].kind !== 'none',
             ),
-            appliedTileUuids: tileUuids.filter(
+            setTileUuids: tileUuids.filter(
                 (tileUuid) => cardByTile[tileUuid].kind === 'set',
             ),
         };

@@ -8,10 +8,7 @@ import {
     type AgentSuggestionTool,
     type AiAgentMessage,
 } from '@lightdash/common';
-import {
-    MIN_CHARTS_FOR_DOCUMENT_OFFER,
-    removeDocumentOffer,
-} from '../ai/prompts/systemV2ContentTools';
+import { DOCUMENT_OFFER_LINE } from '../ai/prompts/systemV2ContentTools';
 
 type SuggestionThread = {
     createdFrom: string;
@@ -79,7 +76,7 @@ export const DOCUMENT_SUGGESTION_CHIP: AgentSuggestionPromptChip = {
 
 const DOCUMENT_SAVE_TOOLS = new Set(['createContent', 'editContent']);
 
-/** Enough charts or dashboards in the thread for an analysis, and no Document saved from it yet. */
+/** Two or more charts or dashboards in the thread, and no Document saved from it yet. */
 export const shouldSuggestDocument = (
     messages: ReadonlyArray<AiAgentMessage>,
 ): boolean => {
@@ -96,7 +93,7 @@ export const shouldSuggestDocument = (
             artifactCount += message.artifacts?.length ?? 0;
         }
     }
-    return artifactCount >= MIN_CHARTS_FOR_DOCUMENT_OFFER;
+    return artifactCount >= 2;
 };
 
 // Generated chips that also offer a Document would duplicate the fixed chip.
@@ -110,4 +107,4 @@ export const withDocumentSuggestion = (
 
 // The agent's Document offer is answered by the Document chip, so it must not read as a clarifying question.
 export const withoutDocumentOffer = (text: string): string =>
-    removeDocumentOffer(text).trimEnd();
+    text.replace(DOCUMENT_OFFER_LINE, '').trimEnd();

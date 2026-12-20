@@ -417,16 +417,22 @@ describe('SDK Dashboard - URL Sync Behavior', () => {
     const mockToken =
         'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJjb250ZW50Ijp7InByb2plY3RVdWlkIjoidGVzdC1wcm9qZWN0LXV1aWQifX0.test';
     const mockInstanceUrl = 'http://localhost:3000';
-    const originalUrl = window.location.href;
+    const originalLocation = window.location;
 
     beforeEach(() => {
         vi.clearAllMocks();
-        window.history.replaceState(null, '', '/test');
+        // Store initial window.location
+        window.location = {
+            ...window.location,
+            pathname: '/test',
+            search: '',
+            hash: '',
+        };
     });
 
     afterEach(() => {
         vi.clearAllMocks();
-        window.history.replaceState(null, '', originalUrl);
+        window.location = originalLocation;
     });
 
     it('should pass mode="sdk" to EmbedProvider', async () => {
@@ -1818,7 +1824,7 @@ describe('SDK token rotation', () => {
     const tokenA = `${header}.${payload}.signature-a`;
     const tokenB = `${header}.${payload}.signature-b`;
     const instanceUrl = 'http://localhost:3000';
-    const originalUrl = window.location.href;
+    const originalLocation = window.location;
     const sentToken = (fetchMock: ReturnType<typeof vi.fn>) =>
         fetchMock.mock.calls.at(-1)?.[1].headers['lightdash-embed-token'];
     const stubFetch = () => {
@@ -1834,12 +1840,17 @@ describe('SDK token rotation', () => {
 
     beforeEach(() => {
         clearInMemoryStorage();
-        window.history.replaceState(null, '', '/test');
+        window.location = {
+            ...window.location,
+            pathname: '/test',
+            search: '',
+            hash: '',
+        };
     });
 
     afterEach(() => {
         vi.unstubAllGlobals();
-        window.history.replaceState(null, '', originalUrl);
+        window.location = originalLocation;
     });
 
     it('sends the rotated token on the next request without remounting', async () => {
@@ -1923,14 +1934,14 @@ describe('SDK token rotation', () => {
 
     it('keeps the direct-mode token after the hash is stripped from the URL', () => {
         const queryClient = new QueryClient();
-        window.history.replaceState(null, '', `/test#${tokenA}`);
+        window.location = { ...window.location, hash: `#${tokenA}` };
 
         const { rerender } = render(renderProvider(queryClient, undefined));
         expect(getFromInMemoryStorage<InMemoryEmbed>(EMBED_KEY)?.token).toBe(
             tokenA,
         );
 
-        window.history.replaceState(null, '', '/test');
+        window.location = { ...window.location, hash: '' };
         rerender(renderProvider(queryClient, undefined));
 
         expect(getFromInMemoryStorage<InMemoryEmbed>(EMBED_KEY)?.token).toBe(

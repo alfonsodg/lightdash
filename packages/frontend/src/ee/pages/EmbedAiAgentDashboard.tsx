@@ -36,10 +36,7 @@ const EmbedAiAgentDashboardPage: FC = () => {
                     </Button>
                 </Group>
             )}
-            <EmbedDashboardPage
-                containerStyles={DASHBOARD_CONTAINER_STYLES}
-                sharesViewWithAiAgent={false}
-            />
+            <EmbedDashboardPage containerStyles={DASHBOARD_CONTAINER_STYLES} />
         </Stack>
     );
 };

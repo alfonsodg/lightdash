@@ -59,7 +59,6 @@ import {
     getPromptMcpServers,
     getRecentQueryFieldIds,
     getStepBudgetOverride,
-    getStudioCardResponse,
     normalizeToolOutput,
     recordAgentStepUsage,
     resolveAgentLoadout,
@@ -68,7 +67,6 @@ import {
     storeInvalidAgentToolCall,
     streamAgentResponse,
     withEarlyToolProgress,
-    withStudioCardReply,
     type AgentMcpToolSetup,
 } from './agentV2';
 import { createIntentToolGate } from './referenceToolGating';
@@ -198,13 +196,7 @@ describe('flags-off agent turns', () => {
                         options = captured;
                         return {
                             text: 'Answer',
-                            steps: [
-                                {
-                                    toolCalls: [],
-                                    toolResults: [],
-                                    usage: { totalTokens: 1 },
-                                },
-                            ],
+                            steps: [{ usage: { totalTokens: 1 } }],
                             finalStep: { usage: { totalTokens: 1 } },
                             usage: { totalTokens: 1 },
                             finishReason: 'stop',
@@ -318,13 +310,7 @@ describe('MCP context preparation at the agent boundary', () => {
                     options = captured;
                     return {
                         text: 'Answer',
-                        steps: [
-                            {
-                                toolCalls: [],
-                                toolResults: [],
-                                usage: { totalTokens: 1 },
-                            },
-                        ],
+                        steps: [{ usage: { totalTokens: 1 } }],
                         finalStep: { usage: { totalTokens: 1 } },
                         usage: { totalTokens: 1 },
                         finishReason: 'stop',
@@ -462,13 +448,7 @@ describe('MCP context preparation at the agent boundary', () => {
                     options = captured;
                     return {
                         text: 'Answer',
-                        steps: [
-                            {
-                                toolCalls: [],
-                                toolResults: [],
-                                usage: { totalTokens: 1 },
-                            },
-                        ],
+                        steps: [{ usage: { totalTokens: 1 } }],
                         finalStep: { usage: { totalTokens: 1 } },
                         usage: { totalTokens: 1 },
                         finishReason: 'stop',
@@ -650,7 +630,7 @@ describe('unknown error copy at the agent boundary', () => {
 describe('empty finishes and interrupts', () => {
     const emptyGenerateResult = {
         text: '',
-        steps: [{ toolCalls: [], toolResults: [], usage: { totalTokens: 10 } }],
+        steps: [{ usage: { totalTokens: 10 } }],
         finalStep: { usage: { totalTokens: 10 } },
         usage: { totalTokens: 10 },
         finishReason: 'tool-calls',
@@ -1202,14 +1182,7 @@ describe('empty finishes and interrupts', () => {
         await capturedOptions.onEnd({
             usage: { totalTokens: 100 },
             totalUsage: { totalTokens: 100 },
-            steps: [
-                {
-                    text: '',
-                    toolCalls: [],
-                    toolResults: [],
-                    usage: { totalTokens: 10 },
-                },
-            ],
+            steps: [{ text: '', usage: { totalTokens: 10 } }],
             finalStep: { reasoning: [], usage: { totalTokens: 10 } },
             finishReason: 'tool-calls',
         });
@@ -1361,123 +1334,6 @@ describe('empty finishes and interrupts', () => {
     });
 });
 
-describe('askUser', () => {
-    const usage = {
-        inputTokens: { total: 1, noCache: 1, cacheRead: 0, cacheWrite: 0 },
-        outputTokens: { total: 1, text: 1, reasoning: 0 },
-    };
-    const questions = [
-        {
-            header: 'Period',
-            question: 'Which month should I use?',
-            options: [
-                { label: 'November 2022', description: 'Latest full month' },
-                { label: 'October 2022', description: 'Previous month' },
-            ],
-            multiSelect: false,
-        },
-    ];
-
-    it('is offered only when enabled', () => {
-        const args = buildAgentArgs();
-        expect(loadoutFor(args).toolNames.has('askUser')).toBe(false);
-        args.enableAskUser = true;
-        expect(loadoutFor(args).toolNames.has('askUser')).toBe(true);
-    });
-
-    it('generate: ends the turn and replies with the question', async () => {
-        const { generateText: generateWithSdk } =
-            await vi.importActual<typeof import('ai')>('ai');
-        vi.mocked(generateText).mockImplementationOnce(generateWithSdk);
-        const updatePrompt = vi.fn().mockResolvedValue(undefined);
-        const dependencies = buildAgentDependencies(updatePrompt);
-        Object.assign(dependencies, {
-            isPromptInterrupted: async () => false,
-            consumePromptSteers: async () => [],
-            updateProgress: vi.fn().mockResolvedValue(undefined),
-        });
-        const args = buildAgentArgs();
-        args.enableAskUser = true;
-        const doGenerate = vi.fn(async () => ({
-            content: [
-                {
-                    type: 'tool-call' as const,
-                    toolCallId: 'ask-call',
-                    toolName: 'askUser',
-                    input: JSON.stringify({ questions }),
-                },
-            ],
-            finishReason: { unified: 'tool-calls' as const, raw: undefined },
-            usage,
-            warnings: [],
-        }));
-        args.model = new MockLanguageModelV4({ doGenerate });
-
-        await expect(
-            generateAgentResponse({
-                args,
-                dependencies,
-                mcpToolSetup: mcpToolSetup(),
-            }),
-        ).resolves.toBe('Which month should I use?');
-        expect(doGenerate).toHaveBeenCalledTimes(1);
-        expect(updatePrompt).not.toHaveBeenCalledWith(
-            expect.objectContaining({ errorMessage: expect.any(String) }),
-        );
-    });
-
-    it('generate: keeps going when the model calls askUser while it is off', async () => {
-        const { generateText: generateWithSdk } =
-            await vi.importActual<typeof import('ai')>('ai');
-        vi.mocked(generateText).mockImplementationOnce(generateWithSdk);
-        const dependencies = buildAgentDependencies(
-            vi.fn().mockResolvedValue(undefined),
-        );
-        Object.assign(dependencies, {
-            isPromptInterrupted: async () => false,
-            consumePromptSteers: async () => [],
-        });
-        const args = buildAgentArgs();
-        let calls = 0;
-        args.model = new MockLanguageModelV4({
-            doGenerate: async () => {
-                calls += 1;
-                return {
-                    content:
-                        calls === 1
-                            ? [
-                                  {
-                                      type: 'tool-call' as const,
-                                      toolCallId: 'ask-call',
-                                      toolName: 'askUser',
-                                      input: JSON.stringify({ questions }),
-                                  },
-                              ]
-                            : [{ type: 'text' as const, text: 'Answer' }],
-                    finishReason: {
-                        unified:
-                            calls === 1
-                                ? ('tool-calls' as const)
-                                : ('stop' as const),
-                        raw: undefined,
-                    },
-                    usage,
-                    warnings: [],
-                };
-            },
-        });
-
-        await expect(
-            generateAgentResponse({
-                args,
-                dependencies,
-                mcpToolSetup: mcpToolSetup(),
-            }),
-        ).resolves.toBe('Answer');
-        expect(calls).toBe(2);
-    });
-});
-
 describe('generateAgentResponse token usage persistence', () => {
     const runWithSteps = async (
         execution: Record<string, unknown>,
@@ -1503,8 +1359,6 @@ describe('generateAgentResponse token usage persistence', () => {
             return {
                 text: 'Answer',
                 steps: stepTotals.map((totalTokens) => ({
-                    toolCalls: [],
-                    toolResults: [],
                     usage: { totalTokens },
                 })),
                 finalStep: { usage: { totalTokens: stepTotals.at(-1) ?? 0 } },
@@ -2720,7 +2574,6 @@ describe('getAgentTools workstream tool gate', () => {
                     threadUuid: 'thread-1',
                     threadCreatedFrom: 'slack',
                     threadEmbedSpaceUuid: null,
-                    threadEmbedOwnerIdentifier: null,
                     externalUserId: null,
                     createdByUserUuid: 'user-1',
                     userUuid: 'user-1',
@@ -2853,7 +2706,7 @@ describe('getAgentTools workstream tool gate', () => {
             );
             expect(
                 systemMessage.content.includes(
-                    'Want me to turn this analysis into a Document',
+                    'Want me to save this as a Document you can share?',
                 ),
             ).toBe(documentsEnabled);
             // buildArgs ties content reads to the content setting.
@@ -3529,22 +3382,6 @@ describe('buildAgentMessages', () => {
         ).toBe('**Orders:** 64,357');
         expect(
             getDataAnswerFastResponse([
-                result(
-                    { result: 'rejected', metadata: { status: 'rejected' } },
-                    'sql-1',
-                    'runContentQuery',
-                ),
-                result({
-                    result: 'csv',
-                    metadata: {
-                        status: 'success',
-                        fastResponse: '**Orders:** 64,357',
-                    },
-                }),
-            ]),
-        ).toBeNull();
-        expect(
-            getDataAnswerFastResponse([
                 result({
                     result: 'invalid date',
                     metadata: { status: 'error' },
@@ -3918,13 +3755,7 @@ describe('external MCP tool call activity', () => {
                     options = captured;
                     return {
                         text: 'Answer',
-                        steps: [
-                            {
-                                toolCalls: [],
-                                toolResults: [],
-                                usage: { totalTokens: 1 },
-                            },
-                        ],
+                        steps: [{ usage: { totalTokens: 1 } }],
                         finalStep: { usage: { totalTokens: 1 } },
                         usage: { totalTokens: 1 },
                         finishReason: 'stop',
@@ -4042,9 +3873,6 @@ describe('external MCP tool call activity', () => {
     );
 });
 
-const OFFER_LINE =
-    'Want me to turn this analysis into a Document, a shareable report with these charts and a written summary?';
-
 describe('shouldOfferDocument', () => {
     const chartTurn = (toolCallId: string): ModelMessage => ({
         role: 'assistant',
@@ -4058,7 +3886,7 @@ describe('shouldOfferDocument', () => {
         ],
     });
 
-    it('waits for two charts in earlier replies', () => {
+    it('waits for a chart in an earlier reply', () => {
         expect(
             shouldOfferDocument([
                 { role: 'user', content: 'Revenue by month' },
@@ -4069,23 +3897,11 @@ describe('shouldOfferDocument', () => {
                 { role: 'user', content: 'Revenue by month' },
                 chartTurn('chart-1'),
                 { role: 'user', content: 'Break it down by status' },
-            ]),
-        ).toBe(false);
-        expect(
-            shouldOfferDocument([
-                { role: 'user', content: 'Revenue by month' },
-                chartTurn('chart-1'),
-                { role: 'user', content: 'Break it down by status' },
-                chartTurn('chart-2'),
-                { role: 'user', content: 'Which status grew fastest?' },
             ]),
         ).toBe(true);
     });
 
-    it.each([
-        ['current', OFFER_LINE],
-        ['older', 'Want me to save this as a Document you can share?'],
-    ])('offers only once per thread, after the %s offer line', (_, offer) => {
+    it('offers only once per thread', () => {
         expect(
             shouldOfferDocument([
                 { role: 'user', content: 'Revenue by month' },
@@ -4094,9 +3910,9 @@ describe('shouldOfferDocument', () => {
                 chartTurn('chart-2'),
                 {
                     role: 'assistant',
-                    content: `Here it is.\n\n${offer}`,
+                    content:
+                        'Here it is.\n\nWant me to save this as a Document you can share?',
                 },
-                chartTurn('chart-3'),
                 { role: 'user', content: 'Which status grew fastest?' },
             ]),
         ).toBe(false);
@@ -4107,8 +3923,6 @@ describe('shouldOfferDocument', () => {
             { role: 'user', content: 'Revenue by month' },
             chartTurn('chart-1'),
             { role: 'user', content: 'Break it down by status' },
-            chartTurn('chart-2'),
-            { role: 'user', content: 'Which status grew fastest?' },
         ];
         const latestQuestion = (documents: boolean) => {
             const args = buildAgentArgs();
@@ -4129,10 +3943,10 @@ describe('shouldOfferDocument', () => {
         };
 
         expect(JSON.stringify(latestQuestion(true))).toContain(
-            `end it with this line on its own: \\"${OFFER_LINE}\\"`,
+            'end it with this line on its own: \\"Want me to save this as a Document you can share?\\"',
         );
         expect(JSON.stringify(latestQuestion(false))).not.toContain(
-            'turn this analysis into a Document',
+            'save this as a Document',
         );
     });
 
@@ -4141,7 +3955,6 @@ describe('shouldOfferDocument', () => {
             shouldOfferDocument([
                 { role: 'user', content: 'Revenue by month' },
                 chartTurn('chart-1'),
-                chartTurn('chart-2'),
                 { role: 'user', content: 'Write it up' },
                 {
                     role: 'assistant',
@@ -4161,7 +3974,7 @@ describe('shouldOfferDocument', () => {
 });
 
 describe('getDocumentNudgeOutcome', () => {
-    const offer = OFFER_LINE;
+    const offer = 'Want me to save this as a Document you can share?';
     const nudgedArgs = (messageHistory: ModelMessage[]) => {
         const args = buildAgentArgs();
         args.enableDataAccess = true;
@@ -4262,13 +4075,7 @@ describe.each(['generate', 'stream'] as const)(
                     options = captured;
                     return {
                         text: 'Answer',
-                        steps: [
-                            {
-                                toolCalls: [],
-                                toolResults: [],
-                                usage: { totalTokens: 1 },
-                            },
-                        ],
+                        steps: [{ usage: { totalTokens: 1 } }],
                         finalStep: { usage: { totalTokens: 1 } },
                         usage: { totalTokens: 1 },
                         finishReason: 'stop',
@@ -4375,84 +4182,3 @@ describe.each(['generate', 'stream'] as const)(
         });
     },
 );
-
-describe('withStudioCardReply', () => {
-    const proposed = (draftChangeUuid: string | null) => [
-        {
-            toolCalls: [],
-            toolResults: [
-                {
-                    toolCallId: 'call-1',
-                    toolName: 'proposeSemanticLayerChange',
-                    output: {
-                        result: 'orders: ready',
-                        metadata: {
-                            status: 'success',
-                            models: [
-                                {
-                                    model: 'orders',
-                                    status: draftChangeUuid
-                                        ? 'ready'
-                                        : 'failed',
-                                    changes: [],
-                                    refusals: [],
-                                    error: null,
-                                },
-                            ],
-                            diffs: [],
-                            draftChangeUuid,
-                        },
-                        structuredContent: { models: [] },
-                    },
-                },
-            ],
-        },
-    ];
-
-    it('keeps what the agent wrote', () => {
-        expect(withStudioCardReply('Done.', proposed('draft-1'))).toBe('Done.');
-    });
-
-    it('ends the turn on the card once a change joined the draft cleanly, and not while a model failed', () => {
-        expect(getStudioCardResponse(proposed('draft-1'))).toBe(
-            'Changed orders in the draft.',
-        );
-        expect(getStudioCardResponse(proposed(null))).toBeNull();
-        expect(getStudioCardResponse([])).toBeNull();
-    });
-
-    it("ends the turn on a Studio save, and leaves the main chat's save alone", () => {
-        const saved = (input: object) => [
-            {
-                toolCalls: [
-                    { toolCallId: 'call-1', toolName: 'editDbtProject', input },
-                ],
-                toolResults: [
-                    {
-                        toolCallId: 'call-1',
-                        toolName: 'editDbtProject',
-                        output: {
-                            result: 'Started',
-                            metadata: { status: 'pending' },
-                        },
-                    },
-                ],
-            },
-        ];
-        expect(
-            getStudioCardResponse(saved({ prompt: 'x', script: null })),
-        ).toBe('Saved the change to the draft.');
-        expect(getStudioCardResponse(saved({ prompt: 'x' }))).toBeNull();
-    });
-
-    it('names the changed models when a change ends the turn with nothing written', () => {
-        expect(withStudioCardReply(' \n', proposed('draft-1'))).toBe(
-            'Changed orders in the draft.',
-        );
-    });
-
-    it('stays empty when nothing joined the draft, so the turn still reads as a failure', () => {
-        expect(withStudioCardReply('', proposed(null))).toBe('');
-        expect(withStudioCardReply('', [])).toBe('');
-    });
-});

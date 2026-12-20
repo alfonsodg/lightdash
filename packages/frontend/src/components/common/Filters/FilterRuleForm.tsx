@@ -1,6 +1,5 @@
 import {
     createFilterRuleFromField,
-    getSupportedFilterRule,
     type FilterOperator,
     FilterType,
     getFilterRuleFromFieldWithDefaultValue,
@@ -25,11 +24,6 @@ import {
 import { IconDots, IconX } from '@tabler/icons-react';
 import { memo, useCallback, useMemo, type FC } from 'react';
 import { useUiStrings } from '../../../ee/providers/Embed/useUiStrings';
-import {
-    getLiveSourceOperatorOptions,
-    getLiveSourceSupportedOperators,
-    isFilterableOnLiveSource,
-} from '../../../features/externalConnections/liveSources/apiSourceExplore';
 import FieldSelect from '../FieldSelect';
 import MantineIcon from '../MantineIcon';
 import { FILTER_SELECT_LIMIT } from './constants';
@@ -60,7 +54,7 @@ const FilterRuleForm: FC<Props> = memo(
         onDelete,
         onConvertToGroup,
     }) => {
-        const { popoverProps, baseTable, apiSource } = useFiltersContext();
+        const { popoverProps, baseTable } = useFiltersContext();
         const getUiString = useUiStrings();
         const wrap = useMatches({ base: 'wrap', sm: 'nowrap' } as const);
         const activeField = useMemo(() => {
@@ -76,12 +70,12 @@ const FilterRuleForm: FC<Props> = memo(
         }, [activeField]);
 
         const filterOperatorOptions = useMemo(() => {
-            return getLiveSourceOperatorOptions(
-                getFilterOperatorOptions(filterType, activeField, getUiString),
-                apiSource,
+            return getFilterOperatorOptions(
+                filterType,
                 activeField,
+                getUiString,
             );
-        }, [filterType, activeField, getUiString, apiSource]);
+        }, [filterType, activeField, getUiString]);
 
         const onFieldChange = useCallback(
             (fieldId: string) => {
@@ -89,16 +83,6 @@ const FilterRuleForm: FC<Props> = memo(
                     (field) => getItemId(field) === fieldId,
                 );
                 if (selectedField && activeField) {
-                    // The new field may not run the current operator on a live data source
-                    const toSupported = (rule: FilterRule) =>
-                        getSupportedFilterRule(
-                            selectedField,
-                            rule,
-                            getLiveSourceSupportedOperators(
-                                apiSource,
-                                selectedField,
-                            ),
-                        );
                     if (selectedField.type === activeField.type) {
                         const newFilterRuleBase = {
                             ...filterRule,
@@ -116,17 +100,13 @@ const FilterRuleForm: FC<Props> = memo(
                               )
                             : newFilterRuleBase;
 
-                        onChange(toSupported(newFilterRule));
+                        onChange(newFilterRule);
                     } else {
-                        onChange(
-                            toSupported(
-                                createFilterRuleFromField(selectedField),
-                            ),
-                        );
+                        onChange(createFilterRuleFromField(selectedField));
                     }
                 }
             },
-            [activeField, apiSource, fields, filterRule, onChange],
+            [activeField, fields, filterRule, onChange],
         );
         const isRequired = filterRule.required;
         const isRequiredLabel = isRequired
@@ -139,9 +119,8 @@ const FilterRuleForm: FC<Props> = memo(
         const availableFields = useMemo(() => {
             const selectableFields = fields.filter(
                 (field) =>
-                    getItemId(field) === filterRule.target.fieldId ||
-                    (!isHiddenField(field) &&
-                        isFilterableOnLiveSource(apiSource, field)),
+                    !isHiddenField(field) ||
+                    getItemId(field) === filterRule.target.fieldId,
             );
             if (!isRequired) {
                 return selectableFields;
@@ -153,13 +132,7 @@ const FilterRuleForm: FC<Props> = memo(
                     getItemId(field).startsWith(baseFieldId) &&
                     getFilterTypeFromItem(field) === filterType,
             );
-        }, [
-            isRequired,
-            fields,
-            filterRule.target.fieldId,
-            filterType,
-            apiSource,
-        ]);
+        }, [isRequired, fields, filterRule.target.fieldId, filterType]);
 
         const isFieldSelectDisabled =
             !isEditMode ||

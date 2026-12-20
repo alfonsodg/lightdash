@@ -31,7 +31,8 @@ import { FavoriteActionIcon } from '../../components/common/FavoriteActionIcon';
 import MantineIcon from '../../components/common/MantineIcon';
 import DocumentDeleteModal from '../../components/common/modal/DocumentDeleteModal';
 import { RequestReviewModal } from '../../ee/features/contentReview';
-import { useFavoriteToggle } from '../../hooks/favorites/useFavoriteToggle';
+import { useFavoriteMutation } from '../../hooks/favorites/useFavoriteMutation';
+import { useFavorites } from '../../hooks/favorites/useFavorites';
 import { useDocumentPinningMutation } from '../../hooks/pinning/useDocumentPinningMutation';
 import {
     useUnverifyDocumentMutation,
@@ -74,7 +75,12 @@ const DocumentActions = ({
         }),
     );
     const [isShareOpen, setShareOpen] = useState(false);
-    const favorite = useFavoriteToggle(document.projectUuid);
+    const favorites = useFavorites(document.projectUuid);
+    const favoriteMutation = useFavoriteMutation(document.projectUuid);
+    const isFavorite =
+        favorites.data?.some(
+            (item) => item.data.uuid === document.documentUuid,
+        ) ?? false;
     const [isDeleteOpen, setDeleteOpen] = useState(false);
     const [isCodeOpen, setCodeOpen] = useState(false);
     const [isDuplicateOpen, setDuplicateOpen] = useState(false);
@@ -129,13 +135,17 @@ const DocumentActions = ({
                     variant="default"
                     size="lg"
                     name={document.name}
-                    isFavorite={favorite.isFavorite(document.documentUuid)}
-                    disabled={favorite.isLoading}
+                    isFavorite={isFavorite}
+                    disabled={
+                        favorites.isLoading ||
+                        favorites.isError ||
+                        favoriteMutation.isLoading
+                    }
                     onToggle={() =>
-                        favorite.toggle(
-                            ContentType.DOCUMENT,
-                            document.documentUuid,
-                        )
+                        favoriteMutation.mutate({
+                            contentType: ContentType.DOCUMENT,
+                            contentUuid: document.documentUuid,
+                        })
                     }
                 />
             )}

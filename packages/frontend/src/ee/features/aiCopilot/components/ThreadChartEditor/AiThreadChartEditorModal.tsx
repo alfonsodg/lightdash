@@ -41,12 +41,12 @@ const ChartViewContent: FC<{ chart: SavedChart }> = ({ chart }) => {
 
     return (
         <Provider store={store}>
-            <MergeProvider savedMerge={chart.merge ?? null}>
-                <ExplorerEffects />
-                <Page withContainerHeight withFullHeight withPaddedContent>
+            <ExplorerEffects />
+            <Page withContainerHeight withFullHeight withPaddedContent>
+                <MergeProvider savedMerge={chart.merge ?? null}>
                     <Explorer />
-                </Page>
-            </MergeProvider>
+                </MergeProvider>
+            </Page>
         </Provider>
     );
 };

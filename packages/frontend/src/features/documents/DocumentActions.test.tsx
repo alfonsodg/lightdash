@@ -65,11 +65,15 @@ vi.mock('../../hooks/pinning/useDocumentPinningMutation', () => ({
         isLoading: mocks.pinLoading,
     }),
 }));
-vi.mock('../../hooks/favorites/useFavoriteToggle', () => ({
-    useFavoriteToggle: () => ({
-        isFavorite: () => mocks.isFavorite,
+vi.mock('../../hooks/favorites/useFavorites', () => ({
+    useFavorites: () => ({
+        data: mocks.isFavorite ? [{ data: { uuid: 'document' } }] : [],
+    }),
+}));
+vi.mock('../../hooks/favorites/useFavoriteMutation', () => ({
+    useFavoriteMutation: () => ({
+        mutate: mocks.toggleFavorite,
         isLoading: false,
-        toggle: mocks.toggleFavorite,
     }),
 }));
 vi.mock('./useExportDocumentPdf', () => ({
@@ -548,10 +552,10 @@ describe('Document actions', () => {
                 name: 'Add Weekly report to favorites',
             }),
         );
-        expect(mocks.toggleFavorite).toHaveBeenCalledWith(
-            'document',
-            'document',
-        );
+        expect(mocks.toggleFavorite).toHaveBeenCalledWith({
+            contentType: 'document',
+            contentUuid: 'document',
+        });
         mocks.isFavorite = true;
         view.rerender(
             <MantineProvider>

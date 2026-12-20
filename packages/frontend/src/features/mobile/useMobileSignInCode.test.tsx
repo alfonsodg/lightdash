@@ -2,14 +2,12 @@ import {
     MobileSignInCodeStatus,
     MobileSignInRefusal,
     type ApiError,
-    type MobileSignInDeclinedBy,
 } from '@lightdash/common';
 import { act, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { installFakeTimerBridge } from '../../testing/fakeTimerBridge';
 import { mockedLightdashApi } from '../../testing/mockedLightdashApi';
 import { renderHookWithProviders } from '../../testing/testUtils';
-import { isSignInIdle, isWaitingForScan } from './isSignInIdle';
 import {
     MOBILE_SIGN_IN_IDLE_LIMIT_MS,
     MOBILE_SIGN_IN_POLL_INTERVAL_MS,
@@ -57,7 +55,6 @@ const mockServer = ({
     let mints = 0;
     let polls = 0;
     let approved = false;
-    let declinedBy: MobileSignInDeclinedBy | null = null;
     const expiries = new Map<string, string>();
     api.mockImplementation(
         async ({
@@ -92,26 +89,9 @@ const mockServer = ({
                     matchNumber: '47',
                 };
             }
-            if (method === 'POST' && url.endsWith('/decline')) {
-                declinedBy = 'web';
-                return {
-                    status: MobileSignInCodeStatus.DECLINED,
-                    matchNumber: null,
-                };
-            }
             if (method === 'DELETE') return undefined;
             const codeUuid = url.split('/').pop() ?? '';
             polls += 1;
-            if (declinedBy) {
-                return {
-                    codeUuid,
-                    status: MobileSignInCodeStatus.DECLINED,
-                    expiresAt: new Date(START + CLAIM_MS).toISOString(),
-                    matchNumber: null,
-                    declinedBy,
-                    device: { platform: 'ios', clientName: 'Lightdash iOS' },
-                };
-            }
             const isClaimed = polls > claimAfterPolls;
             if (!isClaimed) {
                 return {
@@ -119,7 +99,6 @@ const mockServer = ({
                     status: MobileSignInCodeStatus.PENDING,
                     expiresAt: expiries.get(codeUuid),
                     matchNumber: null,
-                    declinedBy: null,
                     device: null,
                 };
             }
@@ -133,8 +112,7 @@ const mockServer = ({
                     ? MobileSignInCodeStatus.EXPIRED
                     : claimedStatus,
                 expiresAt: new Date(START + CLAIM_MS).toISOString(),
-                matchNumber: approved && !isWindowOver ? '47' : null,
-                declinedBy: null,
+                matchNumber: '47',
                 device: { platform: 'ios', clientName: 'Lightdash iOS' },
             };
         },
@@ -152,13 +130,6 @@ const mockServer = ({
             of('POST', (url) => url.endsWith('/approve')).map(
                 (call) => call.body,
             ),
-        declines: () =>
-            of('POST', (url) => url.endsWith('/decline')).map(
-                (call) => call.body,
-            ),
-        cancelOnPhone: () => {
-            declinedBy = 'phone';
-        },
     };
 };
 
@@ -186,168 +157,11 @@ beforeEach(() => {
     uninstallBridge = installFakeTimerBridge();
     setVisibility('visible');
     api.mockReset();
-    vi.stubGlobal(
-        'fetch',
-        vi.fn().mockRejectedValue(new Error('discovery unavailable')),
-    );
 });
 
 afterEach(() => {
-    vi.unstubAllGlobals();
     uninstallBridge();
     vi.useRealTimers();
-});
-
-describe('useMobileSignInCode with autoShow', () => {
-    const renderAutoShown = (autoShow = true) =>
-        renderHookWithProviders(
-            (props: { autoShow: boolean }) => useMobileSignInCode(props),
-            undefined,
-            { initialProps: { autoShow } },
-        );
-
-    it('mints one code on mount and shows it', async () => {
-        const server = mockServer();
-        const { result } = renderAutoShown();
-        await waitFor(() => expect(result.current.phase).toBe('showing'));
-        await advance(MOBILE_SIGN_IN_POLL_INTERVAL_MS * 3);
-        expect(server.mints()).toEqual([{ reason: 'show' }]);
-        expect(server.deletes()).toEqual([]);
-    });
-
-    it('mints once under StrictMode and keeps the code', async () => {
-        const server = mockServer();
-        const { result, unmount } = renderHookWithProviders(
-            () => useMobileSignInCode({ autoShow: true }),
-            undefined,
-            { reactStrictMode: true },
-        );
-        await waitFor(() =>
-            expect(result.current.code?.codeUuid).toBe('code-1'),
-        );
-        await advance(MOBILE_SIGN_IN_POLL_INTERVAL_MS * 3);
-        expect(server.mints()).toEqual([{ reason: 'show' }]);
-        expect(server.deletes()).toEqual([]);
-        expect(result.current.phase).toBe('showing');
-
-        unmount();
-        await waitFor(() =>
-            expect(server.deletes()).toEqual([
-                '/user/mobile/sign-in-codes/code-1',
-            ]),
-        );
-    });
-
-    it('waits for a hidden tab to become visible, then mints once', async () => {
-        setVisibility('hidden');
-        const server = mockServer();
-        const { result } = renderAutoShown();
-        await advance(TTL_MS);
-        expect(server.mints()).toEqual([]);
-        expect(result.current.phase).toBe('hidden');
-
-        setVisibility('visible');
-        await waitFor(() => expect(result.current.phase).toBe('showing'));
-        setVisibility('hidden');
-        setVisibility('visible');
-        await advance(MOBILE_SIGN_IN_POLL_INTERVAL_MS);
-        expect(server.mints()).toEqual([{ reason: 'show' }]);
-    });
-
-    it('keeps the code shown until it expires, then shows a new one', async () => {
-        const server = mockServer();
-        const { result } = renderAutoShown();
-        await waitFor(() => expect(result.current.phase).toBe('showing'));
-
-        await advance(TTL_MS - 5000);
-        expect(result.current.phase).toBe('showing');
-        expect(result.current.code?.codeUuid).toBe('code-1');
-        expect(server.deletes()).toEqual([]);
-
-        await advance(10_000);
-        await waitFor(() =>
-            expect(result.current.code?.codeUuid).toBe('code-2'),
-        );
-        expect(result.current.phase).toBe('showing');
-        expect(server.mints()).toEqual([
-            { reason: 'show' },
-            { reason: 'auto_refresh' },
-        ]);
-    });
-
-    it('does not mint again after the 15 minute idle stop', async () => {
-        const server = mockServer();
-        const { result } = renderAutoShown();
-        await waitFor(() => expect(result.current.phase).toBe('showing'));
-
-        for (let elapsed = 0; elapsed <= MOBILE_SIGN_IN_IDLE_LIMIT_MS; ) {
-            // eslint-disable-next-line no-await-in-loop
-            await advance(60_000);
-            elapsed += 60_000;
-        }
-        await waitFor(() => expect(result.current.phase).toBe('hidden'));
-        const mintsAtStop = server.mints().length;
-        await advance(TTL_MS * 3);
-        expect(server.mints()).toHaveLength(mintsAtStop);
-        expect(result.current.phase).toBe('hidden');
-    }, 60_000);
-
-    it('mints nothing until autoShow turns on, and again each time it does', async () => {
-        const server = mockServer();
-        const { result, rerender } = renderAutoShown(false);
-        await advance(MOBILE_SIGN_IN_POLL_INTERVAL_MS * 3);
-        expect(server.mints()).toEqual([]);
-
-        rerender({ autoShow: true });
-        await waitFor(() =>
-            expect(result.current.code?.codeUuid).toBe('code-1'),
-        );
-        act(() => result.current.hide());
-        rerender({ autoShow: false });
-        rerender({ autoShow: true });
-        await waitFor(() =>
-            expect(result.current.code?.codeUuid).toBe('code-2'),
-        );
-        expect(server.mints()).toHaveLength(2);
-    });
-
-    it('shows the refusal once and does not retry', async () => {
-        const server = mockServer({
-            mintError: {
-                status: 'error',
-                error: {
-                    name: 'ForbiddenError',
-                    statusCode: 429,
-                    message: 'Too many codes',
-                    data: { reason: MobileSignInRefusal.RATE_LIMITED },
-                },
-            },
-        });
-        const { result } = renderAutoShown();
-        await waitFor(() => expect(result.current.phase).toBe('refused'));
-        await advance(TTL_MS * 2);
-        expect(result.current.refusal).toBe(MobileSignInRefusal.RATE_LIMITED);
-        expect(result.current.code).toBeNull();
-        expect(server.mints()).toHaveLength(1);
-    });
-
-    it('reports a failed mint once so the user can retry', async () => {
-        const server = mockServer({
-            mintError: {
-                status: 'error',
-                error: {
-                    name: 'UnexpectedServerError',
-                    statusCode: 500,
-                    message: 'boom',
-                    data: {},
-                },
-            },
-        });
-        const { result } = renderAutoShown();
-        await waitFor(() => expect(result.current.phase).toBe('failed'));
-        await advance(TTL_MS * 2);
-        expect(server.mints()).toHaveLength(1);
-    });
 });
 
 describe('useMobileSignInCode', () => {
@@ -425,72 +239,13 @@ describe('useMobileSignInCode', () => {
         expect(server.mints()).toHaveLength(mintsAtStop);
     }, 60_000);
 
-    it('leaves the number state within one poll when the phone cancels', async () => {
-        const server = mockServer({ claimAfterPolls: 1 });
-        const { result } = renderHookWithProviders(() => useMobileSignInCode());
-        act(() => result.current.show());
-        await advance(MOBILE_SIGN_IN_POLL_INTERVAL_MS * 2);
-        await waitFor(() => expect(result.current.phase).toBe('claimed'));
-        act(() => result.current.approve());
-        await waitFor(() => expect(result.current.phase).toBe('approved'));
-        expect(result.current.state?.matchNumber).toBe('47');
-
-        server.cancelOnPhone();
-        const pollsBefore = server.polls();
-        await advance(MOBILE_SIGN_IN_POLL_INTERVAL_MS);
-        expect(server.polls()).toBe(pollsBefore + 1);
-        expect(result.current.phase).toBe('declined');
-        expect(result.current.state).toMatchObject({
-            declinedBy: 'phone',
-            matchNumber: null,
-        });
-
-        await advance(MOBILE_SIGN_IN_POLL_INTERVAL_MS * 3);
-        expect(server.polls()).toBe(pollsBefore + 1);
-    });
-
-    it('declines on the server when the user cancels after the confirm', async () => {
-        const server = mockServer({ claimAfterPolls: 1 });
-        const { result } = renderHookWithProviders(() => useMobileSignInCode());
-        act(() => result.current.show());
-        await advance(MOBILE_SIGN_IN_POLL_INTERVAL_MS * 2);
-        await waitFor(() => expect(result.current.phase).toBe('claimed'));
-        act(() => result.current.approve());
-        await waitFor(() => expect(result.current.phase).toBe('approved'));
-
-        act(() => result.current.decline());
-        await waitFor(() => expect(result.current.phase).toBe('declined'));
-        expect(server.declines()).toEqual([{ nonce: 'nonce-1' }]);
-        expect(result.current.state?.declinedBy).toBe('web');
-        expect(server.deletes()).toEqual([]);
-    });
-
-    it('keeps the number until the claim window ends, then shows the code as expired', async () => {
-        const server = mockServer({ claimAfterPolls: 1 });
-        const { result } = renderHookWithProviders(() => useMobileSignInCode());
-        act(() => result.current.show());
-        await advance(MOBILE_SIGN_IN_POLL_INTERVAL_MS * 2);
-        await waitFor(() => expect(result.current.phase).toBe('claimed'));
-        act(() => result.current.approve());
-        await waitFor(() => expect(result.current.phase).toBe('approved'));
-
-        await advance(CLAIM_MS - Date.now() + START - 5_000);
-        expect(result.current.phase).toBe('approved');
-        expect(result.current.state?.matchNumber).toBe('47');
-
-        await advance(10_000);
-        expect(result.current.phase).toBe('expired');
-        expect(result.current.state?.matchNumber).toBeNull();
-        expect(server.mints()).toHaveLength(1);
-    });
-
     it('stops refreshing once a phone claims the code and approves with the nonce', async () => {
         const server = mockServer({ claimAfterPolls: 1 });
         const { result } = renderHookWithProviders(() => useMobileSignInCode());
         act(() => result.current.show());
         await advance(MOBILE_SIGN_IN_POLL_INTERVAL_MS * 2);
         await waitFor(() => expect(result.current.phase).toBe('claimed'));
-        expect(result.current.state?.matchNumber).toBeNull();
+        expect(result.current.state?.matchNumber).toBe('47');
 
         await advance(TTL_MS + 1000);
         expect(result.current.phase).toBe('claimed');
@@ -499,7 +254,6 @@ describe('useMobileSignInCode', () => {
         act(() => result.current.approve());
         await waitFor(() => expect(result.current.phase).toBe('approved'));
         expect(server.approvals()).toEqual([{ nonce: 'nonce-1' }]);
-        expect(result.current.state?.matchNumber).toBe('47');
     });
 
     it('reports the expiry of a claimed code', async () => {
@@ -534,7 +288,7 @@ describe('useMobileSignInCode', () => {
         );
     });
 
-    it('cancels the code when step 2 closes and when the page closes', async () => {
+    it('cancels the code on Hide code and when the page closes', async () => {
         const server = mockServer();
         const { result, unmount } = renderHookWithProviders(() =>
             useMobileSignInCode(),
@@ -563,25 +317,6 @@ describe('useMobileSignInCode', () => {
         );
     });
 
-    it('cancels a code that arrives after the step closed', async () => {
-        const server = mockServer();
-        const { result } = renderHookWithProviders(() => useMobileSignInCode());
-        act(() => {
-            result.current.show();
-            result.current.hide();
-        });
-        await waitFor(() =>
-            expect(server.deletes()).toEqual([
-                '/user/mobile/sign-in-codes/code-1',
-            ]),
-        );
-        expect(server.mints()).toEqual([{ reason: 'show' }]);
-        expect(result.current.code).toBeNull();
-        expect(result.current.phase).toBe('hidden');
-        await advance(MOBILE_SIGN_IN_POLL_INTERVAL_MS * 3);
-        expect(server.polls()).toBe(0);
-    });
-
     it('trusts the server lifetime, not the browser clock', async () => {
         const server = mockServer({ clockSkewMs: 30 * 60 * 1000 });
         const { result } = renderHookWithProviders(() => useMobileSignInCode());
@@ -596,197 +331,4 @@ describe('useMobileSignInCode', () => {
         await advance(TTL_MS - 5000);
         expect(server.mints()).toHaveLength(2);
     });
-});
-
-describe('source project discovery for each mint', () => {
-    const sourceProjectUuid = '12345678-1234-4abc-8abc-123456789abc';
-    const positive = {
-        schemaVersion: 1,
-        capabilities: { mobile_sign_in_source_project: 1 },
-    };
-    const discover = (payload: unknown, ok = true) => {
-        const fetchMock = vi.fn().mockResolvedValue({
-            ok,
-            json: async () => payload,
-        });
-        vi.stubGlobal('fetch', fetchMock);
-        return fetchMock;
-    };
-    const renderSourceSignIn = () =>
-        renderHookWithProviders(() =>
-            useMobileSignInCode({ sourceProjectUuid }),
-        );
-
-    it('sends the active project only after exact positive uncached discovery', async () => {
-        const server = mockServer();
-        const fetchMock = discover(positive);
-        const { result } = renderSourceSignIn();
-        act(() => result.current.show());
-        await waitFor(() => expect(server.mints()).toHaveLength(1));
-        expect(server.mints()).toEqual([{ reason: 'show', sourceProjectUuid }]);
-        expect(fetchMock).toHaveBeenCalledWith(
-            expect.stringContaining('/api/v1/mobile/sign-in-capabilities'),
-            expect.objectContaining({
-                cache: 'no-store',
-                credentials: 'omit',
-                signal: expect.any(AbortSignal),
-            }),
-        );
-    });
-
-    it.each([
-        null,
-        {},
-        { schemaVersion: 1, capabilities: {} },
-        {
-            schemaVersion: 2,
-            capabilities: { mobile_sign_in_source_project: 1 },
-        },
-        {
-            schemaVersion: '1',
-            capabilities: { mobile_sign_in_source_project: 1 },
-        },
-        {
-            schemaVersion: 1,
-            capabilities: { mobile_sign_in_source_project: true },
-        },
-        {
-            schemaVersion: 1,
-            capabilities: { mobile_sign_in_source_project: 2 },
-        },
-        {
-            schemaVersion: 1,
-            capabilities: { mobile_sign_in_source_project: '1' },
-        },
-    ])(
-        'falls back to the legacy mint for unknown support: %j',
-        async (payload) => {
-            const server = mockServer();
-            discover(payload);
-            const { result } = renderSourceSignIn();
-            act(() => result.current.show());
-            await waitFor(() =>
-                expect(server.mints()).toEqual([{ reason: 'show' }]),
-            );
-        },
-    );
-
-    it.each(['network', 'http', 'json', 'timeout'])(
-        'never blocks mint on discovery failure: %s',
-        async (failure) => {
-            const server = mockServer();
-            const fetchMock = discover(positive, failure !== 'http');
-            if (failure === 'network') {
-                fetchMock.mockRejectedValue(new Error('offline'));
-            }
-            if (failure === 'json') {
-                fetchMock.mockResolvedValue({
-                    ok: true,
-                    json: async () => {
-                        throw new Error('invalid JSON');
-                    },
-                });
-            }
-            if (failure === 'timeout') {
-                fetchMock.mockReturnValue(new Promise(() => {}));
-            }
-            const { result } = renderSourceSignIn();
-            act(() => result.current.show());
-            if (failure === 'timeout') await advance(501);
-            await waitFor(() =>
-                expect(server.mints()).toEqual([{ reason: 'show' }]),
-            );
-        },
-    );
-
-    it('does not reuse a positive result for the next mint', async () => {
-        const server = mockServer();
-        const fetchMock = discover(positive);
-        const { result } = renderSourceSignIn();
-        act(() => result.current.show());
-        await waitFor(() => expect(server.mints()).toHaveLength(1));
-        act(() => result.current.hide());
-        fetchMock.mockRejectedValue(new Error('offline'));
-        act(() => result.current.show());
-        await waitFor(() => expect(server.mints()).toHaveLength(2));
-        expect(server.mints()).toEqual([
-            { reason: 'show', sourceProjectUuid },
-            { reason: 'show' },
-        ]);
-        expect(fetchMock).toHaveBeenCalledTimes(2);
-    });
-
-    it('does not discover or send a field without an active project', async () => {
-        const server = mockServer();
-        const fetchMock = discover(positive);
-        const { result } = renderHookWithProviders(() => useMobileSignInCode());
-        act(() => result.current.show());
-        await waitFor(() =>
-            expect(server.mints()).toEqual([{ reason: 'show' }]),
-        );
-        expect(fetchMock).not.toHaveBeenCalled();
-    });
-});
-
-describe('isWaitingForScan', () => {
-    const holdMints = (after: number) => {
-        const serve = api.getMockImplementation();
-        let mints = 0;
-        api.mockImplementation(
-            (request: { url: string; method: string; body: unknown }) => {
-                const isMint =
-                    request.method === 'POST' &&
-                    request.url === '/user/mobile/sign-in-codes';
-                if (isMint) {
-                    mints += 1;
-                    if (mints > after) return new Promise(() => undefined);
-                }
-                return serve?.(request);
-            },
-        );
-    };
-
-    it('is true while the first code is created', async () => {
-        mockServer();
-        holdMints(0);
-        const { result } = renderHookWithProviders(() => useMobileSignInCode());
-        act(() => result.current.show());
-        await waitFor(() => expect(result.current.isMinting).toBe(true));
-        expect(result.current.phase).toBe('hidden');
-        expect(result.current.code).toBeNull();
-        expect(isWaitingForScan(result.current)).toBe(true);
-    });
-
-    it('turns false at the idle stop while an auto-refresh is pending', async () => {
-        const server = mockServer();
-        holdMints(1);
-        const { result } = renderHookWithProviders(() => useMobileSignInCode());
-        act(() => result.current.show());
-        await waitFor(() => expect(result.current.phase).toBe('showing'));
-        expect(isWaitingForScan(result.current)).toBe(true);
-
-        await advance(TTL_MS + 10_000);
-        await waitFor(() => expect(result.current.isMinting).toBe(true));
-        expect(result.current.phase).toBe('showing');
-        expect(isWaitingForScan(result.current)).toBe(true);
-
-        const minutes = Math.floor(MOBILE_SIGN_IN_IDLE_LIMIT_MS / 60_000) + 1;
-        await Array.from({ length: minutes }).reduce<Promise<void>>(
-            (chain) => chain.then(() => advance(60_000)),
-            Promise.resolve(),
-        );
-        await waitFor(() => expect(result.current.phase).toBe('hidden'));
-        expect(result.current.isMinting).toBe(true);
-        expect(result.current.code).not.toBeNull();
-        expect(server.mints()).toEqual([{ reason: 'show' }]);
-        expect(
-            api.mock.calls.filter(
-                ([request]) =>
-                    request.method === 'POST' &&
-                    request.url === '/user/mobile/sign-in-codes',
-            ),
-        ).toHaveLength(2);
-        expect(isSignInIdle(result.current)).toBe(true);
-        expect(isWaitingForScan(result.current)).toBe(false);
-    }, 60_000);
 });

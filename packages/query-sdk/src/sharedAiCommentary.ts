@@ -172,8 +172,7 @@ export function useSharedAiCommentary(
             generate,
             saveEdit,
             remove,
-            // Generating saves to shared state; pointless when that is refused.
-            canGenerate: ai.available && meta.error?.code !== 'forbidden',
+            canGenerate: ai.available,
             generating: ai.loading,
             error: ai.error,
             meta,

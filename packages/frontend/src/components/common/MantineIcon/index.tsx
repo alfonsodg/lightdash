@@ -1,6 +1,9 @@
 import type { MantineColor, MantineSpacing } from '@mantine/core';
-import { type IconProps } from '@tabler/icons-react';
-import { forwardRef, type FunctionComponent, type RefAttributes } from 'react';
+import {
+    type TablerIconsProps,
+    type Icon as TablerIconType,
+} from '@tabler/icons-react';
+import { forwardRef } from 'react';
 
 /** Theme spacing keys we use for icons (see mantineTheme spacing). Extends MantineSpacing for autocomplete. */
 export type MantineIconSize =
@@ -15,8 +18,8 @@ export type MantineIconSize =
     | '9xl'
     | number;
 
-export interface MantineIconProps extends IconProps {
-    icon: FunctionComponent<IconProps & RefAttributes<SVGSVGElement>>;
+export interface MantineIconProps extends Omit<TablerIconsProps, 'ref'> {
+    icon: TablerIconType;
     size?: MantineIconSize;
     stroke?: MantineIconSize;
     color?: MantineColor;

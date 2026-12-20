@@ -45,10 +45,7 @@ export const createRestrictUnverifiedSessionMiddleware =
             next();
             return;
         }
-        if (
-            user.isEmailVerified === true ||
-            req.account?.isServiceAccount() === true
-        ) {
+        if (user.isEmailVerified === true) {
             next();
             return;
         }

@@ -5,7 +5,8 @@ export const usageDashboardSpecs: UsageDashboardSpec[] = [
     {
         key: 'lightdash-analytics-overview',
         name: 'Agents & AI',
-        description: 'Agent adoption, outcomes and AI consumption.',
+        description:
+            'AI consumption and agent request adoption, outcomes and feedback.',
         tabs: [
             {
                 key: 'adoption',
@@ -66,7 +67,8 @@ export const usageDashboardSpecs: UsageDashboardSpec[] = [
     {
         key: 'lightdash-analytics-query-activity',
         name: 'Queries',
-        description: 'Query volume, performance and cache usage.',
+        description:
+            'Query performance, failures, origins, caching and the metrics and dimensions people use.',
         tabs: [
             {
                 key: 'monthly-comparison',
@@ -149,7 +151,8 @@ export const usageDashboardSpecs: UsageDashboardSpec[] = [
     {
         key: 'lightdash-analytics-people',
         name: 'People',
-        description: 'User activity, returning users and channels.',
+        description:
+            'Observed activity, returning users and activity channels.',
         tabs: [
             {
                 key: 'activity',
@@ -205,7 +208,7 @@ export const usageDashboardSpecs: UsageDashboardSpec[] = [
     {
         key: 'lightdash-analytics-content',
         name: 'Content',
-        description: 'Content audiences, ownership and inventory.',
+        description: 'Audience, trust, adoption and current content inventory.',
         tabs: [
             {
                 key: 'audience',
@@ -282,7 +285,8 @@ export const usageDashboardSpecs: UsageDashboardSpec[] = [
     {
         key: 'lightdash-analytics-apps',
         name: 'Apps',
-        description: 'App usage, audiences and generation activity.',
+        description:
+            'App loads, audiences, builders and generation consumption.',
         tabs: [
             {
                 key: 'usage',
@@ -367,7 +371,8 @@ export const usageDashboardSpecs: UsageDashboardSpec[] = [
     {
         key: 'lightdash-analytics-tools',
         name: 'Tools & operations',
-        description: 'MCP tool usage, exports and outcomes.',
+        description:
+            'MCP tool activity, exports and operational capture boundaries.',
         tabs: [
             {
                 key: 'mcp',

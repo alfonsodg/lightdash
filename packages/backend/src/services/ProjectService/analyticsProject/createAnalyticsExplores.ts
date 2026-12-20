@@ -14,7 +14,6 @@ import {
 } from '@lightdash/common';
 import { warehouseSqlBuilderFromType } from '@lightdash/warehouses';
 import { contentInventoryColumns } from '../../../analytics/eventStream/contentInventory';
-import { peopleMembershipColumns } from '../../../analytics/eventStream/peopleMembership';
 import { compactedStreamSchemas } from '../../../analytics/eventStream/registry';
 import type { CompactedColumnType } from '../../../analytics/eventStream/types';
 import {
@@ -66,16 +65,9 @@ import {
     embedReachSql,
 } from '../../../analytics/systemExplores/embedReach';
 import {
-    embedViewExploreColumns,
-    embedViewExploreMetrics,
-    embedViewExploreSql,
-} from '../../../analytics/systemExplores/embedViewEvents';
-import {
-    currentPeopleSql,
     peopleAdoptionColumns,
     peopleAdoptionMetrics,
     peopleAdoptionSql,
-    totalMembersMetric,
 } from '../../../analytics/systemExplores/peopleAdoption';
 import {
     semanticUsageColumns,
@@ -125,9 +117,7 @@ export const analyticsExploreNames = [
     'data_app_reach',
     'data_app_outcomes',
     'people_adoption',
-    'people_membership',
     'embed_reach',
-    'embed_view_events',
 ] as const;
 
 // Keep managed chart field IDs and existing filter targets stable.
@@ -157,10 +147,6 @@ export const createAnalyticsExplores = (): Explore[] => {
             embed_reach: {
                 columns: embedReachColumns,
                 metrics: embedReachMetrics,
-            },
-            embed_view_events: {
-                columns: embedViewExploreColumns,
-                metrics: embedViewExploreMetrics,
             },
             historical_activity: {
                 columns: historicalActivityColumns,
@@ -196,18 +182,6 @@ export const createAnalyticsExplores = (): Explore[] => {
             people_adoption: {
                 columns: peopleAdoptionColumns,
                 metrics: peopleAdoptionMetrics,
-            },
-            people_membership: {
-                columns: peopleMembershipColumns.filter(({ name: column }) =>
-                    [
-                        'user_id',
-                        'is_active',
-                        'group_ids',
-                        'group_names',
-                        'organization_role',
-                    ].includes(column),
-                ),
-                metrics: [totalMembersMetric],
             },
             content_health: {
                 columns: contentHealthColumns,
@@ -252,7 +226,6 @@ export const createAnalyticsExplores = (): Explore[] => {
         };
         const modelDefinition =
             name === 'embed_reach' ||
-            name === 'embed_view_events' ||
             name === 'historical_activity' ||
             name === 'semantic_usage' ||
             name === 'user_activity' ||
@@ -264,8 +237,7 @@ export const createAnalyticsExplores = (): Explore[] => {
             name === 'agent_request_events' ||
             name === 'data_app_reach' ||
             name === 'data_app_outcomes' ||
-            name === 'people_adoption' ||
-            name === 'people_membership'
+            name === 'people_adoption'
                 ? model[name]
                 : {
                       columns: compactedStreamSchemas[name],
@@ -382,7 +354,6 @@ export const createAnalyticsExplores = (): Explore[] => {
                 : ((
                       {
                           embed_reach: embedReachSql,
-                          embed_view_events: embedViewExploreSql,
                           tool_activity: toolActivitySql,
                           content_reach: contentReachSql,
                           content_health: contentHealthSql,
@@ -392,7 +363,6 @@ export const createAnalyticsExplores = (): Explore[] => {
                           data_app_reach: dataAppReachSql,
                           data_app_outcomes: dataAppOutcomesSql,
                           people_adoption: peopleAdoptionSql,
-                          people_membership: currentPeopleSql,
                       } as Partial<Record<typeof name, string>>
                   )[name] ?? `"${name}"`),
 
@@ -415,10 +385,7 @@ export const createAnalyticsExplores = (): Explore[] => {
         };
         if (table.dimensions.user_id)
             table.dimensions.user_id.label = 'User UUID';
-        if (table.dimensions.project_id)
-            table.dimensions.project_id.label = 'Project UUID';
-        if (name === 'people_membership')
-            table.dimensions.user_id.hidden = true;
+        table.dimensions.project_id.label = 'Project UUID';
         if (startsOnly) table.dimensions.org_id.hidden = true;
         if (name === 'embed_reach') {
             for (const field of [
@@ -434,42 +401,8 @@ export const createAnalyticsExplores = (): Explore[] => {
             table.dimensions.event_ts.description =
                 'Time of the successful authorized dashboard fetch. Capture begins after deployment; no historical loads are reconstructed.';
         }
-        if (name === 'embed_view_events') {
-            const { dimensions } = table;
-            dimensions.viewer_key.hidden = true;
-            dimensions.tenant_key.hidden = true;
-            dimensions.external_user_id.label = 'External viewer ID';
-            dimensions.embed_tenant_id.label = 'Embed tenant ID';
-            dimensions.embed_tenant_attribute.label = 'Embed tenant attribute';
-        }
-        if (name === 'query_events' || name === 'export_events') {
-            const { dimensions } = table;
-            dimensions.external_user_id.label = 'External viewer ID';
-            dimensions.external_user_id.description =
-                'Viewer ID supplied by the embed issuer. Separate from the registered User UUID.';
-            dimensions.embed_token_fingerprint.label =
-                'Embed token fingerprint';
-            dimensions.embed_token_fingerprint.description =
-                'Identifies one signed embed token when no external viewer ID was provided. A refreshed token may have a different fingerprint.';
-            dimensions.embed_tenant_attribute.label = 'Embed tenant attribute';
-            dimensions.embed_tenant_attribute.description =
-                'Name of the signed user attribute explicitly selected for reporting.';
-            dimensions.embed_tenant_id.label = 'Embed tenant ID';
-            dimensions.embed_tenant_id.description =
-                'Value of the selected tenant attribute; null when the embed issuer has not opted in.';
-        }
         if (name === 'query_events') {
             table.dimensions.semantic_field_references.hidden = true;
-            metrics.unique_users.label = 'Querying users';
-            metrics.queries_per_user = {
-                ...base,
-                name: 'queries_per_user',
-                label: 'Queries per querying user',
-                description:
-                    'Recorded query attempts with an identified user divided by distinct querying users in the period. Includes service accounts.',
-                type: MetricType.NUMBER,
-                sql: 'ROUND(1.0 * COUNT(${query_id}) FILTER (WHERE ${user_id} IS NOT NULL) / NULLIF(COUNT(DISTINCT ${user_id}), 0), 1)',
-            };
         }
         if (name === 'historical_activity') {
             table.dimensions.org_id.hidden = true;
@@ -518,16 +451,6 @@ export const createAnalyticsExplores = (): Explore[] => {
                 'When current organization membership was observed. Historical snapshots are retained separately; this Explore uses the latest population.';
             table.dimensions.no_observed_activity.description =
                 'No confirmed human activity in retained capture, not proof that the person has never used Lightdash.';
-            table.dimensions.flow_bits.description =
-                'Activity windows for the Adoption app. Add 1 for the last 28 closed UTC days, 2 for the preceding 28 days and 4 for earlier retained activity.';
-            table.dimensions.parts_used.description =
-                'Feature usage in the last 30 closed UTC days. The bit values are dashboards (1), charts (2), Explore and SQL Runner (4), Ask AI (8), MCP (16), app views (32), app builds (64) and downloads (128).';
-            table.dimensions.last_seen.description =
-                'Most recent observed or inferred activity: within 7 closed UTC days (d7), within 30 (d30), older, or never recorded in those categories.';
-            table.dimensions.last_seen_bin.description =
-                'Ten-day bucket for the most recent observed or inferred activity. 0 is 0–9 days ago, 9 is 90 or more, and never means neither category was recorded.';
-            table.dimensions.last_seen_day.description =
-                'UTC date of the most recent observed or inferred activity, in YYYY-MM-DD form.';
         }
         if (name === 'content_health' || name === 'content_inventory') {
             table.dimensions.org_id.hidden = true;
@@ -541,7 +464,6 @@ export const createAnalyticsExplores = (): Explore[] => {
                 'Earliest retained event for this organization; this is not proof of complete capture since that date.';
         }
         if (name === 'content_reach') {
-            metrics.distinct_viewers.label = 'Chart and dashboard viewers';
             for (const column of [
                 'org_id',
                 'schema_version',
@@ -561,14 +483,7 @@ export const createAnalyticsExplores = (): Explore[] => {
                 }
             }
         }
-        if (name === 'agent_requests') {
-            metrics.total_requests.label = 'Agent questions';
-        }
-        if (name === 'ai_usage') {
-            metrics.total_ai_calls.label = 'AI model calls';
-        }
         if (name === 'user_activity') {
-            metrics.unique_users.label = 'Users with recorded activity';
             table.dimensions.org_id.hidden = true;
             for (const column of userActivityColumns.filter(
                 ({ type }) => type === 'BIGINT',
@@ -594,9 +509,7 @@ export const createAnalyticsExplores = (): Explore[] => {
             name !== 'content_health' &&
             name !== 'content_inventory' &&
             name !== 'people_adoption' &&
-            name !== 'people_membership' &&
-            name !== 'embed_reach' &&
-            name !== 'embed_view_events'
+            name !== 'embed_reach'
         ) {
             dimensions.push('users');
         }

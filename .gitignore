@@ -47,6 +47,32 @@ lightdash_dev.yml
 /packages/sdk/dist
 /packages/sdk-test-app/dist
 /packages/backend/src/ee/services/McpService/mcp-chart-app/dist
+/packages/agent-bi/dist
+
+# Agent BI debug artifacts and local operational inventory
+debug/
+/REMOTE.md
+.mcp.json
+
+# AI agent instructions and folders (never tracked in git)
+AGENTS.md
+CLAUDE.md
+GEMINI.md
+GROK.md
+.github/copilot-instructions.md
+.agents/
+.claude/
+.cursor/
+.kiro/
+.windsurf/
+.codex/
+.crush/
+.aider*
+.continue/
+.cline/
+.roo/
+.factory/
+.opencode/
 
 # CLI binary build artifacts
 /packages/cli/bundle/

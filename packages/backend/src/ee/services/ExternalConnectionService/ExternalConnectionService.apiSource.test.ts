@@ -1,9 +1,7 @@
 import {
-    AlreadyExistsError,
     ApiConnectorType,
     FeatureFlags,
     ForbiddenError,
-    NotFoundError,
     ParameterError,
     QueryExecutionContext,
     TimeoutError,
@@ -11,12 +9,10 @@ import {
     type ExternalConnection,
 } from '@lightdash/common';
 import { buildAccount } from '../../../auth/account/account.mock';
-import { getLiveDefinitionHashes } from '../../../services/QuerySourceService/live/explores/build';
 import {
     type LiveSourceFieldEdits,
     type LiveSourceFieldState,
-} from '../../../services/QuerySourceService/live/explores/fields';
-import { runLiveRequest } from '../../../services/QuerySourceService/live/query/run';
+} from '../../../services/QuerySourceService/api/liveSourceFields';
 import { SecureFetchError } from '../../../utils/secureFetch/secureFetch';
 import * as secureFetchModule from '../../../utils/secureFetch/secureFetch';
 import { type DeletedLiveSource } from '../../models/ExternalConnectionModel';
@@ -76,7 +72,6 @@ const buildService = ({
     takenExploreNames = [],
     namesHeldAtClaim = [],
     hasExplores = false,
-    chartCount = 0,
 }: {
     connections?: ExternalConnection[];
     canView?: boolean;
@@ -88,14 +83,8 @@ const buildService = ({
     /** Names other sources store between the list and the claim. */
     namesHeldAtClaim?: string[];
     hasExplores?: boolean;
-    chartCount?: number;
 } = {}) => {
-    let fieldState: LiveSourceFieldState = {
-        lastScan: null,
-        fields: null,
-        aiHint: null,
-        targetLabel: null,
-    };
+    let fieldState: LiveSourceFieldState = { lastScan: null, fields: null };
     const externalConnectionModel = {
         findByUuid: vi
             .fn()
@@ -114,42 +103,10 @@ const buildService = ({
         tryCountApiSourceCall: vi.fn().mockResolvedValue(true),
         releaseApiSourceCallLease: vi.fn().mockResolvedValue(undefined),
         insertApiSourceCall: vi.fn().mockResolvedValue(undefined),
-        setLiveSourceCacheTtl: vi.fn().mockResolvedValue(undefined),
-        purgeLiveSourceCache: vi.fn().mockResolvedValue(undefined),
-        rotateSecret: vi.fn().mockResolvedValue(undefined),
         getApiSourceUsage: vi.fn().mockResolvedValue([]),
         setApiSourceSchema: vi.fn().mockResolvedValue(undefined),
         getApiSourceSchemas: vi.fn().mockResolvedValue(new Map()),
         listDeletedLiveSources: vi.fn().mockResolvedValue(deletedSources),
-        listHeldLiveSourceNames: vi
-            .fn()
-            .mockImplementation(
-                async (_project: string, exceptUuid: string | null) =>
-                    new Set([
-                        ...deletedSources.flatMap(({ sourceName }) =>
-                            sourceName ? [sourceName] : [],
-                        ),
-                        ...connections.flatMap((connection) =>
-                            connection.externalConnectionUuid !== exceptUuid &&
-                            connection.liveSourceName
-                                ? [connection.liveSourceName]
-                                : [],
-                        ),
-                    ]),
-            ),
-        reattachLiveSourceName: vi
-            .fn()
-            .mockImplementation(
-                async (
-                    _project: string,
-                    _uuid: string,
-                    _name: string,
-                    fields: LiveSourceFieldEdits,
-                ) => {
-                    fieldState = { ...fieldState, fields };
-                    return true;
-                },
-            ),
         claimLiveSourceName: vi
             .fn()
             .mockImplementation(
@@ -173,12 +130,6 @@ const buildService = ({
                     );
                 },
             ),
-        restoreLiveSourceDetails: vi.fn().mockResolvedValue(undefined),
-        saveLiveSourceTargetLabel: vi.fn().mockResolvedValue(undefined),
-        withLiveSourceBuildLock: vi.fn(
-            async (_uuid: string, rebuild: () => Promise<unknown>) => rebuild(),
-        ),
-        listLiveSourceRefs: vi.fn().mockResolvedValue([]),
         getLiveSourceFieldState: vi
             .fn()
             .mockImplementation(async () => fieldState),
@@ -213,9 +164,8 @@ const buildService = ({
     };
     const savedChartModel = {
         getChartCountPerField: vi.fn().mockResolvedValue([]),
-        getChartCountForExplores: vi.fn().mockResolvedValue(chartCount),
     };
-    const analytics = { track: vi.fn(), trackAccount: vi.fn() };
+    const analytics = { track: vi.fn() };
     const schedulerClient = {
         scanApiSourceSchema: vi.fn().mockResolvedValue({ jobId: 'job-1' }),
     };
@@ -229,8 +179,6 @@ const buildService = ({
                     names.filter((name) => takenExploreNames.includes(name)),
             ),
         hasApiSourceExplores: vi.fn().mockResolvedValue(hasExplores),
-        listApiSourceExploreHashes: vi.fn().mockResolvedValue([]),
-        getApiSourceFieldIds: vi.fn().mockResolvedValue([]),
     };
     const service = new ExternalConnectionService({
         projectModel,
@@ -303,10 +251,14 @@ beforeEach(() => {
 describe('ExternalConnectionService api sources', () => {
     it('runs a PostHog query through the guarded fetch with the stored key', async () => {
         const { service } = buildService();
-        const source = await service.getLiveSource(account, 'proj-1', 'conn-1');
+        const connector = await service.getApiConnector(
+            account,
+            'proj-1',
+            'conn-1',
+        );
 
-        const result = await runLiveRequest(source, {
-            query: 'SELECT 1 AS a',
+        const result = await connector.execute({
+            payload: { kind: 'query', query: 'SELECT 1 AS a' },
             limit: 10,
         });
 
@@ -323,7 +275,7 @@ describe('ExternalConnectionService api sources', () => {
             connections: [posthogConnection({ apiSource: null })],
         });
         await expect(
-            service.getLiveSource(account, 'proj-1', 'conn-1'),
+            service.getApiConnector(account, 'proj-1', 'conn-1'),
         ).rejects.toThrow(ParameterError);
     });
 
@@ -332,14 +284,14 @@ describe('ExternalConnectionService api sources', () => {
             connections: [posthogConnection({ kind: 'data_app' })],
         });
         await expect(
-            service.getLiveSource(account, 'proj-1', 'conn-1'),
+            service.getApiConnector(account, 'proj-1', 'conn-1'),
         ).rejects.toThrow(ParameterError);
     });
 
     it('refuses an account that cannot view the connection', async () => {
         const { service } = buildService({ canView: false });
         await expect(
-            service.getLiveSource(account, 'proj-1', 'conn-1'),
+            service.getApiConnector(account, 'proj-1', 'conn-1'),
         ).rejects.toThrow(ForbiddenError);
     });
 
@@ -348,19 +300,33 @@ describe('ExternalConnectionService api sources', () => {
             new SecureFetchError('timeout', 'timed out'),
         );
         const { service } = buildService();
-        const source = await service.getLiveSource(account, 'proj-1', 'conn-1');
+        const connector = await service.getApiConnector(
+            account,
+            'proj-1',
+            'conn-1',
+        );
         await expect(
-            runLiveRequest(source, { query: 'SELECT 1 AS a', limit: 10 }),
+            connector.execute({
+                payload: { kind: 'query', query: 'SELECT 1 AS a' },
+                limit: 10,
+            }),
         ).rejects.toThrow(TimeoutError);
     });
 
     it('logs a finished query with what its calls cost', async () => {
-        const { service, externalConnectionModel, analytics } = buildService();
-        const source = await service.getLiveSource(account, 'proj-1', 'conn-1');
-        await runLiveRequest(source, { query: 'SELECT 1 AS a', limit: 10 });
+        const { service, externalConnectionModel } = buildService();
+        const connector = await service.getApiConnector(
+            account,
+            'proj-1',
+            'conn-1',
+        );
+        await connector.execute({
+            payload: { kind: 'query', query: 'SELECT 1 AS a' },
+            limit: 10,
+        });
         const { bodyText } = await mockSecureFetch.mock.results[0].value;
 
-        await source.logCall({
+        await connector.logCall({
             queryUuid: 'query-1',
             context: QueryExecutionContext.AI,
             query: 'SELECT 1 AS a',
@@ -371,7 +337,6 @@ describe('ExternalConnectionService api sources', () => {
             rowCount: 1,
             columnCount: 2,
             truncated: false,
-            cacheHit: false,
         });
 
         expect(
@@ -393,29 +358,7 @@ describe('ExternalConnectionService api sources', () => {
             column_count: 2,
             truncated: false,
             response_bytes: Buffer.byteLength(bodyText, 'utf8'),
-            cache_hit: false,
         });
-        const [, trackedEvent] = analytics.trackAccount.mock.calls[0];
-        expect(trackedEvent).toMatchObject({
-            event: 'live_source.query_finished',
-            properties: {
-                externalConnectionUuid: 'conn-1',
-                projectId: 'proj-1',
-                context: QueryExecutionContext.AI,
-                outcome: 'ok',
-                errorOrigin: null,
-                errorCode: null,
-                cacheHit: false,
-                apiCalls: 1,
-                providerStatus: 200,
-                durationMs: 120,
-                rowCount: 1,
-                truncated: false,
-                responseBytes: Buffer.byteLength(bodyText, 'utf8'),
-            },
-        });
-        // The query text can hold filter values, so it stays out of analytics.
-        expect(JSON.stringify(trackedEvent)).not.toContain('SELECT 1 AS a');
     });
 
     it('counts a call that never got a response, and never fails on logging', async () => {
@@ -426,18 +369,25 @@ describe('ExternalConnectionService api sources', () => {
         externalConnectionModel.insertApiSourceCall.mockRejectedValue(
             new Error('database is down'),
         );
-        const source = await service.getLiveSource(account, 'proj-1', 'conn-1');
+        const connector = await service.getApiConnector(
+            account,
+            'proj-1',
+            'conn-1',
+        );
         await expect(
-            runLiveRequest(source, { query: 'SELECT 1 AS a', limit: 10 }),
+            connector.execute({
+                payload: { kind: 'query', query: 'SELECT 1 AS a' },
+                limit: 10,
+            }),
         ).rejects.toThrow(TimeoutError);
 
-        expect(source.usage()).toEqual({
+        expect(connector.usage()).toEqual({
             apiCalls: 1,
             responseBytes: 0,
             providerStatus: null,
         });
         await expect(
-            source.logCall({
+            connector.logCall({
                 queryUuid: 'query-1',
                 context: QueryExecutionContext.AI,
                 query: 'SELECT 1 AS a',
@@ -448,73 +398,8 @@ describe('ExternalConnectionService api sources', () => {
                 rowCount: null,
                 columnCount: null,
                 truncated: null,
-                cacheHit: false,
             }),
         ).resolves.toBeUndefined();
-    });
-
-    it('tells a failure of ours from the integration failing', async () => {
-        const { service, analytics } = buildService();
-        const source = await service.getLiveSource(account, 'proj-1', 'conn-1');
-        const call = {
-            queryUuid: 'query-3',
-            context: QueryExecutionContext.AI,
-            query: 'SELECT 1 AS a',
-            rowLimit: 10,
-            errorMessage: 'failed',
-            durationMs: 10,
-            rowCount: null,
-            columnCount: null,
-            truncated: null,
-            cacheHit: false,
-        };
-
-        await source.logCall({ ...call, outcome: 'timeout' });
-        await source.logCall({ ...call, outcome: 'invalid_request' });
-
-        const tracked = analytics.trackAccount.mock.calls.map(
-            ([, event]) => event.properties,
-        );
-        expect(tracked).toEqual([
-            expect.objectContaining({
-                errorOrigin: 'integration',
-                errorCode: 'live_source.upstream.timeout',
-            }),
-            expect.objectContaining({
-                errorOrigin: 'internal',
-                errorCode: 'live_source.internal.invalid_request',
-            }),
-        ]);
-    });
-
-    it('logs a reused result as a cache hit that made no API calls', async () => {
-        const { service, externalConnectionModel, analytics } = buildService();
-        const source = await service.getLiveSource(account, 'proj-1', 'conn-1');
-
-        await source.logCall({
-            queryUuid: 'query-2',
-            context: QueryExecutionContext.AI,
-            query: 'SELECT 1 AS a',
-            rowLimit: 10,
-            outcome: 'ok',
-            errorMessage: null,
-            durationMs: 8,
-            rowCount: 1,
-            columnCount: 2,
-            truncated: null,
-            cacheHit: true,
-        });
-
-        expect(
-            externalConnectionModel.insertApiSourceCall,
-        ).toHaveBeenCalledExactlyOnceWith(
-            expect.objectContaining({ cache_hit: true, api_calls: 0 }),
-        );
-        const [, trackedEvent] = analytics.trackAccount.mock.calls[0];
-        expect(trackedEvent).toMatchObject({
-            event: 'live_source.query_finished',
-            properties: { cacheHit: true, apiCalls: 0 },
-        });
     });
 
     it('shows usage only to accounts that manage connections', async () => {
@@ -735,7 +620,7 @@ describe('ExternalConnectionService live source writes', () => {
         );
     });
 
-    it('tracks a live source by kind and integration', async () => {
+    it('tracks a live source by kind and connector', async () => {
         const { service, analytics } = buildService();
         await service.create(account, 'proj-1', postHogCreate);
         await service.delete(account, 'proj-1', 'conn-1');
@@ -746,14 +631,14 @@ describe('ExternalConnectionService live source writes', () => {
                 event: 'external_connection.created',
                 properties: expect.objectContaining({
                     connectionKind: 'live_source',
-                    integration: ApiConnectorType.POSTHOG,
+                    connector: ApiConnectorType.POSTHOG,
                 }),
             }),
             expect.objectContaining({
                 event: 'external_connection.deleted',
                 properties: expect.objectContaining({
                     connectionKind: 'live_source',
-                    integration: ApiConnectorType.POSTHOG,
+                    connector: ApiConnectorType.POSTHOG,
                 }),
             }),
         ]);
@@ -808,110 +693,10 @@ describe('ExternalConnectionService live source writes', () => {
     });
 });
 
-describe('ExternalConnectionService live source cache', () => {
-    it('shares results across the source with its integration window by default', async () => {
-        const { service } = buildService();
-        const source = await service.getLiveSourceForExplore(
-            account,
-            'proj-1',
-            'conn-1',
-        );
-        expect(source.cache).toEqual({
-            scope: { kind: 'source' },
-            ttlSeconds: 3_600,
-            purgedAt: null,
-        });
-    });
-
-    it('uses the admin window and purge time when set', async () => {
-        const purgedAt = new Date('2026-11-17T12:00:00Z');
-        const { service } = buildService({
-            connections: [
-                posthogConnection({
-                    cacheTtlSeconds: 900,
-                    cachePurgedAt: purgedAt,
-                }),
-            ],
-        });
-        const source = await service.getLiveSourceForExplore(
-            account,
-            'proj-1',
-            'conn-1',
-        );
-        expect(source.cache).toMatchObject({ ttlSeconds: 900, purgedAt });
-    });
-
-    it.each([0, 900, 86_400, null])(
-        'saves a window of %s',
-        async (ttlSeconds) => {
-            const { service, externalConnectionModel } = buildService();
-            await service.updateLiveSourceCache(account, 'proj-1', 'conn-1', {
-                ttlSeconds,
-            });
-            expect(
-                externalConnectionModel.setLiveSourceCacheTtl,
-            ).toHaveBeenCalledExactlyOnceWith('conn-1', ttlSeconds);
-        },
-    );
-
-    it.each([-1, 1.5, 86_401])('rejects a window of %s', async (ttlSeconds) => {
-        const { service, externalConnectionModel } = buildService();
-        await expect(
-            service.updateLiveSourceCache(account, 'proj-1', 'conn-1', {
-                ttlSeconds,
-            }),
-        ).rejects.toThrow(ParameterError);
-        expect(
-            externalConnectionModel.setLiveSourceCacheTtl,
-        ).not.toHaveBeenCalled();
-    });
-
-    it('purges the source cache from now', async () => {
-        const { service, externalConnectionModel } = buildService();
-        const before = Date.now();
-        await service.purgeLiveSourceCache(account, 'proj-1', 'conn-1');
-        const [[uuid, at]] =
-            externalConnectionModel.purgeLiveSourceCache.mock.calls;
-        expect(uuid).toBe('conn-1');
-        expect(at.getTime()).toBeGreaterThanOrEqual(before);
-    });
-
-    it('only lets people who manage the source change its cache', async () => {
-        const { service, externalConnectionModel } = buildService({
-            canManage: false,
-        });
-        await expect(
-            service.purgeLiveSourceCache(account, 'proj-1', 'conn-1'),
-        ).rejects.toThrow();
-        await expect(
-            service.updateLiveSourceCache(account, 'proj-1', 'conn-1', {
-                ttlSeconds: 60,
-            }),
-        ).rejects.toThrow();
-        expect(
-            externalConnectionModel.purgeLiveSourceCache,
-        ).not.toHaveBeenCalled();
-        expect(
-            externalConnectionModel.setLiveSourceCacheTtl,
-        ).not.toHaveBeenCalled();
-    });
-
-    it('refuses connections that are not live data sources', async () => {
-        const { service } = buildService({
-            connections: [
-                posthogConnection({ kind: 'data_app', apiSource: null }),
-            ],
-        });
-        await expect(
-            service.purgeLiveSourceCache(account, 'proj-1', 'conn-1'),
-        ).rejects.toThrow('is not a live data source');
-    });
-});
-
 describe('ExternalConnectionService live source explores', () => {
     const PROPERTY_DEFINITIONS = '/api/projects/303731/property_definitions/';
     const postHogSource: CreateExternalConnection = {
-        name: 'Product analytics',
+        name: 'PostHog',
         type: 'bearer_token',
         origin: 'https://eu.posthog.com',
         secret: 'phx_secret',
@@ -999,244 +784,13 @@ describe('ExternalConnectionService live source explores', () => {
         );
     });
 
-    it('keeps the current explores, and the edit, when a source that was never scanned cannot be scanned', async () => {
+    it('keeps the current explores, and the edit, when an edited source cannot be scanned', async () => {
         respondToScan('fail');
         const { service, projectModel } = buildService();
         await expect(
             service.update(account, 'proj-1', 'conn-1', { name: 'Renamed' }),
         ).resolves.toMatchObject({ externalConnectionUuid: 'conn-1' });
         expect(projectModel.replaceApiSourceExplores).not.toHaveBeenCalled();
-    });
-
-    it('shows a rename from the last scan when the integration cannot be scanned', async () => {
-        respondToScan('ok');
-        const { service, projectModel, externalConnectionModel } =
-            buildService();
-        await service.create(account, 'proj-1', postHogSource);
-        respondToScan('fail');
-        externalConnectionModel.update.mockResolvedValue(
-            posthogConnection({
-                name: 'Renamed',
-                liveSourceName: 'product_analytics',
-            }),
-        );
-        projectModel.replaceApiSourceExplores.mockClear();
-
-        await service.update(account, 'proj-1', 'conn-1', { name: 'Renamed' });
-
-        const [explore] =
-            projectModel.replaceApiSourceExplores.mock.calls[0][2];
-        expect(explore.name).toBe('product_analytics_events');
-        expect(explore.label).toContain('Renamed');
-    });
-
-    it("doesn't build a changed target from the old target's last scan", async () => {
-        respondToScan('ok');
-        const { service, projectModel, externalConnectionModel } =
-            buildService();
-        await service.create(account, 'proj-1', postHogSource);
-        respondToScan('fail');
-        externalConnectionModel.update.mockResolvedValue(
-            posthogConnection({
-                apiSource: {
-                    connector: ApiConnectorType.POSTHOG,
-                    projectId: '999',
-                },
-            }),
-        );
-        projectModel.replaceApiSourceExplores.mockClear();
-
-        await service.update(account, 'proj-1', 'conn-1', {
-            apiSource: {
-                connector: ApiConnectorType.POSTHOG,
-                projectId: '999',
-            },
-        });
-
-        expect(projectModel.replaceApiSourceExplores).not.toHaveBeenCalled();
-    });
-
-    it("stops reusing the old target's results when the target changes", async () => {
-        respondToScan('ok');
-        const { service, externalConnectionModel } = buildService();
-        const target = {
-            connector: ApiConnectorType.POSTHOG,
-            projectId: '999',
-        } as const;
-        externalConnectionModel.update.mockResolvedValue(
-            posthogConnection({ apiSource: target }),
-        );
-
-        await service.update(account, 'proj-1', 'conn-1', {
-            apiSource: target,
-        });
-
-        expect(
-            externalConnectionModel.purgeLiveSourceCache,
-        ).toHaveBeenCalledExactlyOnceWith('conn-1', expect.any(Date));
-    });
-
-    it("stops reusing the old key's results when the secret changes", async () => {
-        respondToScan('ok');
-        const { service, externalConnectionModel } = buildService();
-
-        await service.update(account, 'proj-1', 'conn-1', {
-            secret: 'phx_new',
-        });
-        await service.rotateSecret(account, 'proj-1', 'conn-1', 'phx_newer');
-
-        expect(
-            externalConnectionModel.purgeLiveSourceCache,
-        ).toHaveBeenCalledTimes(2);
-    });
-
-    it('keeps reusing results after a rename', async () => {
-        respondToScan('ok');
-        const { service, externalConnectionModel } = buildService();
-        externalConnectionModel.update.mockResolvedValue(
-            posthogConnection({ name: 'Renamed' }),
-        );
-
-        await service.update(account, 'proj-1', 'conn-1', { name: 'Renamed' });
-
-        expect(
-            externalConnectionModel.purgeLiveSourceCache,
-        ).not.toHaveBeenCalled();
-    });
-
-    describe('AI hint', () => {
-        it('rebuilds from the stored scan, without calling the integration', async () => {
-            const { service, projectModel, externalConnectionModel } =
-                buildService();
-            externalConnectionModel.getLiveSourceFieldState.mockResolvedValue({
-                lastScan: null,
-                fields: {},
-                aiHint: 'EU project',
-                targetLabel: null,
-            });
-            await service.update(account, 'proj-1', 'conn-1', {
-                aiHint: '  EU project  ',
-            });
-
-            expect(externalConnectionModel.update).toHaveBeenCalledWith(
-                'conn-1',
-                expect.anything(),
-                expect.objectContaining({ aiHint: 'EU project' }),
-            );
-            expect(mockSecureFetch).not.toHaveBeenCalled();
-            const [explore] =
-                projectModel.replaceApiSourceExplores.mock.calls[0][2];
-            expect(explore.aiHint).toEqual([
-                'PostHog project 303731, EU region',
-                'EU project',
-            ]);
-        });
-
-        it('clears an empty hint and keeps the target', async () => {
-            const { service, externalConnectionModel } = buildService();
-            await service.update(account, 'proj-1', 'conn-1', { aiHint: '  ' });
-            expect(externalConnectionModel.update).toHaveBeenCalledWith(
-                'conn-1',
-                expect.anything(),
-                expect.objectContaining({ aiHint: null }),
-            );
-        });
-
-        it('rejects a hint over the limit', async () => {
-            const { service, externalConnectionModel } = buildService();
-            await expect(
-                service.update(account, 'proj-1', 'conn-1', {
-                    aiHint: 'x'.repeat(501),
-                }),
-            ).rejects.toThrow('at most 500');
-            expect(externalConnectionModel.update).not.toHaveBeenCalled();
-        });
-    });
-
-    describe('rebuilding after a code change', () => {
-        const refs = [
-            {
-                externalConnectionUuid: 'conn-1',
-                projectUuid: 'proj-1',
-                connector: ApiConnectorType.POSTHOG,
-            },
-        ];
-        const currentHashes = Object.values(
-            getLiveDefinitionHashes(ApiConnectorType.POSTHOG),
-        ).map((definitionHash) => ({
-            connectionUuid: 'conn-1',
-            definitionHash,
-        }));
-        const setUp = (
-            stored: { connectionUuid: string; definitionHash: string | null }[],
-        ) => {
-            const built = buildService();
-            built.externalConnectionModel.listLiveSourceRefs.mockResolvedValue(
-                refs,
-            );
-            built.projectModel.listApiSourceExploreHashes.mockResolvedValue(
-                stored,
-            );
-            return built;
-        };
-
-        it('rebuilds a source with no hash, without calling the integration', async () => {
-            const { service, projectModel } = setUp([
-                { connectionUuid: 'conn-1', definitionHash: null },
-            ]);
-            await expect(
-                service.rebuildOutdatedApiSourceExplores(),
-            ).resolves.toEqual({ rebuilt: 1, failed: 0 });
-            expect(projectModel.replaceApiSourceExplores).toHaveBeenCalledTimes(
-                1,
-            );
-            expect(mockSecureFetch).not.toHaveBeenCalled();
-        });
-
-        it('leaves a source whose hash matches', async () => {
-            const { service, projectModel } = setUp(currentHashes);
-            await expect(
-                service.rebuildOutdatedApiSourceExplores(),
-            ).resolves.toEqual({ rebuilt: 0, failed: 0 });
-            expect(
-                projectModel.replaceApiSourceExplores,
-            ).not.toHaveBeenCalled();
-        });
-
-        it('leaves a source that was never built', async () => {
-            const { service, projectModel } = setUp([]);
-            await service.rebuildOutdatedApiSourceExplores();
-            expect(
-                projectModel.replaceApiSourceExplores,
-            ).not.toHaveBeenCalled();
-        });
-
-        it('keeps a source whose rebuild would lose a field, and carries on', async () => {
-            const { service, projectModel } = setUp([
-                { connectionUuid: 'conn-1', definitionHash: 'old' },
-            ]);
-            projectModel.getApiSourceFieldIds.mockResolvedValue([
-                'posthog_conn1_events_property_gone',
-            ]);
-            await expect(
-                service.rebuildOutdatedApiSourceExplores(),
-            ).resolves.toEqual({ rebuilt: 0, failed: 1 });
-            expect(
-                projectModel.replaceApiSourceExplores,
-            ).not.toHaveBeenCalled();
-        });
-
-        it('counts a failed save for that source only', async () => {
-            const { service, projectModel } = setUp([
-                { connectionUuid: 'conn-1', definitionHash: 'old' },
-            ]);
-            projectModel.replaceApiSourceExplores.mockRejectedValueOnce(
-                new Error('clash'),
-            );
-            await expect(
-                service.rebuildOutdatedApiSourceExplores(),
-            ).resolves.toEqual({ rebuilt: 0, failed: 1 });
-        });
     });
 
     describe('field curation', () => {
@@ -1376,352 +930,34 @@ describe('ExternalConnectionService live source explores', () => {
         });
     });
 
-    const deletedSource = (
-        overrides: Partial<DeletedLiveSource> = {},
-    ): DeletedLiveSource => ({
-        externalConnectionUuid: 'old-conn',
-        name: 'Old PostHog',
-        deletedAt: new Date('2026-11-01'),
-        origin: 'https://eu.posthog.com',
-        apiSource: { connector: ApiConnectorType.POSTHOG, projectId: '303731' },
-        sourceName: 'posthog',
-        fieldEdits: null,
-        aiHint: null,
-        targetLabel: null,
-        ...overrides,
-    });
-
-    it('uses the id-based name when another source claims the same one first', async () => {
+    it('takes the next name when another source claims the same one first', async () => {
         respondToScan('ok');
         const { service, projectModel } = buildService({
             namesHeldAtClaim: ['product_analytics'],
         });
         await service.refreshApiSourceExplores(account, 'proj-1', 'conn-1');
 
-        expect(savedExploreName(projectModel)).toBe('posthog_conn1_events');
-    });
-
-    it("doesn't give an unbuilt source the prefix of a deleted one", async () => {
-        respondToScan('ok');
-        const { service, projectModel } = buildService({
-            connections: [posthogConnection({ name: 'PostHog' })],
-            deletedSources: [deletedSource()],
-        });
-        await service.refreshApiSourceExplores(account, 'proj-1', 'conn-1');
-
-        expect(savedExploreName(projectModel)).toBe('posthog_conn1_events');
-    });
-
-    it('creates a source with the explore prefix the admin typed', async () => {
-        respondToScan('ok');
-        const { service, externalConnectionModel } = buildService();
-        await service.create(account, 'proj-1', {
-            ...postHogSource,
-            explorePrefix: 'web_events',
-        });
-
-        expect(
-            externalConnectionModel.claimLiveSourceName.mock.calls[0][2],
-        ).toEqual(['web_events']);
-    });
-
-    it("refuses a deleted source's prefix and suggests a free one", async () => {
-        const { service, externalConnectionModel } = buildService({
-            deletedSources: [deletedSource()],
-        });
-        await expect(
-            service.create(account, 'proj-1', {
-                ...postHogSource,
-                explorePrefix: 'posthog',
-            }),
-        ).rejects.toThrow(
-            new AlreadyExistsError(
-                '"posthog" is already used by another source or explore in this project. Try "posthog_2".',
-            ),
-        );
-        expect(externalConnectionModel.create).not.toHaveBeenCalled();
-    });
-
-    it('takes the next free prefix when no form asked the admin for one', async () => {
-        respondToScan('ok');
-        const { service, externalConnectionModel } = buildService({
-            connections: [
-                posthogConnection({ liveSourceName: 'product_analytics' }),
-            ],
-        });
-        await service.create(account, 'proj-1', postHogSource);
-
-        expect(
-            externalConnectionModel.claimLiveSourceName.mock.calls[0][2],
-        ).toEqual(['product_analytics_2']);
-    });
-
-    it('undoes a create that loses its prefix to one started at the same time', async () => {
-        const { service, externalConnectionModel } = buildService({
-            namesHeldAtClaim: ['web_events'],
-        });
-        await expect(
-            service.create(account, 'proj-1', {
-                ...postHogSource,
-                explorePrefix: 'web_events',
-            }),
-        ).rejects.toThrow(AlreadyExistsError);
-        expect(externalConnectionModel.softDelete).toHaveBeenCalledWith(
-            'conn-1',
+        expect(savedExploreName(projectModel)).toBe(
+            'product_analytics_2_events',
         );
     });
 
-    it('refuses a prefix whose planned model name another explore has', async () => {
-        const { service } = buildService({
-            takenExploreNames: ['web_persons'],
-        });
-        await expect(
-            service.create(account, 'proj-1', {
-                ...postHogSource,
-                explorePrefix: 'web',
-            }),
-        ).rejects.toThrow(AlreadyExistsError);
+    const deletedTwin = (
+        overrides: Partial<DeletedLiveSource>,
+    ): DeletedLiveSource => ({
+        externalConnectionUuid: 'old-conn',
+        origin: 'https://eu.posthog.com',
+        apiSource: { connector: ApiConnectorType.POSTHOG, projectId: '303731' },
+        sourceName: 'posthog',
+        fieldEdits: null,
+        ...overrides,
     });
 
-    it('refuses a badly formatted prefix', async () => {
-        const { service } = buildService();
-        await expect(
-            service.create(account, 'proj-1', {
-                ...postHogSource,
-                explorePrefix: 'Web Events',
-            }),
-        ).rejects.toThrow(ParameterError);
-    });
-
-    it('reports a taken prefix with the explore names it would give', async () => {
-        const { service } = buildService({
-            deletedSources: [deletedSource()],
-            takenExploreNames: ['posthog_2_sessions'],
-        });
-
-        await expect(
-            service.checkExplorePrefix(
-                account,
-                'proj-1',
-                ApiConnectorType.POSTHOG,
-                'posthog',
-            ),
-        ).resolves.toMatchObject({
-            error: expect.stringContaining('already used'),
-            suggestion: 'posthog_3',
-        });
-        await expect(
-            service.checkExplorePrefix(
-                account,
-                'proj-1',
-                ApiConnectorType.POSTHOG,
-                'free_name',
-            ),
-        ).resolves.toMatchObject({
-            error: null,
-            suggestion: null,
-            exploreNames: expect.arrayContaining(['free_name_events']),
-        });
-    });
-
-    it('lists deleted sources of the integration, the same target first', async () => {
-        const { service } = buildService({
-            connections: [
-                posthogConnection(),
-                posthogConnection({
-                    externalConnectionUuid: 'conn-2',
-                    liveSourceName: 'active',
-                }),
-            ],
-            deletedSources: [
-                deletedSource({
-                    externalConnectionUuid: 'other-target',
-                    sourceName: 'other',
-                    apiSource: {
-                        connector: ApiConnectorType.POSTHOG,
-                        projectId: '999',
-                    },
-                }),
-                deletedSource(),
-                deletedSource({
-                    externalConnectionUuid: 'older-copy',
-                }),
-                deletedSource({
-                    externalConnectionUuid: 'held-again',
-                    sourceName: 'active',
-                }),
-                deletedSource({
-                    externalConnectionUuid: 'google',
-                    sourceName: 'google',
-                    apiSource: {
-                        connector: ApiConnectorType.SEARCH_CONSOLE,
-                        siteUrl: 'https://example.com/',
-                    },
-                }),
-            ],
-            chartCount: 12,
-        });
-
-        const sources = await service.listReattachableLiveSources(
-            account,
-            'proj-1',
-            'conn-1',
-        );
-
-        expect(
-            sources.map(
-                ({
-                    externalConnectionUuid,
-                    isSameTarget,
-                    usedByChartCount,
-                }) => [externalConnectionUuid, isSameTarget, usedByChartCount],
-            ),
-        ).toEqual([
-            ['old-conn', true, 12],
-            ['other-target', false, 12],
-        ]);
-    });
-
-    it('hides a deleted source that was never named and has no charts', async () => {
-        const { service } = buildService({
-            deletedSources: [deletedSource({ sourceName: null })],
-        });
-
-        await expect(
-            service.listReattachableLiveSources(account, 'proj-1', 'conn-1'),
-        ).resolves.toEqual([]);
-    });
-
-    it('shortens a long prefix so a suggestion still fits', async () => {
-        const longPrefix = 'a'.repeat(40);
-        const { service } = buildService({
-            deletedSources: [deletedSource({ sourceName: longPrefix })],
-        });
-
-        await expect(
-            service.checkExplorePrefix(
-                account,
-                'proj-1',
-                ApiConnectorType.POSTHOG,
-                longPrefix,
-            ),
-        ).resolves.toMatchObject({ suggestion: `${'a'.repeat(38)}_2` });
-    });
-
-    it("reattaches a deleted source's prefix and field edits, then rebuilds", async () => {
-        respondToScan('ok');
-        const fieldEdits = {
-            property_plan: { inUse: true, label: 'Plan', lastEdit: null },
-        };
-        const { service, projectModel, externalConnectionModel } = buildService(
-            { deletedSources: [deletedSource({ fieldEdits })] },
-        );
-
-        const reattached = await service.reattachLiveSource(
-            account,
-            'proj-1',
-            'conn-1',
-            'old-conn',
-        );
-
-        expect(reattached.liveSourceName).toBe('posthog');
-        expect(
-            externalConnectionModel.reattachLiveSourceName,
-        ).toHaveBeenCalledWith('proj-1', 'conn-1', 'posthog', fieldEdits);
-        expect(savedExploreName(projectModel)).toBe('posthog_events');
-    });
-
-    it("keeps a deleted source's hint and target label when reattaching", async () => {
-        respondToScan('ok');
-        const { service, projectModel, externalConnectionModel } = buildService(
-            {
-                deletedSources: [
-                    deletedSource({
-                        aiHint: 'EU project',
-                        targetLabel: 'Default project',
-                    }),
-                ],
-            },
-        );
-        externalConnectionModel.restoreLiveSourceDetails.mockImplementation(
-            async () => {
-                externalConnectionModel.getLiveSourceFieldState.mockResolvedValue(
-                    {
-                        lastScan: null,
-                        fields: {},
-                        aiHint: 'EU project',
-                        targetLabel: 'Default project',
-                    },
-                );
-            },
-        );
-
-        await service.reattachLiveSource(
-            account,
-            'proj-1',
-            'conn-1',
-            'old-conn',
-        );
-
-        expect(
-            externalConnectionModel.restoreLiveSourceDetails,
-        ).toHaveBeenCalledWith(
-            'conn-1',
-            expect.objectContaining({
-                aiHint: 'EU project',
-                targetLabel: 'Default project',
-            }),
-        );
-        const [explore] =
-            projectModel.replaceApiSourceExplores.mock.calls[0][2];
-        expect(explore.aiHint).toEqual([
-            expect.stringContaining('Default project'),
-            'EU project',
-        ]);
-    });
-
-    it('reattaches the id-based prefix of a source from before prefixes were stored', async () => {
+    it("gives a new source a deleted twin's field edits, so its property charts work again", async () => {
         respondToScan('ok');
         const { service, projectModel } = buildService({
             deletedSources: [
-                deletedSource({
-                    externalConnectionUuid:
-                        'd85fea83-0000-0000-0000-000000000000',
-                    sourceName: null,
-                }),
-            ],
-        });
-
-        await service.reattachLiveSource(
-            account,
-            'proj-1',
-            'conn-1',
-            'd85fea83-0000-0000-0000-000000000000',
-        );
-
-        expect(savedExploreName(projectModel)).toBe('posthog_d85fea83_events');
-    });
-
-    it('refuses to reattach a source that already has saved charts', async () => {
-        const { service, externalConnectionModel } = buildService({
-            connections: [posthogConnection({ liveSourceName: 'current' })],
-            deletedSources: [deletedSource()],
-            chartCount: 1,
-        });
-
-        await expect(
-            service.reattachLiveSource(account, 'proj-1', 'conn-1', 'old-conn'),
-        ).rejects.toThrow(ParameterError);
-        expect(
-            externalConnectionModel.reattachLiveSourceName,
-        ).not.toHaveBeenCalled();
-    });
-
-    it('brings field edits back when reattaching', async () => {
-        respondToScan('ok');
-        const { service, projectModel } = buildService({
-            deletedSources: [
-                deletedSource({
+                deletedTwin({
                     fieldEdits: {
                         property_plan: {
                             inUse: true,
@@ -1732,118 +968,29 @@ describe('ExternalConnectionService live source explores', () => {
                 }),
             ],
         });
-        await service.create(account, 'proj-1', postHogSource);
-        projectModel.replaceApiSourceExplores.mockClear();
-
-        await service.reattachLiveSource(
-            account,
-            'proj-1',
-            'conn-1',
-            'old-conn',
-        );
+        await service.refreshApiSourceExplores(account, 'proj-1', 'conn-1');
 
         expect(savedFieldIds(projectModel)).toContain(
             'posthog_events_property_plan',
         );
     });
 
-    it('keeps every field in use when reattaching a source deleted before fields were curated', async () => {
+    it('keeps every scanned field in use for a twin deleted before fields were curated', async () => {
         respondToScan('ok');
         const { service, projectModel } = buildService({
-            deletedSources: [deletedSource()],
+            deletedSources: [
+                deletedTwin({
+                    externalConnectionUuid:
+                        'd85fea83-0000-0000-0000-000000000000',
+                    sourceName: null,
+                }),
+            ],
         });
-        await service.create(account, 'proj-1', postHogSource);
-        projectModel.replaceApiSourceExplores.mockClear();
-
-        await service.reattachLiveSource(
-            account,
-            'proj-1',
-            'conn-1',
-            'old-conn',
-        );
+        await service.refreshApiSourceExplores(account, 'proj-1', 'conn-1');
 
         expect(savedFieldIds(projectModel)).toContain(
-            'posthog_events_property_plan',
+            'posthog_d85fea83_events_property_plan',
         );
-    });
-
-    it("counts the new source's own charts when refusing a reattach", async () => {
-        const { service, savedChartModel } = buildService({
-            connections: [posthogConnection({ liveSourceName: 'current' })],
-            deletedSources: [deletedSource()],
-            chartCount: 1,
-        });
-
-        await expect(
-            service.reattachLiveSource(account, 'proj-1', 'conn-1', 'old-conn'),
-        ).rejects.toThrow(ParameterError);
-        expect(savedChartModel.getChartCountForExplores).toHaveBeenCalledWith(
-            'proj-1',
-            expect.arrayContaining(['current_events']),
-        );
-    });
-
-    it("refuses a reattach when an explore already has the deleted source's name", async () => {
-        const { service, externalConnectionModel } = buildService({
-            deletedSources: [deletedSource()],
-            takenExploreNames: ['posthog_events'],
-        });
-
-        await expect(
-            service.reattachLiveSource(account, 'proj-1', 'conn-1', 'old-conn'),
-        ).rejects.toThrow(AlreadyExistsError);
-        expect(
-            externalConnectionModel.reattachLiveSourceName,
-        ).not.toHaveBeenCalled();
-    });
-
-    it('refuses a reattach when another source takes the prefix first', async () => {
-        const { service, externalConnectionModel, projectModel } = buildService(
-            { deletedSources: [deletedSource()] },
-        );
-        externalConnectionModel.reattachLiveSourceName.mockResolvedValue(false);
-
-        await expect(
-            service.reattachLiveSource(account, 'proj-1', 'conn-1', 'old-conn'),
-        ).rejects.toThrow(AlreadyExistsError);
-        expect(projectModel.replaceApiSourceExplores).not.toHaveBeenCalled();
-    });
-
-    it.each([
-        ['without manage access', { canManage: false }, ForbiddenError],
-        [
-            'with live data sources off',
-            { liveSourcesEnabled: false },
-            ForbiddenError,
-        ],
-    ])('refuses reattach routes %s', async (_name, options, error) => {
-        const { service } = buildService({
-            deletedSources: [deletedSource()],
-            ...options,
-        });
-
-        await expect(
-            service.checkExplorePrefix(
-                account,
-                'proj-1',
-                ApiConnectorType.POSTHOG,
-                'free_name',
-            ),
-        ).rejects.toThrow(error);
-        await expect(
-            service.listReattachableLiveSources(account, 'proj-1', 'conn-1'),
-        ).rejects.toThrow(error);
-        await expect(
-            service.reattachLiveSource(account, 'proj-1', 'conn-1', 'old-conn'),
-        ).rejects.toThrow(error);
-    });
-
-    it('refuses to reattach something that is not a deleted source of the integration', async () => {
-        const { service } = buildService({ deletedSources: [] });
-
-        await expect(
-            service.reattachLiveSource(account, 'proj-1', 'conn-1', 'unknown'),
-        ).rejects.toThrow(NotFoundError);
     });
 
     it('keeps the stored name of a source', async () => {
@@ -1862,6 +1009,109 @@ describe('ExternalConnectionService live source explores', () => {
         await service.refreshApiSourceExplores(account, 'proj-1', 'conn-1');
 
         expect(savedExploreName(projectModel)).toBe('posthog_conn1_events');
+    });
+
+    it("gives a new source for a deleted source's project that source's name, so its charts work again", async () => {
+        respondToScan('ok');
+        const { service, projectModel } = buildService({
+            deletedSources: [
+                {
+                    externalConnectionUuid: 'old-other',
+                    origin: 'https://eu.posthog.com',
+                    apiSource: {
+                        connector: ApiConnectorType.POSTHOG,
+                        projectId: '999',
+                    },
+                    sourceName: 'other_project',
+                    fieldEdits: null,
+                },
+                {
+                    externalConnectionUuid: 'old-conn',
+                    origin: 'https://eu.posthog.com',
+                    apiSource: {
+                        connector: ApiConnectorType.POSTHOG,
+                        projectId: '303731',
+                    },
+                    sourceName: 'posthog',
+                    fieldEdits: null,
+                },
+            ],
+        });
+        await service.refreshApiSourceExplores(account, 'proj-1', 'conn-1');
+
+        expect(savedExploreName(projectModel)).toBe('posthog_events');
+    });
+
+    it('reuses the id-based name of a deleted source from before names were stored', async () => {
+        respondToScan('ok');
+        const { service, projectModel } = buildService({
+            deletedSources: [
+                {
+                    externalConnectionUuid:
+                        'd85fea83-0000-0000-0000-000000000000',
+                    origin: 'https://eu.posthog.com',
+                    apiSource: {
+                        connector: ApiConnectorType.POSTHOG,
+                        projectId: '303731',
+                    },
+                    sourceName: null,
+                    fieldEdits: null,
+                },
+            ],
+        });
+        await service.refreshApiSourceExplores(account, 'proj-1', 'conn-1');
+
+        expect(savedExploreName(projectModel)).toBe('posthog_d85fea83_events');
+    });
+
+    it('numbers a new name another source or dbt explore already has', async () => {
+        respondToScan('ok');
+        const { service, projectModel } = buildService({
+            connections: [
+                posthogConnection(),
+                posthogConnection({
+                    externalConnectionUuid: 'conn-2',
+                    liveSourceName: 'product_analytics',
+                }),
+            ],
+            takenExploreNames: ['product_analytics_2_events'],
+        });
+        await service.refreshApiSourceExplores(account, 'proj-1', 'conn-1');
+
+        expect(savedExploreName(projectModel)).toBe(
+            'product_analytics_3_events',
+        );
+    });
+
+    it("fails clearly, without a suffix, when a dbt explore has a new source's planned model name", async () => {
+        respondToScan('ok');
+        const { service, projectModel, externalConnectionModel } = buildService(
+            { takenExploreNames: ['product_analytics_persons'] },
+        );
+        await expect(
+            service.refreshApiSourceExplores(account, 'proj-1', 'conn-1'),
+        ).rejects.toThrow(
+            new ParameterError(
+                `Can't build live data source "Product analytics": "product_analytics_persons" is kept free for a planned model of this integration, but another explore in the project already uses it. Rename that dbt model or give the source a different name.`,
+            ),
+        );
+        expect(
+            externalConnectionModel.claimLiveSourceName,
+        ).not.toHaveBeenCalled();
+        expect(projectModel.replaceApiSourceExplores).not.toHaveBeenCalled();
+    });
+
+    it('checks planned model names on every candidate it could fall back to', async () => {
+        respondToScan('ok');
+        const { service, projectModel } = buildService({
+            namesHeldAtClaim: ['product_analytics'],
+            takenExploreNames: ['product_analytics_2_sessions'],
+        });
+        await service.refreshApiSourceExplores(account, 'proj-1', 'conn-1');
+
+        expect(savedExploreName(projectModel)).toBe(
+            'product_analytics_3_events',
+        );
     });
 
     it.each([
@@ -1913,11 +1163,11 @@ describe('ExternalConnectionService live source explores', () => {
 
     it('answers explore queries for accounts that cannot view the connection', async () => {
         const { service } = buildService({ canView: false });
-        const source = await service.getLiveSourceForExplore(
+        const connector = await service.getApiSourceConnector(
             account,
             'proj-1',
             'conn-1',
         );
-        expect(source.integration.connector).toBe(ApiConnectorType.POSTHOG);
+        expect(connector.describe().connector).toBe(ApiConnectorType.POSTHOG);
     });
 });

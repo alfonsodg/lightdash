@@ -8,15 +8,12 @@ type opts = {
     forbiddenToastTitle?: string;
     forceToastOnForbidden?: boolean;
     chartName?: string;
-    /** False when the caller shows the error itself */
-    toastErrors?: boolean;
 };
 
 const useQueryError = ({
     forbiddenToastTitle,
     forceToastOnForbidden,
     chartName,
-    toastErrors = true,
 }: opts = {}): Dispatch<SetStateAction<ApiError | undefined>> => {
     const queryClient = useQueryClient();
     const [errorResponse, setErrorResponse] = useState<ApiError | undefined>();
@@ -33,7 +30,7 @@ const useQueryError = ({
                     // So don't show the error popup there,
                     // we will handle this on pages showing a nice message
 
-                    if (forceToastOnForbidden && toastErrors) {
+                    if (forceToastOnForbidden) {
                         addToastError({
                             title: forbiddenToastTitle ?? 'Forbidden',
                             apiError: error,
@@ -75,7 +72,7 @@ const useQueryError = ({
                     if (window.location.pathname !== '/login') {
                         window.location.href = '/login';
                     }
-                } else if (toastErrors) {
+                } else {
                     addToastError({
                         title: chartName
                             ? `Chart '${chartName}': Error`
@@ -90,7 +87,6 @@ const useQueryError = ({
         forbiddenToastTitle,
         forceToastOnForbidden,
         chartName,
-        toastErrors,
         queryClient,
         showToastError,
         addToastError,

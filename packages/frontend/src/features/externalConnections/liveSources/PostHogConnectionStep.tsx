@@ -1,4 +1,3 @@
-import { POSTHOG_TEST_QUERY } from '@lightdash/common';
 import {
     Button,
     Group,
@@ -9,10 +8,9 @@ import {
     TextInput,
 } from '@mantine/core';
 import { type UseFormReturnType } from '@mantine/form';
-import { type FC, type ReactNode } from 'react';
+import { type FC } from 'react';
 import { ConnectionTestResult } from '../components/ConnectionTestResult';
 import { useTestConnectionConfig } from '../hooks/useTestConnectionConfig';
-import { LiveSourceHintField } from './LiveSourceHintField';
 import {
     getPostHogQueryPath,
     toPostHogCreatePayload,
@@ -28,7 +26,6 @@ type Props = {
     canSignIn: boolean;
     onReconnect: (() => void) | null;
     showIntro: boolean;
-    sourceIdField?: ReactNode;
 };
 
 export const PostHogConnectionStep: FC<Props> = ({
@@ -38,7 +35,6 @@ export const PostHogConnectionStep: FC<Props> = ({
     canSignIn,
     onReconnect,
     showIntro,
-    sourceIdField,
 }) => {
     const isSignIn = form.values.authMethod === 'signIn';
     const testMutation = useTestConnectionConfig();
@@ -51,7 +47,7 @@ export const PostHogConnectionStep: FC<Props> = ({
             config,
             method: 'POST',
             path: getPostHogQueryPath(form.values.projectId.trim()),
-            body: { query: { kind: 'HogQLQuery', query: POSTHOG_TEST_QUERY } },
+            body: { query: { kind: 'HogQLQuery', query: 'SELECT 1' } },
         });
     };
 
@@ -88,7 +84,6 @@ export const PostHogConnectionStep: FC<Props> = ({
                 data-autofocus
                 {...form.getInputProps('name')}
             />
-            {sourceIdField}
             <Stack gap={4}>
                 <Text fz="sm" fw={500}>
                     Region
@@ -126,9 +121,6 @@ export const PostHogConnectionStep: FC<Props> = ({
                     </Button>
                 </Group>
             )}
-            {isEditing && (
-                <LiveSourceHintField {...form.getInputProps('aiHint')} />
-            )}
             {!isSignIn && (
                 <>
                     <TextInput
@@ -159,7 +151,7 @@ export const PostHogConnectionStep: FC<Props> = ({
                                 isEditing && form.values.apiKey.trim() === ''
                             }
                         >
-                            Test access
+                            Test connection
                         </Button>
                     </Group>
                 </>

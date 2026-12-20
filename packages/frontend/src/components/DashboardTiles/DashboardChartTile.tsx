@@ -1,19 +1,22 @@
 import { subject } from '@casl/ability';
 import {
     type ApiError,
+    assertUnreachable,
     ChartType,
     createDashboardFilterRuleFromField,
     type CreateSavedChartVersion,
     type Dashboard,
     type DashboardChartTile as IDashboardChartTile,
     type DashboardFilterRule,
+    DashboardTileParameterSource,
     DashboardTileTypes,
     type EChartsSeries,
-    isOtherPivotValue,
+    type Field,
     type FilterDashboardToRule,
     getChartKind,
     getConditionalFormattingsFromChartConfig,
     getCustomLabelsFromTableConfig,
+    getDashboardTileParameterSource,
     getDimensions,
     getFields,
     getHiddenTableFields,
@@ -22,7 +25,6 @@ import {
     getPivotConfig,
     getMergeDefinitionQueryExploreNames,
     getShowColumnTotalsFromChartConfig,
-    getShowSubtotalsFromChartConfig,
     getVisibleFields,
     isDashboardChartTileType,
     isFilterableField,
@@ -34,13 +36,17 @@ import {
     type ResultValue,
     type SavedChart,
     type Series,
-    type Explore,
+    type UiStringResolver,
 } from '@lightdash/common';
 import {
+    ActionIcon,
     Box,
     Group,
     Menu,
+    Stack,
     Text,
+    Badge,
+    Popover,
     Portal,
     Tooltip,
     useComputedColorScheme,
@@ -51,10 +57,12 @@ import {
     IconAlertTriangle,
     IconCopy,
     IconFilePencil,
+    IconFilter,
     IconFolders,
     IconRefreshDot,
     IconTableExport,
     IconTelescope,
+    IconVariable,
 } from '@tabler/icons-react';
 import React, {
     memo,
@@ -120,17 +128,12 @@ import {
     selectDashboardParameterDefinitions,
     selectInvalidateCache,
     selectIsDateZoomAppliedToTile,
-    dashboardEditActions,
-    useDashboardDispatch,
     useDashboardSelector,
     useTileDashboardParameterInputs,
 } from '../../features/dashboard/store';
 import { useTileQueryQueueVisibility } from '../../features/dashboard/tileQueryQueue/useTileQueryQueue';
 import { FilterDashboardTo } from '../../features/dashboardFilters/FilterDashboardTo';
-import {
-    DateZoomInfoOnTile,
-    DateZoomNotAppliedOnTile,
-} from '../../features/dateZoom';
+import { DateZoomInfoOnTile } from '../../features/dateZoom';
 import { ExportToGoogleSheet } from '../../features/export';
 import { getExploreFromHereUrl } from '../../features/mergeQuery/utils/getExploreFromHereUrl';
 import { computeChartSeries } from '../../hooks/cartesianChartConfig/computeChartSeries';
@@ -147,7 +150,6 @@ import useToaster from '../../hooks/toaster/useToaster';
 import { useExploreConnectionName } from '../../hooks/useConnectionBadges';
 import { useContextMenuPermissions } from '../../hooks/useContextMenuPermissions';
 import { useExplore } from '../../hooks/useExplore';
-import { usePivotColumnLimitMessage } from '../../hooks/usePivotColumnLimitMessage';
 import usePivotDimensions from '../../hooks/usePivotDimensions';
 import { useRefreshPreAggregateByDefinitionName } from '../../hooks/usePreAggregateRefresh';
 import { useProjectUrlIdentifier } from '../../hooks/useProjectRoute';
@@ -174,9 +176,9 @@ import {
     hasDashboardTileParameterOverrides,
     isSavedDataAppVizDashboardImageExportAvailable,
 } from '../common/ChartDownload/chartDownloadUtils';
+import { getConditionalRuleLabelFromItem } from '../common/Filters/FilterInputs/utils';
 import MantineIcon from '../common/MantineIcon';
 import MoveChartThatBelongsToDashboardModal from '../common/modal/MoveChartThatBelongsToDashboardModal';
-import PivotColumnLimitWarning from '../common/PivotColumnLimitWarning';
 import SuboptimalState from '../common/SuboptimalState/SuboptimalState';
 import LightdashVisualization from '../LightdashVisualization';
 import { type EmbeddedDashboardInteractivity } from '../LightdashVisualization/context';
@@ -197,16 +199,26 @@ import EmbeddedDashboardChartInteractions, {
 import ExportDataModal from './ExportDataModal';
 import ExportImageModal from './ExportImageModal';
 import TileBase from './TileBase';
+import { TileHeaderPopover } from './TileBase/TileHeaderPopover';
 import TileExecutionInfo from './TileExecutionInfo';
-import {
-    TileFiltersPopover,
-    type TileChartFilterItem,
-    type TileFilterItem,
-} from './TileFiltersPopover';
-import { getTileParameterItems } from './tileParameterItems';
-import { TileParametersPopover } from './TileParametersPopover';
 import TileTimezoneInfo from './TileTimezoneInfo';
 import { UnderlyingDataMenuItem } from './UnderlyingDataMenuItem';
+
+const getParameterSourceLabel = (
+    source: DashboardTileParameterSource,
+    getUiString: UiStringResolver,
+): string => {
+    switch (source) {
+        case DashboardTileParameterSource.CHART:
+            return getUiString('parameters.source.chart');
+        case DashboardTileParameterSource.DASHBOARD:
+            return getUiString('parameters.source.dashboard');
+        case DashboardTileParameterSource.DEFAULT:
+            return getUiString('parameters.source.default');
+        default:
+            return assertUnreachable(source, 'Unknown parameter source');
+    }
+};
 
 interface ExportGoogleSheetProps {
     savedChart: SavedChart;
@@ -376,7 +388,6 @@ const ValidDashboardChartTile: FC<{
                 onSeriesContextMenu={onSeriesContextMenu}
                 columnOrder={chart.tableConfig.columnOrder}
                 savedChartUuid={chart.uuid}
-                hasUnpublishedChanges={!!chart.hasUnpublishedChanges}
                 dashboardFilters={dashboardFilters}
                 invalidateCache={invalidateCache}
                 colorPalette={colorPalette}
@@ -627,10 +638,6 @@ const DashboardChartTileMain: FC<DashboardChartTileMainProps> = memo(
             explore,
         } = dashboardChartReadyQuery;
         const savedMerge = chart.merge ?? null;
-        const pivotColumnLimitMessage = usePivotColumnLimitMessage(
-            resultsData.pivotDetails,
-            chart.chartConfig,
-        );
         // A merged tile's filters echo per source; the other source's explore
         // is needed to label them.
         const additionalExploreName = (
@@ -846,11 +853,8 @@ const DashboardChartTileMain: FC<DashboardChartTileMainProps> = memo(
         } = useDuplicateChartMutation({
             showRedirectButton: false,
             autoRedirect: false,
-            successMessage: `Chart duplicated and added to this dashboard`,
+            successMessage: `Chart duplicated and added at the bottom of this dashboard`,
         });
-        const dashboardDispatch = useDashboardDispatch();
-        // Where the copy goes once the chart exists; the bottom when unset
-        const copyCellRef = useRef<{ x: number; y: number } | null>(null);
 
         useEffect(() => {
             if (duplicatedChart && props.onAddTiles) {
@@ -873,19 +877,9 @@ const DashboardChartTileMain: FC<DashboardChartTileMainProps> = memo(
                     ],
                     { [newTileUuid]: props.tile.uuid },
                 );
-                const cell = copyCellRef.current;
-                copyCellRef.current = null;
-                if (cell) {
-                    dashboardDispatch(
-                        dashboardEditActions.placeTile({
-                            uuid: newTileUuid,
-                            ...cell,
-                        }),
-                    );
-                }
                 resetDuplicatedChart(); // Reset duplicated chart to avoid adding it multiple times
             }
-        }, [props, duplicatedChart, resetDuplicatedChart, dashboardDispatch]);
+        }, [props, duplicatedChart, resetDuplicatedChart]);
         const handleAddFilter = useCallback(
             (filter: DashboardFilterRule) => {
                 track({
@@ -1024,13 +1018,8 @@ const DashboardChartTileMain: FC<DashboardChartTileMainProps> = memo(
                     }
                 }
 
-                // "Other" is not a value of the pivot field, so it cannot be
-                // used as a dashboard filter
                 const pivotOptions =
-                    pivot &&
-                    pivotField &&
-                    pivotValue &&
-                    !isOtherPivotValue(pivotValue)
+                    pivot && pivotField && pivotValue
                         ? [
                               createDashboardFilterRuleFromField({
                                   field: pivotField,
@@ -1084,74 +1073,8 @@ const DashboardChartTileMain: FC<DashboardChartTileMainProps> = memo(
             ],
         );
 
-        const parameterItems = useMemo(
-            () =>
-                getTileParameterItems({
-                    usedParameterValues: usedParametersValues ?? {},
-                    definitions: parameterDefinitions,
-                    inputs: {
-                        ...tileParameterInputs,
-                        chartSavedValues: chart.parameters ?? {},
-                    },
-                    sourceLabel: null,
-                }),
-            [
-                usedParametersValues,
-                parameterDefinitions,
-                tileParameterInputs,
-                chart.parameters,
-            ],
-        );
-        const filterItems = useMemo(() => {
-            const fieldOf = (
-                sourceExplore: Explore | undefined,
-                fieldId: string,
-            ) => {
-                const field = sourceExplore
-                    ? getVisibleFields(sourceExplore).find(
-                          (f) => getItemId(f) === fieldId,
-                      )
-                    : undefined;
-                return field && isFilterableField(field) ? field : null;
-            };
-            return {
-                dashboardFilters: appliedFilterItems.map(
-                    ({
-                        filterRule,
-                        sourceId,
-                        sourceExploreName,
-                    }): TileFilterItem => {
-                        const sourceExplore =
-                            sourceExploreName === null ||
-                            sourceExploreName === explore?.name
-                                ? explore
-                                : additionalExplore;
-                        return {
-                            key: `${sourceId ?? ''}:${filterRule.id}`,
-                            filterRule,
-                            field: fieldOf(
-                                sourceExplore,
-                                filterRule.target.fieldId,
-                            ),
-                            sourceLabel:
-                                sourceExploreName === null
-                                    ? null
-                                    : (sourceExplore?.label ??
-                                      sourceExploreName),
-                        };
-                    },
-                ),
-                chartFilters: chartFilterItems.map(
-                    ({ filterRule, isOverridden }): TileChartFilterItem => ({
-                        key: filterRule.id,
-                        filterRule,
-                        field: fieldOf(explore, filterRule.target.fieldId),
-                        sourceLabel: null,
-                        isOverridden,
-                    }),
-                ),
-            };
-        }, [appliedFilterItems, chartFilterItems, explore, additionalExplore]);
+        const hasFiltersToShow =
+            appliedFilterItems.length > 0 || chartFilterItems.length > 0;
 
         const chartWithDashboardFilters = useMemo(
             () => ({
@@ -1249,26 +1172,417 @@ const DashboardChartTileMain: FC<DashboardChartTileMainProps> = memo(
                     lockHeaderVisibility={isCommentsMenuOpen}
                     chartKind={chartKind}
                     visibleHeaderElement={
-                        // Dashboard comments button is always visible if they exist,
-                        // and so is the warning that some groups are not shown
-                        tileHasComments || pivotColumnLimitMessage ? (
-                            <>
-                                <PivotColumnLimitWarning
-                                    message={pivotColumnLimitMessage}
-                                />
-                                {tileHasComments ? dashboardComments : null}
-                            </>
-                        ) : undefined
+                        // Dashboard comments button is always visible if they exist
+                        tileHasComments ? dashboardComments : undefined
                     }
                     extraHeaderElement={
                         <>
                             {/* Dashboard comments button only appears on hover if there are no comments yet */}
                             {tileHasComments ? undefined : dashboardComments}
-                            <TileFiltersPopover
-                                dashboardFilters={filterItems.dashboardFilters}
-                                chartFilters={filterItems.chartFilters}
-                            />
-                            <TileParametersPopover items={parameterItems} />
+                            {hasFiltersToShow && (
+                                <TileHeaderPopover>
+                                    <Popover.Dropdown
+                                        maw="calc(100vw - 24px)"
+                                        mah="calc(100dvh - 24px)"
+                                        className={
+                                            tileClasses.scrollableDropdown
+                                        }
+                                    >
+                                        <Stack gap="xs" align="flex-start">
+                                            {appliedFilterItems.length > 0 && (
+                                                <>
+                                                    <Text
+                                                        c="dimmed"
+                                                        fw={500}
+                                                        fz="xs"
+                                                    >
+                                                        Dashboard filter
+                                                        {appliedFilterItems.length >
+                                                        1
+                                                            ? 's'
+                                                            : ''}{' '}
+                                                        applied:
+                                                    </Text>
+                                                    {appliedFilterItems.map(
+                                                        ({
+                                                            filterRule,
+                                                            sourceId,
+                                                            sourceExploreName,
+                                                        }) => {
+                                                            const sourceExplore =
+                                                                sourceExploreName ===
+                                                                    null ||
+                                                                sourceExploreName ===
+                                                                    explore?.name
+                                                                    ? explore
+                                                                    : additionalExplore;
+                                                            const sourceLabel =
+                                                                sourceExploreName ===
+                                                                null
+                                                                    ? null
+                                                                    : (sourceExplore?.label ??
+                                                                      sourceExploreName);
+                                                            const fields: Field[] =
+                                                                sourceExplore
+                                                                    ? getVisibleFields(
+                                                                          sourceExplore,
+                                                                      )
+                                                                    : [];
+
+                                                            const field =
+                                                                fields.find(
+                                                                    (f) => {
+                                                                        return (
+                                                                            getItemId(
+                                                                                f,
+                                                                            ) ===
+                                                                            filterRule
+                                                                                .target
+                                                                                .fieldId
+                                                                        );
+                                                                    },
+                                                                );
+                                                            if (
+                                                                !field ||
+                                                                !isFilterableField(
+                                                                    field,
+                                                                )
+                                                            )
+                                                                return `Tried to reference field with unknown id: ${filterRule.target.fieldId}`;
+
+                                                            const filterRuleLabels =
+                                                                getConditionalRuleLabelFromItem(
+                                                                    filterRule,
+                                                                    field,
+                                                                    getUiString,
+                                                                );
+                                                            return (
+                                                                <Badge
+                                                                    maw="100%"
+                                                                    h="auto"
+                                                                    className={
+                                                                        tileClasses.wrapBadge
+                                                                    }
+                                                                    key={`${sourceId ?? ''}:${filterRule.id}`}
+                                                                    variant="outline"
+                                                                    color="ldGray.4"
+                                                                    size="lg"
+                                                                    fz="xs"
+                                                                    fw="normal"
+                                                                    c="black"
+                                                                >
+                                                                    {sourceLabel !==
+                                                                        null && (
+                                                                        <Text
+                                                                            span
+                                                                            inherit
+                                                                            c="dimmed"
+                                                                        >
+                                                                            {
+                                                                                sourceLabel
+                                                                            }{' '}
+                                                                            ·{' '}
+                                                                        </Text>
+                                                                    )}
+                                                                    <Text
+                                                                        fw={600}
+                                                                        span
+                                                                        inherit
+                                                                        c="foreground"
+                                                                    >
+                                                                        {
+                                                                            filterRuleLabels.field
+                                                                        }
+                                                                        :
+                                                                    </Text>{' '}
+                                                                    {filterRule.disabled ? (
+                                                                        <Text
+                                                                            c="foreground"
+                                                                            span
+                                                                            inherit
+                                                                        >
+                                                                            is
+                                                                            any
+                                                                            value
+                                                                        </Text>
+                                                                    ) : (
+                                                                        <>
+                                                                            <Text
+                                                                                span
+                                                                                inherit
+                                                                                c="foreground"
+                                                                            >
+                                                                                {
+                                                                                    filterRuleLabels.operator
+                                                                                }
+                                                                            </Text>{' '}
+                                                                            <Text
+                                                                                fw={
+                                                                                    600
+                                                                                }
+                                                                                span
+                                                                                inherit
+                                                                                c="foreground"
+                                                                            >
+                                                                                {
+                                                                                    filterRuleLabels.value
+                                                                                }
+                                                                            </Text>
+                                                                        </>
+                                                                    )}
+                                                                </Badge>
+                                                            );
+                                                        },
+                                                    )}
+                                                </>
+                                            )}
+                                            {chartFilterItems.length > 0 && (
+                                                <>
+                                                    <Text
+                                                        c="dimmed"
+                                                        fw={500}
+                                                        fz="xs"
+                                                    >
+                                                        Chart filter
+                                                        {chartFilterItems.length >
+                                                        1
+                                                            ? 's'
+                                                            : ''}
+                                                        :
+                                                    </Text>
+                                                    {chartFilterItems.map(
+                                                        ({
+                                                            filterRule,
+                                                            isOverridden,
+                                                        }) => {
+                                                            const fields: Field[] =
+                                                                explore
+                                                                    ? getVisibleFields(
+                                                                          explore,
+                                                                      )
+                                                                    : [];
+                                                            const field =
+                                                                fields.find(
+                                                                    (f) =>
+                                                                        getItemId(
+                                                                            f,
+                                                                        ) ===
+                                                                        filterRule
+                                                                            .target
+                                                                            .fieldId,
+                                                                );
+                                                            if (
+                                                                !field ||
+                                                                !isFilterableField(
+                                                                    field,
+                                                                )
+                                                            )
+                                                                return `Tried to reference field with unknown id: ${filterRule.target.fieldId}`;
+                                                            const filterRuleLabels =
+                                                                getConditionalRuleLabelFromItem(
+                                                                    filterRule,
+                                                                    field,
+                                                                    getUiString,
+                                                                );
+                                                            const ruleTextDecoration =
+                                                                isOverridden
+                                                                    ? 'line-through'
+                                                                    : undefined;
+                                                            return (
+                                                                <Badge
+                                                                    maw="100%"
+                                                                    h="auto"
+                                                                    key={
+                                                                        filterRule.id
+                                                                    }
+                                                                    variant="outline"
+                                                                    color="ldGray.4"
+                                                                    size="lg"
+                                                                    fz="xs"
+                                                                    fw="normal"
+                                                                    className={
+                                                                        tileClasses.overrideBadge
+                                                                    }
+                                                                    data-overridden={
+                                                                        isOverridden ||
+                                                                        undefined
+                                                                    }
+                                                                >
+                                                                    <Text
+                                                                        fw={600}
+                                                                        span
+                                                                        inherit
+                                                                        c="foreground"
+                                                                        td={
+                                                                            ruleTextDecoration
+                                                                        }
+                                                                    >
+                                                                        {
+                                                                            filterRuleLabels.field
+                                                                        }
+                                                                        :
+                                                                    </Text>{' '}
+                                                                    {filterRule.disabled ? (
+                                                                        <Text
+                                                                            c="foreground"
+                                                                            span
+                                                                            inherit
+                                                                            td={
+                                                                                ruleTextDecoration
+                                                                            }
+                                                                        >
+                                                                            is
+                                                                            any
+                                                                            value
+                                                                        </Text>
+                                                                    ) : (
+                                                                        <>
+                                                                            <Text
+                                                                                span
+                                                                                inherit
+                                                                                c="foreground"
+                                                                                td={
+                                                                                    ruleTextDecoration
+                                                                                }
+                                                                            >
+                                                                                {
+                                                                                    filterRuleLabels.operator
+                                                                                }
+                                                                            </Text>{' '}
+                                                                            <Text
+                                                                                fw={
+                                                                                    600
+                                                                                }
+                                                                                span
+                                                                                inherit
+                                                                                c="foreground"
+                                                                                td={
+                                                                                    ruleTextDecoration
+                                                                                }
+                                                                            >
+                                                                                {
+                                                                                    filterRuleLabels.value
+                                                                                }
+                                                                            </Text>
+                                                                        </>
+                                                                    )}
+                                                                    {isOverridden && (
+                                                                        <Text
+                                                                            span
+                                                                            inherit
+                                                                            c="foreground"
+                                                                            fs="italic"
+                                                                        >
+                                                                            {' '}
+                                                                            (overridden
+                                                                            by
+                                                                            dashboard)
+                                                                        </Text>
+                                                                    )}
+                                                                </Badge>
+                                                            );
+                                                        },
+                                                    )}
+                                                </>
+                                            )}
+                                        </Stack>
+                                    </Popover.Dropdown>
+
+                                    <Popover.Target>
+                                        <ActionIcon
+                                            aria-label={getUiString(
+                                                'tileMenu.filters',
+                                            )}
+                                            size="sm"
+                                        >
+                                            <MantineIcon icon={IconFilter} />
+                                        </ActionIcon>
+                                    </Popover.Target>
+                                </TileHeaderPopover>
+                            )}
+                            {usedParametersValues &&
+                                Object.keys(usedParametersValues).length >
+                                    0 && (
+                                    <TileHeaderPopover>
+                                        <Popover.Dropdown
+                                            maw="calc(100vw - 24px)"
+                                            mah="calc(100dvh - 24px)"
+                                            className={
+                                                tileClasses.scrollableDropdown
+                                            }
+                                        >
+                                            <Text c="dimmed" fw={500} mb="xs">
+                                                Parameters
+                                            </Text>
+                                            <Stack
+                                                gap="xs"
+                                                align="flex-start"
+                                                ml="xs"
+                                            >
+                                                {Object.entries(
+                                                    usedParametersValues,
+                                                ).map(([key, value]) => {
+                                                    const sourceLabel =
+                                                        getParameterSourceLabel(
+                                                            getDashboardTileParameterSource(
+                                                                {
+                                                                    key,
+                                                                    definitions:
+                                                                        parameterDefinitions,
+                                                                    ...tileParameterInputs,
+                                                                    chartSavedValues:
+                                                                        chart.parameters ??
+                                                                        {},
+                                                                },
+                                                            ),
+                                                            getUiString,
+                                                        );
+                                                    return (
+                                                        <Text
+                                                            key={key}
+                                                            size="xs"
+                                                            c="dimmed"
+                                                        >
+                                                            <Text span fw={600}>
+                                                                {parameterDefinitions[
+                                                                    key
+                                                                ]?.label || key}
+                                                                :
+                                                            </Text>{' '}
+                                                            {Array.isArray(
+                                                                value,
+                                                            )
+                                                                ? value.join(
+                                                                      ', ',
+                                                                  )
+                                                                : value}{' '}
+                                                            <Text
+                                                                span
+                                                                inherit
+                                                                fs="italic"
+                                                            >
+                                                                {`(${sourceLabel})`}
+                                                            </Text>
+                                                        </Text>
+                                                    );
+                                                })}
+                                            </Stack>
+                                        </Popover.Dropdown>
+
+                                        <Popover.Target>
+                                            <ActionIcon
+                                                aria-label={getUiString(
+                                                    'tileMenu.parameters',
+                                                )}
+                                                size="sm"
+                                            >
+                                                <MantineIcon
+                                                    icon={IconVariable}
+                                                />
+                                            </ActionIcon>
+                                        </Popover.Target>
+                                    </TileHeaderPopover>
+                                )}
                             <TileTimezoneInfo
                                 resolvedTimezone={resolvedTimezone}
                                 timezoneSetting={metricQuery?.timezone}
@@ -1333,11 +1647,6 @@ const DashboardChartTileMain: FC<DashboardChartTileMainProps> = memo(
                                             .granularity
                                     }
                                 />
-                            ) : null}
-                            {metricQuery?.metadata?.hasADateDimension &&
-                            dashboardChartReadyQuery.refusedDateZoom
-                                ?.granularity ? (
-                                <DateZoomNotAppliedOnTile />
                             ) : null}
                         </>
                     }
@@ -1551,20 +1860,6 @@ const DashboardChartTileMain: FC<DashboardChartTileMainProps> = memo(
                             </>
                         )
                     }
-                    onDuplicate={
-                        userCanManageChart &&
-                        isEditMode &&
-                        savedChartUuid !== null
-                            ? (cell) => {
-                                  copyCellRef.current = cell;
-                                  void duplicateChart({
-                                      uuid: savedChartUuid,
-                                      name: `Copy of ${chart.name}`,
-                                      description: chart.description,
-                                  });
-                              }
-                            : undefined
-                    }
                     fullWidth={
                         chart.chartConfig.type === ChartType.TABLE ||
                         chart.chartConfig.type === ChartType.MAP
@@ -1616,9 +1911,6 @@ const DashboardChartTileMain: FC<DashboardChartTileMainProps> = memo(
                                         metricQuery={metricQuery}
                                         onViewUnderlyingData={
                                             handleViewUnderlyingData
-                                        }
-                                        pivotReference={
-                                            viewUnderlyingDataOptions?.pivotReference
                                         }
                                     />
                                 )}
@@ -1734,9 +2026,6 @@ const DashboardChartTileMain: FC<DashboardChartTileMainProps> = memo(
                     showColumnTotals={getShowColumnTotalsFromChartConfig(
                         chart.chartConfig.config,
                     )}
-                    showSubtotals={getShowSubtotalsFromChartConfig(
-                        chart.chartConfig.config,
-                    )}
                 />
                 <ExportImageModal
                     echartRef={echartRef}
@@ -1795,10 +2084,6 @@ const DashboardChartTileMinimal: FC<DashboardChartTileMinimalProps> = (
         explore,
         executeQueryResponse: { metricQuery, usedParametersValues },
     } = dashboardChartReadyQuery;
-    const pivotColumnLimitMessage = usePivotColumnLimitMessage(
-        resultsData.pivotDetails,
-        chart.chartConfig,
-    );
     const showEditChart =
         onEditChart !== undefined &&
         props.isEditMode &&
@@ -1957,13 +2242,6 @@ const DashboardChartTileMinimal: FC<DashboardChartTileMinimalProps> = (
                 isLoading={false}
                 chartKind={chartKind}
                 minimal={true}
-                visibleHeaderElement={
-                    pivotColumnLimitMessage ? (
-                        <PivotColumnLimitWarning
-                            message={pivotColumnLimitMessage}
-                        />
-                    ) : undefined
-                }
                 extraMenuItems={
                     canExportCsv ||
                     (canExportImages &&
@@ -2065,9 +2343,6 @@ const DashboardChartTileMinimal: FC<DashboardChartTileMinimalProps> = (
                                     onViewUnderlyingData={
                                         handleViewUnderlyingData
                                     }
-                                    pivotReference={
-                                        viewUnderlyingDataOptions?.pivotReference
-                                    }
                                 />
                             </Menu.Dropdown>
                         </Can>
@@ -2125,9 +2400,6 @@ const DashboardChartTileMinimal: FC<DashboardChartTileMinimalProps> = (
                     hiddenFields={getHiddenTableFields(chart.chartConfig)}
                     pivotConfig={downloadPivotConfig}
                     showColumnTotals={getShowColumnTotalsFromChartConfig(
-                        chart.chartConfig.config,
-                    )}
-                    showSubtotals={getShowSubtotalsFromChartConfig(
                         chart.chartConfig.config,
                     )}
                 />
@@ -2391,24 +2663,18 @@ const DashboardChartTile: FC<DashboardChartTileProps> = (props) => {
     // with chart edits without requiring a full page refresh.
     const readyQueryDataWithFreshChart = useMemo(() => {
         if (!readyQuery.data) return undefined;
+        const freshChart = readyQuery.chartQuery?.data;
+        if (!freshChart) return readyQuery.data;
         return {
             ...readyQuery.data,
-            chart: readyQuery.chartQuery?.data ?? readyQuery.data.chart,
-            refusedDateZoom: readyQuery.refusedDateZoom,
+            chart: freshChart,
         };
-    }, [
-        readyQuery.data,
-        readyQuery.chartQuery?.data,
-        readyQuery.refusedDateZoom,
-    ]);
+    }, [readyQuery.data, readyQuery.chartQuery?.data]);
 
     const resultsData = useInfiniteQueryResults(
         readyQuery.data?.chart.projectUuid,
         readyQuery.data?.executeQueryResponse.queryUuid,
         readyQuery.data?.chart.name,
-        null,
-        // The screenshot view shows the error in the tile, not a toast
-        { toastErrors: !props.minimal },
     );
 
     const isLoading = useMemo(() => {

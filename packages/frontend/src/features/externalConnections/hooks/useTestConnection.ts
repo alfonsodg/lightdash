@@ -1,7 +1,7 @@
 import {
     type ApiError,
     type ApiTestExternalConnectionRequest,
-    type ExternalConnectionTestResponse,
+    type ExternalFetchResponse,
 } from '@lightdash/common';
 import { useMutation } from '@tanstack/react-query';
 import { type LightdashApi } from '../../../api';
@@ -16,8 +16,8 @@ type TestConnectionParams = {
 const testConnection = async (
     lightdashApi: LightdashApi,
     { projectUuid, connectionUuid, ...body }: TestConnectionParams,
-): Promise<ExternalConnectionTestResponse> =>
-    lightdashApi<ExternalConnectionTestResponse>({
+): Promise<ExternalFetchResponse> =>
+    lightdashApi<ExternalFetchResponse>({
         method: 'POST',
         url: `/ee/projects/${projectUuid}/external-connections/${connectionUuid}/test`,
         body: JSON.stringify(body),
@@ -27,11 +27,7 @@ const testConnection = async (
 export const useTestConnection = () => {
     const lightdashApi = useLightdashApi();
     const { showToastApiError } = useToaster();
-    return useMutation<
-        ExternalConnectionTestResponse,
-        ApiError,
-        TestConnectionParams
-    >({
+    return useMutation<ExternalFetchResponse, ApiError, TestConnectionParams>({
         mutationFn: (args: TestConnectionParams) =>
             testConnection(lightdashApi, args),
         onError: ({ error }) => {

@@ -21,7 +21,6 @@ const makePrompt = (): AiWebAppPrompt => ({
     threadUuid: 'thread-uuid',
     threadCreatedFrom: 'web_app',
     threadEmbedSpaceUuid: null,
-    threadEmbedOwnerIdentifier: null,
     externalUserId: null,
     createdByUserUuid: 'user-uuid',
     userUuid: 'user-uuid',
@@ -191,7 +190,6 @@ describe('editContent SQL charts', () => {
 
         expect(save).not.toHaveBeenCalled();
         expect(output.result).toBe(SQL_CHART_REJECTED_RESULT);
-        expect(output.metadata.status).toBe('rejected');
     });
 
     it('skips the prompt when the thread approved SQL once and for all', async () => {

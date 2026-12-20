@@ -278,7 +278,11 @@ export class DashboardController extends BaseController {
         this.setStatus(200);
         await this.services
             .getDashboardService()
-            .rollback(req.account, dashboardUuidOrSlug, versionUuid);
+            .rollback(
+                toSessionUser(req.account),
+                dashboardUuidOrSlug,
+                versionUuid,
+            );
         return {
             status: 'ok',
             results: undefined,

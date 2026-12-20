@@ -1,4 +1,4 @@
-import { ApiConnectorType, LIVE_INTEGRATION_CATALOG } from '@lightdash/common';
+import { ApiConnectorType } from '@lightdash/common';
 import {
     setLiveSourceReturnTo,
     type LiveSourceReturnTo,
@@ -49,7 +49,7 @@ const GOOGLE_SOURCES: {
 export const isGoogleConnector = (
     connector: ApiConnectorType,
 ): connector is GoogleConnector =>
-    LIVE_INTEGRATION_CATALOG[connector].setup === 'google';
+    GOOGLE_SOURCES.some((source) => source.connector === connector);
 
 export const getGoogleSource = (connector: GoogleConnector) => {
     const source = GOOGLE_SOURCES.find(
@@ -66,11 +66,9 @@ export const getGoogleSignInUrl = (
     name: string,
     connectionUuid: string | null,
     returnTo: LiveSourceReturnTo,
-    explorePrefix?: string,
 ) => {
     const params = new URLSearchParams({ connector, name: name.trim() });
     if (connectionUuid) params.set('connectionUuid', connectionUuid);
-    if (explorePrefix) params.set('explorePrefix', explorePrefix);
     setLiveSourceReturnTo(params, returnTo);
     return `/api/v1/ee/projects/${projectUuid}/live-sources/google/oauth/start?${params.toString()}`;
 };

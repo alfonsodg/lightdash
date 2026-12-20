@@ -154,12 +154,11 @@ const makeAgentTools = (enableFilterExpressions = false) => {
         }),
         editDbtProject: getEditDbtProject({
             editDbtProject: noop,
-            acceptsScript: false,
         }),
         editProjectContext: getEditProjectContext({
             editProjectContext: noop,
         }),
-        exploreRepo: getExploreRepo({ exploreRepo: noop, question: '' }),
+        exploreRepo: getExploreRepo({ exploreRepo: noop }),
         discoverRepos: getDiscoverRepos({ discoverRepos: noop }),
         listWorkstreams: getListWorkstreams({ listWorkstreams: noop }),
         closePullRequest: getClosePullRequest({ closePullRequest: noopAsync }),

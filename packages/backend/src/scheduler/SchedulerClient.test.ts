@@ -89,8 +89,7 @@ test('serializes catalog indexing per project so an earlier deploy cannot overwr
 });
 
 describe('initial usage processing', () => {
-    it('allows recreated projects to revive initial processing on the serial nightly queue', async () => {
-        graphileAddJob.mockClear();
+    it('deduplicates by organization and shares the serial nightly queue without retries', async () => {
         const client = makeClient(true);
         await client.scheduleInitialUsageProcessing(traceProperties);
         expect(graphileAddJob).toHaveBeenCalledWith(
@@ -99,7 +98,7 @@ describe('initial usage processing', () => {
             {
                 queueName: 'usage-events-compaction',
                 jobKey: `initial-usage-processing:${ORG_UUID}`,
-                jobKeyMode: 'preserve_run_at',
+                jobKeyMode: 'unsafe_dedupe',
                 maxAttempts: 1,
                 priority: JobPriority.LOW,
             },

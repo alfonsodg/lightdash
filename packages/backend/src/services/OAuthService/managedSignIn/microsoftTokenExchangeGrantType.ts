@@ -10,7 +10,6 @@ import {
     oauthApiResource,
     resolveGrantedOAuthResource,
 } from '../../../auth/oauthScopes/oauthResources';
-import { isMobileOAuthClient } from '../../../models/OAuth2Model';
 import { MobileSignInOAuthError } from '../../MobileSignInService/MobileSignInOAuthError';
 import type { MobileSignInService } from '../../MobileSignInService/MobileSignInService';
 import { ManagedSignInRejection } from './ManagedSignInRejection';
@@ -22,13 +21,10 @@ const {
     InvalidRequestError,
     InvalidScopeError,
     OAuthError,
-    UnauthorizedClientError,
 } = OAuth2Server;
 
 export class MobileSignInGrantError extends OAuthError {
     readonly retryAfterSeconds: number | undefined;
-
-    readonly organizationUuid: string | undefined;
 
     constructor(error: MobileSignInOAuthError) {
         super(error.description ?? error.error, {
@@ -36,15 +32,8 @@ export class MobileSignInGrantError extends OAuthError {
             name: error.error,
         });
         this.retryAfterSeconds = error.retryAfterSeconds;
-        this.organizationUuid = error.organizationUuid;
     }
 }
-
-const tokenRequestSourceProjects = new WeakMap<OAuth2Server.Request, string>();
-
-export const getTokenRequestSourceProject = (
-    request: OAuth2Server.Request,
-): string | undefined => tokenRequestSourceProjects.get(request);
 
 const tokenRequestClientIps = new WeakMap<OAuth2Server.Request, string>();
 
@@ -73,11 +62,6 @@ export const createMicrosoftTokenExchangeGrantType = (
             request: OAuth2Server.Request,
             client: OAuth2Server.Client,
         ): Promise<OAuth2Server.Token> {
-            if (!isMobileOAuthClient(client.redirectUris)) {
-                throw new UnauthorizedClientError(
-                    'Unauthorized client: `grant_type` is invalid',
-                );
-            }
             const subjectToken = request.body.subject_token;
             const subjectTokenType = request.body.subject_token_type;
 
@@ -93,7 +77,6 @@ export const createMicrosoftTokenExchangeGrantType = (
             };
 
             let resolution: SubjectResolution;
-            let scopeOverride: string[] | undefined;
             if (subjectTokenType === ID_TOKEN_TYPE) {
                 resolution = await this.resolveManagedSignIn(
                     subjectToken,
@@ -104,12 +87,10 @@ export const createMicrosoftTokenExchangeGrantType = (
                 subjectTokenType === MOBILE_SIGN_IN_CODE_TOKEN_TYPE &&
                 getMobileSignInService
             ) {
-                scopeOverride = this.getMobileSignInScope(request, client);
                 resolution = await this.resolveMobileSignInCode(
                     request,
                     subjectToken,
                     client,
-                    scopeOverride,
                     auditContext,
                 );
             } else {
@@ -118,12 +99,7 @@ export const createMicrosoftTokenExchangeGrantType = (
                 );
             }
 
-            const saved = await this.issue(
-                request,
-                client,
-                resolution.user,
-                scopeOverride,
-            );
+            const saved = await this.issue(request, client, resolution.user);
             resolution.onIssued();
             return saved;
         }
@@ -157,27 +133,10 @@ export const createMicrosoftTokenExchangeGrantType = (
             };
         }
 
-        private getMobileSignInScope(
-            request: OAuth2Server.Request,
-            client: OAuth2Server.Client,
-        ): string[] {
-            const requestedScope = this.getScope(request) ?? [];
-            const registeredScopes: string[] = client.scopes ?? [];
-            const scope =
-                requestedScope.length > 0 ? requestedScope : registeredScopes;
-            if (scope.length === 0) {
-                throw new InvalidScopeError(
-                    'Invalid scope: no scope requested or registered',
-                );
-            }
-            return scope;
-        }
-
         private async resolveMobileSignInCode(
             request: OAuth2Server.Request,
             subjectToken: string,
             client: OAuth2Server.Client,
-            scope: string[],
             auditContext: { ip?: string; userAgent?: string },
         ): Promise<SubjectResolution> {
             const service = getMobileSignInService!();
@@ -185,6 +144,7 @@ export const createMicrosoftTokenExchangeGrantType = (
                 ...auditContext,
                 ip: tokenRequestClientIps.get(request) ?? auditContext.ip,
             };
+            const requestedScope = this.getScope(request);
             try {
                 const redemption = await service.redeem(
                     {
@@ -194,17 +154,15 @@ export const createMicrosoftTokenExchangeGrantType = (
                         matchNumber: request.body.match_number,
                         isScopeAllowed: async (user) =>
                             Boolean(
-                                await this.validateScope(user, client, scope),
+                                await this.validateScope(
+                                    user,
+                                    client,
+                                    requestedScope,
+                                ),
                             ),
                     },
                     mobileContext,
                 );
-                if (redemption.metadata.sourceProjectUuid) {
-                    tokenRequestSourceProjects.set(
-                        request,
-                        redemption.metadata.sourceProjectUuid,
-                    );
-                }
                 return {
                     user: redemption.user,
                     onIssued: () =>
@@ -222,9 +180,8 @@ export const createMicrosoftTokenExchangeGrantType = (
             request: OAuth2Server.Request,
             client: OAuth2Server.Client,
             user: SessionUser,
-            scopeOverride?: string[],
         ): Promise<OAuth2Server.Token> {
-            const requestedScope = scopeOverride ?? this.getScope(request);
+            const requestedScope = this.getScope(request);
             const scope = await this.validateScope(
                 user,
                 client,

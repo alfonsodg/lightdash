@@ -74,7 +74,6 @@ import {
 import { dataAppContentConfiguration } from './ContentModel/ContentConfigurations/DataAppContentConfiguration';
 import type { SummaryContentRow } from './ContentModel/ContentModelTypes';
 import type { GetDashboardDetailsQuery } from './DashboardModel/DashboardModel';
-import { leftJoinLatestDashboardVersion } from './DashboardModel/latestDashboardVersion';
 
 type SpaceModelArguments = {
     database: Knex;
@@ -1440,7 +1439,11 @@ export class SpaceModel {
                 `${DashboardsTableName}.space_id`,
                 `${SpaceTableName}.space_id`,
             )
-            .modify(leftJoinLatestDashboardVersion)
+            .leftJoin(
+                DashboardVersionsTableName,
+                `${DashboardsTableName}.dashboard_id`,
+                `${DashboardVersionsTableName}.dashboard_id`,
+            )
             .leftJoin(
                 UserTableName,
                 `${UserTableName}.user_uuid`,

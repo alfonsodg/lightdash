@@ -18,6 +18,7 @@ const CORE_TOOLS: readonly AgentToolName[] = [
     'getProjectInfo',
     'listKnowledgeDocuments',
     'getKnowledgeDocumentContent',
+    'readPinnedThread',
     'resolveUrl',
     'runSavedChart',
     'generateHashes',
@@ -84,33 +85,20 @@ export const BASES: Record<LoadoutBase, BaseDefinition> = {
         accepts: ADD_ON_NAMES,
     }),
     // Reads the layer and warehouse, and proposes; a person applies. No charts or content.
-    // On a dbt project there is no draft: it reads the repository and edits it in a pull request.
     semantic_studio: (input) => ({
         tools: [
             'grepFields',
             'getMetadata',
             'searchSemanticLayer',
             'analyzeFieldImpact',
-            'listChanges',
-            ...onlyIf(input.semanticStudioDrafts, [
-                'readSemanticModel',
-                'proposeSemanticLayerChange',
-            ]),
+            'readSemanticModel',
+            'proposeSemanticLayerChange',
             ...onlyIf(input.enableDataAccess, ['searchFieldValues']),
             ...onlyIf(input.canRunSql, ['runSql']),
         ],
         sections: ['semanticStudio'],
         skills: [],
-        accepts: input.semanticStudioDrafts
-            ? ['sqlCatalog', 'projectContext', 'askUser']
-            : [
-                  'sqlCatalog',
-                  'projectContext',
-                  'repoDiscovery',
-                  'writeback',
-                  'pullRequests',
-                  'askUser',
-              ],
+        accepts: ['sqlCatalog', 'projectContext'],
     }),
     deep_research_worker: (input) => ({
         tools: [
@@ -141,7 +129,6 @@ export const BASES: Record<LoadoutBase, BaseDefinition> = {
             'legacyDashboards',
             'sqlCatalog',
             'projectContext',
-            'readPinnedThread',
         ],
     }),
 };

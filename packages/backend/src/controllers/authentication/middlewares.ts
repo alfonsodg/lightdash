@@ -9,8 +9,6 @@ import {
     DeactivatedAccountError,
     InvalidUser,
     LightdashMode,
-    MobileOrgDisabledError,
-    NotFoundError,
     SessionUser,
 } from '@lightdash/common';
 import OAuth2Server, { type Token } from '@node-oauth/oauth2-server';
@@ -27,7 +25,6 @@ import { fromApiKey, fromOauth } from '../../auth/account/account';
 import { requestContextFromExpress } from '../../auth/account/requestContext';
 import { buildAccountExistsWarning } from '../../auth/account/warnAccountExists';
 import { getGrantOperationContract } from '../../auth/agentConnectionGrants/operationContracts';
-import { MobileOrgDisabledOAuthError } from '../../auth/mobileAppAccess';
 import { resolveOAuthScopeMode } from '../../auth/oauthScopes/mode';
 import {
     oauthApiResource,
@@ -69,15 +66,6 @@ const refuseOAuthToken = (
         );
     }
     res.status(401).json({ error: 'invalid_token' });
-};
-
-const refuseDisabledMobileOrg = (
-    error: unknown,
-    next: NextFunction,
-): boolean => {
-    if (!(error instanceof MobileOrgDisabledOAuthError)) return false;
-    next(new MobileOrgDisabledError(error.organizationUuid));
-    return true;
 };
 
 export const acceptAnyOAuthAudience: RequestHandler = (_req, res, next) => {
@@ -317,14 +305,6 @@ export const unauthorisedInDemo: RequestHandler = (req, res, next) => {
     }
 };
 
-/** Debug routes that exist only on a local development server. */
-export const devModeOnly: RequestHandler = (req, res, next) => {
-    if (lightdashConfig.mode !== LightdashMode.DEV) {
-        throw new NotFoundError('Not found');
-    }
-    next();
-};
-
 const hasSessionAndBearer = (req: Request): boolean =>
     req.isAuthenticated() &&
     /^Bearer\s+\S+$/i.test(req.headers.authorization ?? '');
@@ -439,7 +419,6 @@ export const allowOauthAuthentication: RequestHandler = (req, res, next) => {
                 });
         })
         .catch(async (error) => {
-            if (refuseDisabledMobileOrg(error, next)) return;
             if (error instanceof OAuthBearerRefusalError) {
                 refuseOAuthToken(req, res);
                 return;
@@ -599,7 +578,6 @@ export const allowApiKeyAuthentication: RequestHandler = (req, res, next) => {
                 });
         })
         .catch(async (error) => {
-            if (refuseDisabledMobileOrg(error, next)) return;
             if (error instanceof OAuthBearerRefusalError) {
                 refuseOAuthToken(req, res);
                 return;

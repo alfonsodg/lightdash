@@ -1,4 +1,3 @@
-import type { EmbeddedUsageAttribution } from '@lightdash/common';
 import type {
     BaseTrack,
     DashboardView,
@@ -36,15 +35,12 @@ export type ContentViewMetadata = Omit<
     'eventId' | 'occurredAt'
 >;
 
-export type CapturedEmbedDashboardView = Omit<
+type CapturedEmbedDashboardView = Omit<
     CapturedContentView,
-    'event' | 'userId' | 'properties'
+    'event' | 'userId'
 > & {
     event: 'embed_dashboard.viewed';
     userId?: never;
-    properties: CapturedContentView['properties'] & {
-        embeddedUsage?: EmbeddedUsageAttribution;
-    };
 };
 
 export type ContentViewEvent =

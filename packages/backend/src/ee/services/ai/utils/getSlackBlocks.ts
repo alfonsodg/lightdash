@@ -565,7 +565,7 @@ const parseGithubPrUrl = (prUrl: string) => {
 export const escapeMrkdwn = (text: string) =>
     text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
-export const buildSlackCardBlock = ({
+const buildSlackCardBlock = ({
     blockId,
     title,
     subtitle,

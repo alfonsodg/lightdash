@@ -4,6 +4,7 @@ import { PreAggregateDailyStatsModel } from '../ee/models/PreAggregateDailyStats
 import { PreAggregateModel } from '../ee/models/PreAggregateModel';
 import { type UtilRepository } from '../utils/UtilRepository';
 import { AgentActionLogModel } from './AgentActionLogModel';
+import { AgentBiModel } from './AgentBiModel';
 import { AgentCapabilityPolicyModel } from './AgentCapabilityPolicyModel';
 import { AgentConnectionApprovalReadModel } from './AgentConnectionApprovalReadModel';
 import { AgentConnectionApprovalRequestModel } from './AgentConnectionApprovalRequestModel';
@@ -16,7 +17,6 @@ import { AppModel } from './AppModel';
 import { AwsWebIdentityAudienceModel } from './AwsWebIdentityAudienceModel';
 import { CatalogModel } from './CatalogModel/CatalogModel';
 import { CommentModel } from './CommentModel/CommentModel';
-import { ComposerChartModel } from './ComposerChartModel';
 import { ContentAsCodeProjectSettingsModel } from './ContentAsCodeProjectSettingsModel';
 import { ContentAsCodeSnapshotModel } from './ContentAsCodeSnapshotModel';
 import { ContentAsCodeWritebackModel } from './ContentAsCodeWritebackModel';
@@ -215,7 +215,6 @@ export type ModelManifest = {
     validationModel: ValidationModel;
     catalogModel: CatalogModel;
     savedSqlModel: SavedSqlModel;
-    composerChartModel: ComposerChartModel;
     contentModel: ContentModel;
     contentAsCodeProjectSettingsModel: ContentAsCodeProjectSettingsModel;
     contentAsCodeSnapshotModel: ContentAsCodeSnapshotModel;
@@ -229,6 +228,7 @@ export type ModelManifest = {
     spotlightTableConfigModel: SpotlightTableConfigModel;
     queryHistoryModel: QueryHistoryModel;
     agentActionLogModel: AgentActionLogModel;
+    agentBiModel: AgentBiModel;
     agentCapabilityPolicyModel: AgentCapabilityPolicyModel;
     agentConnectionGrantModel: AgentConnectionGrantModel;
     agentConnectionApprovalReadModel: AgentConnectionApprovalReadModel;
@@ -243,7 +243,6 @@ export type ModelManifest = {
     aiAgentModel: unknown;
     homepageRecommendedActionSkipsModel: unknown;
     projectModelDocumentModel: unknown;
-    semanticStudioWorkspaceModel: unknown;
     projectHomepageModel: unknown;
     aiAgentDocumentModel: unknown;
     aiThreadFileModel: unknown;
@@ -1014,6 +1013,13 @@ export class ModelRepository
         );
     }
 
+    public getAgentBiModel(): AgentBiModel {
+        return this.getModel(
+            'agentBiModel',
+            () => new AgentBiModel({ database: this.database }),
+        );
+    }
+
     public getUserModel(): UserModel {
         return this.getModel(
             'userModel',
@@ -1179,13 +1185,6 @@ export class ModelRepository
         );
     }
 
-    public getComposerChartModel(): ComposerChartModel {
-        return this.getModel(
-            'composerChartModel',
-            () => new ComposerChartModel({ database: this.database }),
-        );
-    }
-
     public getSavedSqlModel(): SavedSqlModel {
         return this.getModel(
             'savedSqlModel',
@@ -1304,10 +1303,6 @@ export class ModelRepository
 
     public getProjectModelDocumentModel<ModelImplT>(): ModelImplT {
         return this.getModel('projectModelDocumentModel');
-    }
-
-    public getSemanticStudioWorkspaceModel<ModelImplT>(): ModelImplT {
-        return this.getModel('semanticStudioWorkspaceModel');
     }
 
     public getMcpToolCallModel<ModelImplT>(): ModelImplT {

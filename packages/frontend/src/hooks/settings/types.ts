@@ -75,8 +75,6 @@ export type SettingsContext = {
     canAccessAnalyticsSettings: boolean;
     isAnalyticsProjectLoading: boolean;
     isOrganizationRoadmapEnabled: boolean;
-    isBillingPortalEnabled: boolean;
-    isBillingPortalFlagLoading: boolean;
     // Org admin and a contract in force.
     canAccessAiCredits: boolean;
     isAiCreditsLoading: boolean;
@@ -97,6 +95,7 @@ export type SettingsContext = {
     isApiQuerySourcesEnabled: boolean;
     // Chart Studio uses org themes, so it opens Themes without data apps.
     isChartStudioAvailable: boolean;
+    externalSourcesFlag: FeatureFlag | undefined;
     isMobileSettingsEnabled: boolean;
     isMobileSettingsFlagLoading: boolean;
     isResultsCacheAvailable: boolean;

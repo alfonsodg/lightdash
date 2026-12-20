@@ -18,7 +18,6 @@ import {
     MergeJoinType,
     MetricType,
     OrganizationMemberRole,
-    ParameterError,
     PossibleAbilities,
     PromotionAction,
     reconcileDashboardControlOrder,
@@ -91,15 +90,6 @@ const dashboardAsCode = {
     filters: { dimensions: [], metrics: [], tableCalculations: [] },
     tabs: [],
 } as unknown as DashboardAsCode;
-
-const markdownTile = {
-    type: 'markdown',
-    x: 0,
-    y: 0,
-    w: 6,
-    h: 3,
-    properties: { title: 'Note', content: 'text' },
-};
 
 const buildService = (overrides: AnyType = {}) =>
     new CoderService({
@@ -189,64 +179,8 @@ const buildService = (overrides: AnyType = {}) =>
         organizationMemberProfileModel: {} as AnyType,
         userModel: {} as AnyType,
         warehouseConnectionModel: {} as never,
-        composerChartModel: {} as never,
-        composerChartService: {} as never,
         ...overrides,
     });
-
-const mockUpdatableDashboard = (
-    service: CoderService,
-    saved: { tiles: AnyType[]; tabs: AnyType[] },
-) => {
-    vi.mocked(service.dashboardModel.find).mockResolvedValue([
-        { uuid: 'dashboard-uuid' } as AnyType,
-    ]);
-    vi.mocked(service.dashboardModel.getByIdOrSlug).mockResolvedValue({
-        uuid: 'dashboard-uuid',
-        slug: 'dashboard',
-        name: 'Dashboard',
-        spaceUuid: SPACE_UUID,
-        filters: { dimensions: [], metrics: [], tableCalculations: [] },
-        ...saved,
-    } as AnyType);
-    vi.mocked(service.promoteService.getPromotedDashboard).mockResolvedValue({
-        promotedDashboard: {
-            dashboard: { uuid: 'dashboard-uuid', name: 'Dashboard' },
-            projectUuid: PROJECT_UUID,
-            space: { name: 'Space' },
-            spaceAccessContext: {
-                organizationUuid: ORG_UUID,
-                projectUuid: PROJECT_UUID,
-                access: [],
-            },
-        },
-        upstreamDashboard: {
-            dashboard: { uuid: 'dashboard-uuid', name: 'Dashboard' },
-            projectUuid: PROJECT_UUID,
-            space: { name: 'Space' },
-            spaceAccessContext: {
-                organizationUuid: ORG_UUID,
-                projectUuid: PROJECT_UUID,
-                access: [],
-            },
-        },
-    } as AnyType);
-    vi.mocked(
-        service.promoteService.getPromotionDashboardChanges,
-    ).mockResolvedValue([
-        {
-            dashboards: [
-                {
-                    action: PromotionAction.UPDATE,
-                    data: { uuid: 'dashboard-uuid' },
-                },
-            ],
-            charts: [],
-            spaces: [],
-        },
-        [],
-    ] as AnyType);
-};
 
 const registerContentAccessTests = (
     contentAsCodeAction: 'create' | 'manage',
@@ -259,19 +193,6 @@ const registerContentAccessTests = (
                     : rule,
             ),
         );
-    const dashboardUpdater = makeUser([
-        { subject: 'ContentAsCode', action: 'create' },
-        {
-            subject: 'Dashboard',
-            action: 'update',
-            conditions: { projectUuid: PROJECT_UUID },
-        },
-        {
-            subject: 'Dashboard',
-            action: 'promote',
-            conditions: { projectUuid: PROJECT_UUID },
-        },
-    ]);
     describe('CoderService dashboard slug rename permissions', () => {
         const request = {
             resourceType: ContentType.DASHBOARD,
@@ -864,86 +785,6 @@ const registerContentAccessTests = (
         expect(service.promoteService.getPromoteCharts).not.toHaveBeenCalled();
     });
 
-    it('rejects an upload over the tiles-per-tab limit before writing', async () => {
-        const service = buildService();
-        const getOrCreateSpace = vi.spyOn(service, 'getOrCreateSpace');
-        const user = makeUser([{ subject: 'ContentAsCode', action: 'manage' }]);
-        await expect(
-            service.upsertDashboard(user, PROJECT_UUID, dashboardAsCode.slug, {
-                ...dashboardAsCode,
-                tiles: Array(
-                    lightdashConfigMock.dashboard.maxTilesPerTab + 1,
-                ).fill(markdownTile),
-            } as unknown as DashboardAsCode),
-        ).rejects.toThrow(ParameterError);
-        expect(getOrCreateSpace).not.toHaveBeenCalled();
-        expect(service.dashboardModel.create).not.toHaveBeenCalled();
-    });
-
-    describe('saved dashboard over the tiles-per-tab limit', () => {
-        const overLimit = lightdashConfigMock.dashboard.maxTilesPerTab + 1;
-        const upload = (tileCount: number) =>
-            ({
-                ...dashboardAsCode,
-                tabs: [{ name: 'Sales', slug: 'sales', order: 0 }],
-                tiles: Array(tileCount).fill({
-                    ...markdownTile,
-                    tabSlug: 'sales',
-                }),
-            }) as unknown as DashboardAsCode;
-        const buildServiceWithSavedDashboard = () => {
-            const service = buildService();
-            mockUpdatableDashboard(service, {
-                tabs: [{ uuid: 'sales-uuid', name: 'Sales', order: 0 }],
-                tiles: Array(overLimit).fill({
-                    ...markdownTile,
-                    tabUuid: 'sales-uuid',
-                }),
-            });
-            return service;
-        };
-
-        it('accepts an upload that keeps the saved tile count', async () => {
-            await expect(
-                buildServiceWithSavedDashboard().upsertDashboard(
-                    dashboardUpdater,
-                    PROJECT_UUID,
-                    dashboardAsCode.slug,
-                    upload(overLimit),
-                ),
-            ).resolves.toMatchObject({
-                dashboards: [{ action: PromotionAction.UPDATE }],
-            });
-        });
-
-        it('rejects an upload that adds a tile', async () => {
-            await expect(
-                buildServiceWithSavedDashboard().upsertDashboard(
-                    dashboardUpdater,
-                    PROJECT_UUID,
-                    dashboardAsCode.slug,
-                    upload(overLimit + 1),
-                ),
-            ).rejects.toThrow(
-                `Tab "Sales" has ${overLimit + 1} tiles, which is over the limit of ${overLimit - 1} tiles per tab`,
-            );
-        });
-
-        it('checks access before the saved tile count', async () => {
-            const user = makeUser([
-                { subject: 'ContentAsCode', action: 'create' },
-            ]);
-            await expect(
-                buildServiceWithSavedDashboard().upsertDashboard(
-                    user,
-                    PROJECT_UUID,
-                    dashboardAsCode.slug,
-                    upload(overLimit + 1),
-                ),
-            ).rejects.toThrow(ForbiddenError);
-        });
-    });
-
     it('does not let ContentAsCode alone create dashboards in a space', async () => {
         const service = buildService();
         vi.spyOn(service, 'getOrCreateSpace').mockResolvedValue({
@@ -1074,8 +915,6 @@ const registerContentAccessTests = (
             slug: 'dashboard',
             name: 'Dashboard',
             filters: { dimensions: [], metrics: [], tableCalculations: [] },
-            tiles: [],
-            tabs: [],
         } as AnyType);
         vi.spyOn(service, 'getOrCreateSpace').mockResolvedValue({
             space: { uuid: SPACE_UUID } as AnyType,
@@ -1098,11 +937,72 @@ const registerContentAccessTests = (
 
     it('allows write-only callers to update dashboards in accessible spaces', async () => {
         const service = buildService();
-        mockUpdatableDashboard(service, { tiles: [], tabs: [] });
+        vi.mocked(service.dashboardModel.find).mockResolvedValue([
+            { uuid: 'dashboard-uuid' } as AnyType,
+        ]);
+        vi.mocked(service.dashboardModel.getByIdOrSlug).mockResolvedValue({
+            uuid: 'dashboard-uuid',
+            slug: 'dashboard',
+            name: 'Dashboard',
+            spaceUuid: SPACE_UUID,
+            filters: { dimensions: [], metrics: [], tableCalculations: [] },
+        } as AnyType);
+        vi.mocked(
+            service.promoteService.getPromotedDashboard,
+        ).mockResolvedValue({
+            promotedDashboard: {
+                dashboard: { uuid: 'dashboard-uuid', name: 'Dashboard' },
+                projectUuid: PROJECT_UUID,
+                space: { name: 'Space' },
+                spaceAccessContext: {
+                    organizationUuid: ORG_UUID,
+                    projectUuid: PROJECT_UUID,
+                    access: [],
+                },
+            },
+            upstreamDashboard: {
+                dashboard: { uuid: 'dashboard-uuid', name: 'Dashboard' },
+                projectUuid: PROJECT_UUID,
+                space: { name: 'Space' },
+                spaceAccessContext: {
+                    organizationUuid: ORG_UUID,
+                    projectUuid: PROJECT_UUID,
+                    access: [],
+                },
+            },
+        } as AnyType);
+        vi.mocked(
+            service.promoteService.getPromotionDashboardChanges,
+        ).mockResolvedValue([
+            {
+                dashboards: [
+                    {
+                        action: PromotionAction.UPDATE,
+                        data: { uuid: 'dashboard-uuid' },
+                    },
+                ],
+                charts: [],
+                spaces: [],
+            },
+            [],
+        ] as AnyType);
+        const user = makeUser([
+            { subject: 'ContentAsCode', action: 'create' },
+            {
+                subject: 'Dashboard',
+                action: 'update',
+                conditions: { projectUuid: PROJECT_UUID },
+            },
+            {
+                subject: 'Dashboard',
+                action: 'promote',
+                conditions: { projectUuid: PROJECT_UUID },
+            },
+        ]);
 
         await expect(
             service.upsertDashboard(
-                dashboardUpdater,
+                user,
                 PROJECT_UUID,
                 dashboardAsCode.slug,
                 dashboardAsCode,
@@ -1144,8 +1044,6 @@ const registerContentAccessTests = (
                 spaceUuid: SPACE_UUID,
                 filters: { dimensions: [], metrics: [], tableCalculations: [] },
                 config: { isDateZoomDisabled: false, controlOrder: savedOrder },
-                tiles: [],
-                tabs: [],
             } as AnyType);
             vi.mocked(
                 service.promoteService.getPromotedDashboard,
@@ -1236,7 +1134,6 @@ const registerContentAccessTests = (
                 metrics: [],
                 tableCalculations: [],
             },
-            tabs: [],
         } as AnyType);
         vi.mocked(
             service.promoteService.getPromotedDashboard,
@@ -1293,7 +1190,6 @@ const registerContentAccessTests = (
                 metrics: [],
                 tableCalculations: [],
             },
-            tabs: [],
         } as AnyType);
         vi.mocked(service.dashboardModel.create).mockRejectedValue(
             new Error('stop after filters'),
@@ -1338,8 +1234,6 @@ const registerContentAccessTests = (
             name: 'Dashboard',
             spaceUuid: OTHER_SPACE_UUID,
             filters: { dimensions: [], metrics: [], tableCalculations: [] },
-            tiles: [],
-            tabs: [],
         } as AnyType);
         vi.mocked(
             service.spacePermissionService.resolveAccessBatch,
@@ -1400,8 +1294,6 @@ const registerContentAccessTests = (
             name: 'Dashboard',
             spaceUuid: OTHER_SPACE_UUID,
             filters: { dimensions: [], metrics: [], tableCalculations: [] },
-            tiles: [],
-            tabs: [],
         } as AnyType);
         vi.mocked(
             service.spacePermissionService.resolveAccessBatch,
@@ -1755,8 +1647,6 @@ const registerContentAccessTests = (
             name: 'Dashboard',
             spaceUuid: SPACE_UUID,
             filters: { dimensions: [], metrics: [], tableCalculations: [] },
-            tiles: [],
-            tabs: [],
         } as AnyType);
         vi.mocked(service.savedChartModel.find).mockResolvedValue([
             {
@@ -2124,7 +2014,6 @@ describe('CoderService upsertDashboard tile chart versions', () => {
             spaceUuid: SPACE_UUID,
             filters: { dimensions: [], metrics: [], tableCalculations: [] },
             tiles: [existingTile],
-            tabs: [],
         } as AnyType);
         vi.mocked(
             service.promoteService.getPromotedDashboard,
@@ -2409,7 +2298,6 @@ describe('bound grant upload effects', () => {
                     metrics: {},
                 },
             },
-            tabs: [],
         } as AnyType);
         Object.assign(service.projectModel, {
             getConnectionRoute: vi.fn().mockResolvedValue('original'),
@@ -4028,16 +3916,13 @@ describe('CoderService dashboard control order as code', () => {
         return vi.mocked(service.promoteService.getPromotedDashboard).mock
             .calls[0][1];
     };
-    const rejection = async (
-        file: DashboardAsCode,
-        saved: DashboardDAO = savedDashboard(),
-    ) => {
+    const rejection = async (file: DashboardAsCode) => {
         const service = buildService();
         vi.mocked(service.dashboardModel.find).mockResolvedValue([
             { uuid: 'dashboard-uuid' } as AnyType,
         ]);
         vi.mocked(service.dashboardModel.getByIdOrSlug).mockResolvedValue(
-            saved,
+            savedDashboard(),
         );
         service.projectService = {
             projectParametersModel: { find: vi.fn(async () => []) },
@@ -4062,7 +3947,7 @@ describe('CoderService dashboard control order as code', () => {
         return { ...file, config: { ...file.config!, controlOrder } };
     };
     const validSlugs =
-        'Valid slugs are filter: orders-status, orders-city, orders-total; parameter: region; dateZoom: none; section: calendar';
+        'Valid slugs are filter: orders-status, orders-city, orders-total; parameter: region; section: calendar';
     // The list for the bar a never-reordered dashboard renders
     const defaultList = [
         { kind: DashboardControlRefKind.FILTER, slug: 'orders-status' },
@@ -4922,9 +4807,9 @@ describe('CoderService dashboard control order as code', () => {
             'The section "calendar" appears more than once',
         ],
         [
-            'an unknown date zoom slug',
+            'a date zoom ref',
             [{ kind: 'dateZoom', slug: 'zoom' }],
-            'Unknown dateZoom slug "zoom"',
+            'Date zoom controls cannot be ordered yet',
         ],
         [
             'a non-boolean newLine',
@@ -4949,7 +4834,7 @@ describe('CoderService dashboard control order as code', () => {
         const file = withOrder([{ kind: 'parameter', slug: 'region' }]);
         const { parameterControls: _controls, ...config } = file.config;
         expect(await rejection({ ...file, config })).toBe(
-            'Unknown parameter slug "region" in controlOrder. Valid slugs are filter: orders-status, orders-city, orders-total; parameter: none; dateZoom: none; section: calendar',
+            'Unknown parameter slug "region" in controlOrder. Valid slugs are filter: orders-status, orders-city, orders-total; parameter: none; section: calendar',
         );
     });
 
@@ -5335,508 +5220,5 @@ describe('CoderService dashboard control order as code', () => {
             expect(file.config?.controlSections?.[0].slug).toBe('calendar');
             expect(file.config?.parameterControls?.[0].slug).toBe('region');
         });
-    });
-
-    describe('date zoom controls', () => {
-        const zoomTarget = { fieldId: 'orders_date', tableName: 'orders' };
-        const chartTile = (uuid: string, chartSlug: string) => ({
-            uuid,
-            type: DashboardTileTypes.SAVED_CHART,
-            x: 0,
-            y: 0,
-            w: 6,
-            h: 5,
-            tabUuid: null,
-            properties: { savedChartUuid: `${chartSlug}-uuid`, chartSlug },
-        });
-        const zoomConfig = {
-            controls: [
-                { uuid: 'week-uuid', name: 'Week', granularity: 'WEEK' },
-                {
-                    uuid: 'month-uuid',
-                    name: 'Month',
-                    granularity: 'MONTH',
-                    sectionId: 'section-id',
-                },
-            ],
-            tileTargets: {
-                'tile-a': { controlUuid: 'week-uuid', ...zoomTarget },
-                'tile-b': { controlUuid: 'month-uuid', ...zoomTarget },
-            },
-        };
-        const zoomDashboard = (config: AnyType = {}) =>
-            ({
-                ...savedDashboard({ dateZoomConfig: zoomConfig, ...config }),
-                tiles: [
-                    chartTile('tile-a', 'orders'),
-                    chartTile('tile-b', 'customers'),
-                ],
-            }) as DashboardDAO;
-        // Tile uuids are minted on upload here: compare targets by tile order
-        const zoomsOf = (dashboard: DashboardDAO) => ({
-            controls: dashboard.config?.dateZoomConfig?.controls,
-            targets: Object.values(
-                dashboard.config?.dateZoomConfig?.tileTargets ?? {},
-            ),
-        });
-        const savedZooms = zoomsOf(zoomDashboard());
-        const handWritten = (controlOrder?: AnyType): DashboardAsCode => {
-            const file = download(zoomDashboard(), true);
-            return {
-                ...file,
-                config: {
-                    ...file.config!,
-                    dateZoomConfig: {
-                        controls: [
-                            {
-                                uuid: 'week-uuid',
-                                slug: 'weekly',
-                                name: 'Week',
-                                granularity: 'WEEK',
-                            },
-                            {
-                                uuid: 'month-uuid',
-                                name: 'Month',
-                                granularity: 'MONTH',
-                                sectionSlug: 'calendar',
-                            },
-                        ],
-                        tileTargets: {
-                            // A stale controlSlug is ignored: the uuid wins
-                            orders: {
-                                controlUuid: 'week-uuid',
-                                controlSlug: 'month',
-                                ...zoomTarget,
-                            },
-                            customers: {
-                                controlUuid: 'month-uuid',
-                                ...zoomTarget,
-                            },
-                        },
-                    },
-                    controlOrder,
-                },
-            };
-        };
-
-        it.each([true, false])(
-            'uploads hand-written zooms by their uuids (flag %s)',
-            async (enabled) => {
-                const saved = await upload(handWritten(), {
-                    enabled,
-                    saved: zoomDashboard(),
-                });
-                expect(zoomsOf(saved)).toEqual(savedZooms);
-            },
-        );
-
-        const withMalformedSlug = (): DashboardAsCode => {
-            const file = handWritten();
-            const zooms = file.config!.dateZoomConfig!;
-            return {
-                ...file,
-                config: {
-                    ...file.config!,
-                    dateZoomConfig: {
-                        ...zooms,
-                        controls: [
-                            { ...zooms.controls[0], slug: 'Week!' },
-                            ...zooms.controls.slice(1),
-                        ],
-                    },
-                },
-            };
-        };
-
-        it('ignores a malformed zoom slug with the flag off, as before slugs', async () => {
-            const saved = await upload(withMalformedSlug(), {
-                enabled: false,
-                saved: zoomDashboard(),
-            });
-            expect(zoomsOf(saved)).toEqual(savedZooms);
-        });
-
-        it('rejects a malformed zoom slug with the flag on', async () => {
-            expect(await rejection(withMalformedSlug())).toContain(
-                'Invalid date zoom control slug "Week!"',
-            );
-        });
-
-        describe.each([
-            ['a malformed slug', 'Week!', 'Invalid date zoom control slug'],
-            ['duplicate slugs', 'month', 'is duplicated'],
-        ])('on a dashboard with only zooms, %s', (_name, weekSlug, error) => {
-            const controls = [
-                { uuid: 'week-uuid', name: 'Week', granularity: 'WEEK' },
-                { uuid: 'month-uuid', name: 'Month', granularity: 'MONTH' },
-            ];
-            const saved = {
-                ...zoomDashboard(),
-                filters: { dimensions: [], metrics: [], tableCalculations: [] },
-                config: {
-                    isDateZoomDisabled: false,
-                    dateZoomConfig: { ...zoomConfig, controls },
-                },
-            } as AnyType as DashboardDAO;
-            const file = download(saved, false);
-            file.config = {
-                ...file.config!,
-                dateZoomConfig: {
-                    ...handWritten().config!.dateZoomConfig!,
-                    controls: [
-                        { ...controls[0], slug: weekSlug },
-                        { ...controls[1], slug: 'month' },
-                    ] as AnyType,
-                },
-            };
-
-            it('is ignored with the flag off', async () => {
-                const uploaded = await upload(file, { enabled: false, saved });
-                expect(zoomsOf(uploaded)).toEqual(zoomsOf(saved));
-            });
-
-            it('is rejected with the flag on', async () => {
-                expect(await rejection(file, saved)).toContain(error);
-            });
-        });
-
-        it('uploads an old-format file unchanged with the flag off', async () => {
-            const dashboard = zoomDashboard();
-            const saved = await upload(download(dashboard, false), {
-                enabled: false,
-                saved: dashboard,
-            });
-            expect(zoomsOf(saved)).toEqual(savedZooms);
-        });
-
-        const shippedZooms = {
-            controls: [
-                { uuid: 'week-uuid', name: 'Week', granularity: 'WEEK' },
-                {
-                    uuid: 'month-uuid',
-                    name: 'Month',
-                    granularity: 'MONTH',
-                    sectionSlug: 'calendar',
-                },
-            ],
-            tileTargets: {
-                orders: { controlUuid: 'week-uuid', ...zoomTarget },
-                customers: { controlUuid: 'month-uuid', ...zoomTarget },
-            },
-        };
-
-        it.each([
-            ['the flag off', zoomDashboard(), false, false],
-            ['the flag off for agents', zoomDashboard(), false, true],
-            [
-                'no stored order',
-                zoomDashboard({ controlOrder: undefined }),
-                true,
-                false,
-            ],
-        ])(
-            'downloads zooms as shipped with %s',
-            (_case, dashboard, enabled, withFilterSlugs) => {
-                const file = download(dashboard, enabled, withFilterSlugs);
-                expect(file.config?.dateZoomConfig).toEqual(shippedZooms);
-                expect(JSON.stringify(file)).not.toContain('controlSlug');
-            },
-        );
-
-        it.each([
-            ['a stored order', zoomDashboard(), false],
-            ['agent reads', zoomDashboard({ controlOrder: undefined }), true],
-        ])(
-            'writes zoom slugs beside the uuids for %s',
-            (_case, dashboard, withFilterSlugs) => {
-                expect(
-                    download(dashboard, true, withFilterSlugs).config
-                        ?.dateZoomConfig,
-                ).toEqual({
-                    controls: [
-                        { ...shippedZooms.controls[0], slug: 'week' },
-                        { ...shippedZooms.controls[1], slug: 'month' },
-                    ],
-                    tileTargets: {
-                        orders: {
-                            ...shippedZooms.tileTargets.orders,
-                            controlSlug: 'week',
-                        },
-                        customers: {
-                            ...shippedZooms.tileTargets.customers,
-                            controlSlug: 'month',
-                        },
-                    },
-                });
-            },
-        );
-
-        it('round-trips a download with zoom slugs', async () => {
-            const dashboard = zoomDashboard();
-            const saved = await upload(download(dashboard, true), {
-                saved: dashboard,
-            });
-            expect(zoomsOf(saved)).toEqual(savedZooms);
-        });
-
-        const zoomOrder = [
-            { kind: 'dateZoom', id: 'week-uuid' },
-            { kind: 'section', id: 'section-id', newLine: true },
-            { kind: 'dateZoom', id: 'month-uuid' },
-            { kind: 'filter', id: 'second-id' },
-            { kind: 'parameter', id: 'region-id' },
-            { kind: 'filter', id: 'first-id' },
-            { kind: 'filter', id: 'metric-id' },
-        ];
-
-        it('downloads zoom refs in the order and round-trips every uuid', async () => {
-            const dashboard = zoomDashboard({ controlOrder: zoomOrder });
-            const file = download(dashboard, true);
-            expect(file.config?.controlOrder).toEqual([
-                { kind: 'dateZoom', slug: 'week' },
-                { kind: 'section', slug: 'calendar', newLine: true },
-                { kind: 'dateZoom', slug: 'month' },
-                { kind: 'filter', slug: 'orders-city' },
-                { kind: 'parameter', slug: 'region' },
-                { kind: 'filter', slug: 'orders-status' },
-                { kind: 'filter', slug: 'orders-total' },
-            ]);
-            const saved = await upload(file, { saved: dashboard });
-            expect(zoomsOf(saved)).toEqual(savedZooms);
-            expect(saved.config?.controlOrder).toEqual(zoomOrder);
-            const again = await upload(download(saved, true), { saved });
-            expect(again.config?.controlOrder).toEqual(
-                saved.config?.controlOrder,
-            );
-        });
-
-        it('orders hand-written zooms by slug and keeps them on re-upload', async () => {
-            const dashboard = zoomDashboard();
-            const saved = await upload(
-                handWritten([
-                    { kind: 'section', slug: 'calendar' },
-                    { kind: 'dateZoom', slug: 'month' },
-                    { kind: 'dateZoom', slug: 'weekly', newLine: true },
-                ]),
-                { saved: dashboard },
-            );
-            expect(zoomsOf(saved)).toEqual(savedZooms);
-            expect(saved.config?.controlOrder).toEqual([
-                { kind: 'section', id: 'section-id' },
-                { kind: 'dateZoom', id: 'month-uuid' },
-                { kind: 'dateZoom', id: 'week-uuid', newLine: true },
-            ]);
-            const again = await upload(download(saved, true), { saved });
-            expect(zoomsOf(again)).toEqual(savedZooms);
-        });
-
-        it('ignores zoom refs in the order with the flag off', async () => {
-            const dashboard = zoomDashboard();
-            const saved = await upload(
-                handWritten([{ kind: 'dateZoom', slug: 'unknown' }]),
-                { enabled: false, saved: dashboard },
-            );
-            expect(saved.config?.controlOrder).toEqual(savedOrder);
-            expect(zoomsOf(saved)).toEqual(savedZooms);
-        });
-
-        it('rejects an unknown zoom slug in the order with the valid slugs', async () => {
-            expect(
-                await rejection(
-                    handWritten([
-                        { kind: 'dateZoom', slug: 'week' },
-                    ]) as AnyType,
-                ),
-            ).toBe(
-                'Unknown dateZoom slug "week" in controlOrder. Valid slugs are filter: orders-status, orders-city, orders-total; parameter: region; dateZoom: weekly, month; section: calendar',
-            );
-        });
-
-        it('uploads a file whose zoom config has no controls', async () => {
-            const file = download(zoomDashboard(), true);
-            const saved = await upload({
-                ...file,
-                config: {
-                    ...file.config!,
-                    controlOrder: undefined,
-                    dateZoomConfig: { tileTargets: {} } as AnyType,
-                },
-            });
-            expect(saved.config?.dateZoomConfig).toEqual({
-                controls: [],
-                tileTargets: {},
-            });
-        });
-
-        it('downloads a stored zoom config without controls', () => {
-            expect(
-                download(zoomDashboard({ dateZoomConfig: {} }), true).config
-                    ?.dateZoomConfig,
-            ).toEqual({ controls: [], tileTargets: {} });
-        });
-
-        it('downloads zooms and a zoom order as main does with the flag off', () => {
-            const file = download(
-                zoomDashboard({ controlOrder: zoomOrder }),
-                false,
-            );
-            expect(file).toEqual(
-                download(zoomDashboard({ controlOrder: undefined }), false),
-            );
-            expect(file.config).not.toHaveProperty('controlOrder');
-            expect(file.config?.dateZoomConfig).toEqual(shippedZooms);
-            expect(JSON.stringify(file)).not.toMatch(/controlSlug|dateZoom"/);
-        });
-    });
-});
-
-describe('CoderService custom metric SQL uploads', () => {
-    const metric = {
-        name: 'total',
-        label: 'Total',
-        table: 'orders',
-        type: 'sum',
-        sql: '(SELECT 1)',
-    };
-    const chartWithMetric = {
-        ...chartAsCode,
-        metricQuery: {
-            ...chartAsCode.metricQuery,
-            additionalMetrics: [metric],
-        },
-    } as unknown as ChartAsCode;
-    const createRules: RawRuleOf<Ability<PossibleAbilities>>[] = [
-        { subject: 'ContentAsCode', action: 'create' },
-        {
-            subject: 'SavedChart',
-            action: ['create', 'update'],
-            conditions: { projectUuid: PROJECT_UUID },
-        },
-    ];
-    const prepare = (needingPermission: unknown[]) => {
-        const service = buildService();
-        vi.spyOn(service, 'getOrCreateSpace').mockResolvedValue({
-            space: { uuid: SPACE_UUID } as AnyType,
-            created: false,
-        });
-        vi.mocked(service.savedChartModel.create).mockResolvedValue({
-            uuid: 'chart-uuid',
-        } as AnyType);
-        const getCustomMetricsNeedingPermission = vi.fn(
-            async () => needingPermission,
-        );
-        service.projectService = {
-            getCustomMetricsNeedingPermission,
-        } as AnyType;
-        return { service, getCustomMetricsNeedingPermission };
-    };
-
-    it('refuses a new chart with custom metrics that need permission', async () => {
-        const { service, getCustomMetricsNeedingPermission } = prepare([
-            metric,
-        ]);
-
-        await expect(
-            service.upsertChart(
-                makeSessionUser(createRules),
-                PROJECT_UUID,
-                chartWithMetric.slug,
-                chartWithMetric,
-            ),
-        ).rejects.toThrow(
-            'Custom metrics written in SQL need permission to manage custom fields: Total (chart slug "chart")',
-        );
-        expect(getCustomMetricsNeedingPermission).toHaveBeenCalledWith({
-            account: expect.anything(),
-            projectUuid: PROJECT_UUID,
-            exploreName: 'orders',
-            additionalMetrics: [metric],
-            savedAdditionalMetrics: [],
-        });
-        expect(service.savedChartModel.create).not.toHaveBeenCalled();
-    });
-
-    it('creates a chart when no custom metric needs permission', async () => {
-        const { service } = prepare([]);
-
-        await expect(
-            service.upsertChart(
-                makeSessionUser(createRules),
-                PROJECT_UUID,
-                chartWithMetric.slug,
-                chartWithMetric,
-            ),
-        ).resolves.toMatchObject({ charts: [{ action: 'create' }] });
-    });
-
-    it('refuses space access before checking custom metrics', async () => {
-        const { service, getCustomMetricsNeedingPermission } = prepare([
-            metric,
-        ]);
-
-        await expect(
-            service.upsertChart(
-                makeSessionUser([
-                    { subject: 'ContentAsCode', action: 'create' },
-                ]),
-                PROJECT_UUID,
-                chartWithMetric.slug,
-                chartWithMetric,
-            ),
-        ).rejects.toThrow(
-            'You don\'t have access to create charts in space "space"',
-        );
-        expect(getCustomMetricsNeedingPermission).not.toHaveBeenCalled();
-    });
-
-    it('skips the check for a user who can manage custom fields', async () => {
-        const { service, getCustomMetricsNeedingPermission } = prepare([
-            metric,
-        ]);
-
-        await expect(
-            service.upsertChart(
-                makeSessionUser([
-                    ...createRules,
-                    { subject: 'CustomFields', action: 'manage' },
-                ]),
-                PROJECT_UUID,
-                chartWithMetric.slug,
-                chartWithMetric,
-            ),
-        ).resolves.toMatchObject({ charts: [{ action: 'create' }] });
-        expect(getCustomMetricsNeedingPermission).not.toHaveBeenCalled();
-    });
-
-    it('checks an updated chart against the metrics it saved', async () => {
-        const { service, getCustomMetricsNeedingPermission } = prepare([
-            metric,
-        ]);
-        vi.mocked(service.savedChartModel.find).mockResolvedValue([
-            { uuid: 'chart-uuid', spaceUuid: SPACE_UUID } as AnyType,
-        ]);
-        const savedMetric = { ...metric, sql: '(SELECT 2)' };
-        vi.mocked(service.savedChartModel.get).mockResolvedValue({
-            uuid: 'chart-uuid',
-            metricQuery: {
-                ...chartAsCode.metricQuery,
-                additionalMetrics: [savedMetric],
-            },
-        } as AnyType);
-
-        await expect(
-            service.upsertChart(
-                makeSessionUser(createRules),
-                PROJECT_UUID,
-                chartWithMetric.slug,
-                chartWithMetric,
-            ),
-        ).rejects.toThrow(
-            'Custom metrics written in SQL need permission to manage custom fields: Total (chart slug "chart")',
-        );
-        expect(getCustomMetricsNeedingPermission).toHaveBeenCalledWith(
-            expect.objectContaining({ savedAdditionalMetrics: [savedMetric] }),
-        );
-        expect(service.promoteService.getPromoteCharts).not.toHaveBeenCalled();
     });
 });

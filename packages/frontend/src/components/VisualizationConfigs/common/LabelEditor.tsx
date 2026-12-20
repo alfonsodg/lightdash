@@ -9,6 +9,7 @@ import {
     useState,
     type FC,
 } from 'react';
+import { useDeepCompareEffect } from 'react-use';
 import { getLightdashMonacoTheme } from '../../../features/sqlRunner/utils/monaco';
 import { useEditorTheme } from '../../../hooks/useEditorTheme';
 import '../../../styles/monaco.css';
@@ -145,7 +146,7 @@ export const LabelEditor: FC<LabelEditorProps> = ({
         EditorProps['options'] | undefined
     >();
 
-    useEffect(() => {
+    useDeepCompareEffect(() => {
         const containerId = 'monaco-overflow-container';
         let container = document.getElementById(containerId);
         if (!container) {
@@ -161,7 +162,7 @@ export const LabelEditor: FC<LabelEditorProps> = ({
             overflowWidgetsDomNode: container,
             readOnly,
         });
-    }, [readOnly]);
+    }, [monacoOptions, readOnly]);
 
     const beforeMount: BeforeMount = useCallback(
         (monaco) => {

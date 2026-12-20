@@ -70,7 +70,7 @@ const SavedExplorerContent = memo(() => {
             sidebarTitle="Fields"
             {...rightSidebarProps}
             withFullHeight
-            noContentPadding
+            withPaddedContent
         >
             <Explorer />
         </Page>

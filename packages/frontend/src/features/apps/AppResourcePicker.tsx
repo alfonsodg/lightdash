@@ -108,19 +108,30 @@ export type SelectedConnection = AppVersionExternalConnectionResource;
 const SAMPLE_DATA_TOOLTIP =
     'Include sample data - runs this query and shares up to 10 rows with the app generator so it can see actual values (date ranges, labels, magnitudes). Off by default because rows can be sensitive.';
 
-/** Attaches a capture of the live preview to the next prompt. */
+/**
+ * Button that captures a screenshot of the live preview and adds it as an
+ * image attachment. Shows a loader while the capture is in flight.
+ *
+ * Rendered only once the preview is mounted and the iframe SDK has announced
+ * screenshot support — an always-present but permanently dead control reads as
+ * broken on the compose screen, where no app exists yet.
+ */
 export const ScreenshotButton: FC<{
     onClick: () => void;
     disabled: boolean;
-    loading: boolean;
+    loading?: boolean;
 }> = ({ onClick, disabled, loading }) => (
-    <Tooltip label="Attach a screenshot of the preview" position="bottom">
+    <Tooltip
+        label="Capture a screenshot of the preview and attach it"
+        position="top"
+    >
         <ActionIcon
             size="md"
+            radius="xl"
             onClick={onClick}
             disabled={disabled}
             loading={loading}
-            aria-label="Attach screenshot"
+            aria-label="Capture screenshot"
         >
             <MantineIcon icon={IconCamera} size={16} />
         </ActionIcon>
@@ -1318,14 +1329,7 @@ export const AttachButton: FC<{
                                 <MantineIcon icon={IconPlus} size={14} />
                             }
                         >
-                            <Text
-                                span
-                                size="xs"
-                                fw={600}
-                                lh={1.2}
-                                c="inherit"
-                                data-composer-label
-                            >
+                            <Text span size="xs" fw={600} lh={1.2} c="inherit">
                                 Attach
                             </Text>
                         </Button>

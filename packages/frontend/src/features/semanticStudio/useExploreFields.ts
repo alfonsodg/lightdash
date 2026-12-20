@@ -150,11 +150,7 @@ export const useExploreFields = ({
         source.kind === 'live' && canManageLive
             ? source.connectionUuid
             : undefined;
-    const isAdded = draft?.contentBefore === null;
-    // A model the change adds has no live explore to read.
-    const compiled = useExploreByProjectUuid(explore.name, projectUuid, {
-        enabled: !isAdded,
-    });
+    const compiled = useExploreByProjectUuid(explore.name, projectUuid);
     const live = useLiveSourceFields({
         projectUuid,
         connectionUuid: liveConnection ?? '',
@@ -163,19 +159,9 @@ export const useExploreFields = ({
 
     const fields = useMemo((): Field[] | undefined => {
         if (liveConnection) {
-            if (!live.data) return undefined;
-            // The live fields cover the source's first explore; any other
-            // explore of the source shows its compiled fields
-            if (live.data.exploreName === explore.name) {
-                return live.data.fields.map((field) =>
-                    fromLive(field, live.data.exploreName, explore.label),
-                );
-            }
-        }
-        if (isAdded) {
-            return draft.explore
-                ? compiledFields(draft.explore).map(
-                      (field): Field => ({ ...field, draftState: 'new' }),
+            return live.data
+                ? live.data.fields.map((field) =>
+                      fromLive(field, live.data.exploreName, explore.label),
                   )
                 : undefined;
         }
@@ -183,15 +169,7 @@ export const useExploreFields = ({
         return draft
             ? draftedFields(compiled.data, draft)
             : compiledFields(compiled.data);
-    }, [
-        liveConnection,
-        live.data,
-        compiled.data,
-        explore.name,
-        explore.label,
-        draft,
-        isAdded,
-    ]);
+    }, [liveConnection, live.data, compiled.data, explore.label, draft]);
 
     const details = useMemo((): ExploreDetails | undefined => {
         if (!compiled.data) return undefined;
@@ -205,10 +183,7 @@ export const useExploreFields = ({
         };
     }, [compiled.data]);
 
-    const query =
-        liveConnection && (!live.data || live.data.exploreName === explore.name)
-            ? live
-            : compiled;
+    const query = liveConnection ? live : compiled;
     return {
         fields,
         details,

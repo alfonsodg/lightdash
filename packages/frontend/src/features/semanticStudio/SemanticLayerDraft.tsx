@@ -1,14 +1,12 @@
 /** The person's draft of the semantic layer: its review page, and the check before it goes live. */
 import { type SemanticLayerDraft } from '@lightdash/common';
 import {
-    ActionIcon,
     Anchor,
     Badge,
     Box,
     Button,
     Group,
     Loader,
-    Menu,
     Paper,
     Stack,
     Text,
@@ -16,19 +14,10 @@ import {
     Tooltip,
 } from '@mantine/core';
 import { WorkerPoolContextProvider } from '@pierre/diffs/react';
-import {
-    IconAlertTriangle,
-    IconDots,
-    IconExternalLink,
-    IconEye,
-    IconGitPullRequest,
-    IconPlayerPlay,
-    IconTable,
-    IconWorldUpload,
-} from '@tabler/icons-react';
-import { sortBy, uniqBy } from 'es-toolkit/compat';
-import { useEffect, useRef, useState, type FC } from 'react';
-import { Link, Navigate, useSearchParams } from 'react-router';
+import { IconTable } from '@tabler/icons-react';
+import { countBy, uniqBy } from 'es-toolkit/compat';
+import { useState, type FC } from 'react';
+import { Navigate, useSearchParams } from 'react-router';
 import Callout from '../../components/common/Callout';
 import MantineIcon from '../../components/common/MantineIcon';
 import MantineModal from '../../components/common/MantineModal';
@@ -36,20 +25,7 @@ import {
     PIERRE_HIGHLIGHTER_OPTIONS,
     PIERRE_POOL_OPTIONS,
 } from '../../ee/features/aiCopilot/components/Admin/pierreDiffConfig';
-import { TryIt } from '../../ee/features/aiCopilot/components/SemanticStudioAgent/TryItButton';
-import useToaster from '../../hooks/toaster/useToaster';
 import { ChangeDiff } from './ChangeDiff';
-import { DevelopmentBar } from './DevelopmentBar';
-import { useDevelopmentView } from './developmentView';
-import {
-    ChangeQueue,
-    DraftUsage,
-    MetricComparison,
-    ModelNotices,
-    PublishChecklist,
-    PublishSummary,
-} from './DraftInsights';
-import { cannotApply, describePublisher } from './draftState';
 import {
     CHANGE_KIND_LABELS,
     count,
@@ -58,28 +34,45 @@ import {
     DRAFT_REVIEW,
     getChangeKind,
     refusalText,
+    type ChangeKind,
 } from './modelCode';
 import classes from './SemanticLayerDraft.module.css';
 import {
     useApplySemanticLayerDraft,
-    usePublishMode,
     useCheckSemanticLayerDraftImpact,
     useDiscardSemanticLayerDraft,
     useSemanticLayerDraft,
     useSemanticLayerDraftImpact,
 } from './useSemanticLayerModel';
-import { useDraftPullRequest } from './useStudioCheckout';
 
-/** How many models of the draft, or the one named, still have a part to choose between. */
-const countConflicts = (
-    { models }: SemanticLayerDraft,
+const KIND_NOUNS: [ChangeKind, string][] = [
+    ['new', 'new model'],
+    ['changed', 'changed model'],
+    ['removed', 'removed model'],
+];
+
+const summarizeDraftModels = ({ models }: SemanticLayerDraft) => {
+    const totals = countBy(models, getChangeKind);
+    return KIND_NOUNS.flatMap(([kind, noun]) =>
+        totals[kind] ? [count(totals[kind], noun)] : [],
+    ).join(', ');
+};
+
+/** Whether the draft, or one model of it, fails its checks. */
+const cannotApply = (
+    { changes, errors }: SemanticLayerDraft,
     model: string | null,
-): number =>
-    models.filter(
-        (entry) =>
-            (model === null || entry.model === model) &&
-            entry.reconciliation?.state === 'conflict',
-    ).length;
+) => {
+    const inScope = (name: string) => model === null || name === model;
+    return (
+        errors.some((error) => inScope(error.model)) ||
+        changes.some((change) =>
+            change.models.some(
+                (entry) => inScope(entry.model) && entry.error !== null,
+            ),
+        )
+    );
+};
 
 const MessageList: FC<{
     variant: 'warning' | 'danger';
@@ -117,21 +110,23 @@ const DraftImpact: FC<{ projectUuid: string; model: string | null }> = ({
     }
     if (impact.isError || (impact.data && impact.data.status !== 'done')) {
         return (
-            <Group gap="xs">
-                <Text fz="xs" c="dimmed">
-                    {impact.data?.status === 'unchecked'
-                        ? 'Saved charts and dashboards have not been checked against these changes.'
-                        : 'Saved charts and dashboards could not be checked.'}
-                </Text>
+            <Callout
+                variant="warning"
+                title={
+                    impact.data?.status === 'unchecked'
+                        ? 'Saved charts and dashboards not checked'
+                        : 'Could not check saved charts and dashboards'
+                }
+            >
                 <Button
-                    size="compact-xs"
+                    size="xs"
                     variant="default"
                     loading={check.isLoading}
                     onClick={() => check.mutate(undefined)}
                 >
                     Check now
                 </Button>
-            </Group>
+            </Callout>
         );
     }
     const breaks = uniqBy(
@@ -179,16 +174,6 @@ const ApplyModal: FC<{
 }> = ({ projectUuid, draft, model, onClose }) => {
     const impact = useSemanticLayerDraftImpact(projectUuid, model);
     const apply = useApplySemanticLayerDraft(projectUuid);
-    const mode = usePublishMode(projectUuid);
-    const asPullRequest = mode === 'pull_request';
-    const { showToastSuccess, showToastWarning } = useToaster();
-    const scoped = draft.models.filter(
-        (entry) => model === null || entry.model === model,
-    );
-    const models = scoped.length === 1 ? '1 model' : `${scoped.length} models`;
-    const sent = useDraftPullRequest() !== null;
-    const sendLabel = sent ? 'Update pull request' : 'Open pull request';
-    const confirmLabel = asPullRequest ? sendLabel : 'Publish';
     // Applying never waits for the check: an unchecked draft is applied knowingly, like one that breaks something.
     const isRisky =
         impact.data?.status !== 'done' || impact.data.breaks.length > 0;
@@ -196,96 +181,28 @@ const ApplyModal: FC<{
         <MantineModal
             opened
             onClose={onClose}
-            icon={asPullRequest ? IconGitPullRequest : IconWorldUpload}
-            title={asPullRequest ? sendLabel : 'Publish to everyone'}
-            subtitle={
-                mode === 'pull_request'
-                    ? `${models} ${scoped.length === 1 ? 'goes' : 'go'} to your repository. Nothing is published until it merges.`
-                    : mode === 'merge'
-                      ? `${models} ${scoped.length === 1 ? 'merges' : 'merge'} into your repository. Everyone sees ${scoped.length === 1 ? 'it' : 'them'} once the project refreshes.`
-                      : `${models} will be published for everyone on this project.`
-            }
-            confirmLabel={isRisky ? `${confirmLabel} anyway` : confirmLabel}
+            title={model === null ? 'Apply your draft' : `Apply ${model}`}
+            confirmLabel={isRisky ? 'Apply anyway' : 'Apply'}
             confirmLoading={apply.isLoading}
-            confirmDisabled={scoped.some(
-                (entry) => entry.reconciliation?.state === 'conflict',
-            )}
             onConfirm={() =>
-                apply.mutate(
-                    { model, merge: mode === 'merge' },
-                    {
-                        onSuccess: ({ failures, pullRequestUrl, merge }) => {
-                            if (failures.length > 0) return;
-                            if (pullRequestUrl) {
-                                const action = {
-                                    children: 'View pull request',
-                                    icon: IconExternalLink,
-                                    onClick: () =>
-                                        window.open(
-                                            pullRequestUrl,
-                                            '_blank',
-                                            'noopener',
-                                        ),
-                                };
-                                if (merge && !merge.merged) {
-                                    showToastWarning({
-                                        title: 'Pull request opened, not merged',
-                                        subtitle: merge.reason,
-                                        action,
-                                    });
-                                } else {
-                                    showToastSuccess({
-                                        title: merge?.merged
-                                            ? 'Published'
-                                            : sent
-                                              ? 'Pull request updated'
-                                              : 'Pull request opened',
-                                        subtitle: merge?.merged
-                                            ? 'Everyone sees it once the project refreshes.'
-                                            : undefined,
-                                        action,
-                                    });
-                                }
-                            } else {
-                                showToastSuccess({
-                                    title: 'Published for everyone',
-                                });
-                            }
-                            onClose();
-                        },
+                apply.mutate(model, {
+                    onSuccess: (result) => {
+                        if (result.failures.length === 0) onClose();
                     },
-                )
+                })
             }
         >
-            <Stack gap="md">
-                <PublishSummary
-                    projectUuid={projectUuid}
-                    draft={draft}
-                    model={model}
-                />
-                <Stack gap={6}>
-                    <Text fz="xs" fw={500} c="dimmed">
-                        Checks
-                    </Text>
-                    <PublishChecklist
-                        draft={draft}
-                        model={model}
-                        breaks={
-                            impact.data?.status === 'done'
-                                ? impact.data.breaks.length
-                                : null
-                        }
-                    />
-                </Stack>
-                {mode !== 'live' ? null : (
-                    <Text fz="xs" c="dimmed">
-                        You can undo this from each model's History tab.
-                    </Text>
-                )}
+            <Stack gap="sm">
+                <Text fz="sm">
+                    Your changes to{' '}
+                    {model ?? draft.models.map((m) => m.model).join(', ')} go
+                    live for everyone on this project. Undo is on each
+                    model&apos;s History tab.
+                </Text>
                 <DraftImpact projectUuid={projectUuid} model={model} />
                 <MessageList
                     variant="danger"
-                    title="Nothing was published"
+                    title="Nothing was applied"
                     messages={(apply.data?.failures ?? []).map(
                         (failure) => `${failure.model}: ${failure.error}`,
                     )}
@@ -326,11 +243,9 @@ const DraftActions: FC<{
     model: string | null;
 }> = ({ projectUuid, draft, model }) => {
     const discard = useDiscardSemanticLayerDraft(projectUuid);
-    const asPullRequest = usePublishMode(projectUuid) === 'pull_request';
     const [applying, setApplying] = useState(false);
     const isAll = model === null && draft.models.length > 1;
-    const hasConflict = countConflicts(draft, model) > 0;
-    const blocked = hasConflict || cannotApply(draft, model);
+    const blocked = cannotApply(draft, model);
     const hasModels = draft.models.length > 0;
     const discardLabel = isAll ? 'Discard all' : 'Discard';
     return (
@@ -342,11 +257,7 @@ const DraftActions: FC<{
             />
             {hasModels ? (
                 <Tooltip
-                    label={
-                        hasConflict
-                            ? 'Choose which version to keep first.'
-                            : 'Some changes no longer pass their checks.'
-                    }
+                    label="Some changes no longer pass their checks."
                     disabled={!blocked}
                 >
                     <Button
@@ -357,11 +268,7 @@ const DraftActions: FC<{
                             if (!blocked) setApplying(true);
                         }}
                     >
-                        {asPullRequest
-                            ? 'Open pull request'
-                            : isAll
-                              ? 'Publish all'
-                              : 'Publish'}
+                        {isAll ? 'Apply all' : 'Apply'}
                     </Button>
                 </Tooltip>
             ) : null}
@@ -377,247 +284,25 @@ const DraftActions: FC<{
     );
 };
 
-/** Says so once when someone publishes to a model this person has in development, since the page does not reload for it. */
-const usePublishedUnderNotice = (draft: SemanticLayerDraft | undefined) => {
-    const { showToastInfo, showToastWarning } = useToaster();
-    const [, setSearchParams] = useSearchParams();
-    // Null until the first read, which is not news: it was already so when the page opened.
-    const seen = useRef<Set<string> | null>(null);
-    useEffect(() => {
-        if (!draft) return;
-        const current = draft.models.flatMap(
-            ({ model, publishedSince, reconciliation }) =>
-                publishedSince
-                    ? [
-                          {
-                              key: `${model}@${new Date(publishedSince.at).getTime()}`,
-                              model,
-                              publisher: describePublisher(publishedSince),
-                              isConflict: reconciliation?.state === 'conflict',
-                          },
-                      ]
-                    : [],
-        );
-        const known = seen.current;
-        seen.current = new Set(current.map(({ key }) => key));
-        if (known === null) return;
-        current
-            .filter(({ key }) => !known.has(key))
-            .forEach(({ model, publisher, isConflict }) =>
-                isConflict
-                    ? showToastWarning({
-                          title: `${publisher.subject} changed a part of ${model}${publisher.where} that this draft changes too`,
-                          subtitle:
-                              'Choose which version to keep before you publish.',
-                          action: {
-                              children: 'See both',
-                              icon: IconEye,
-                              onClick: () =>
-                                  setSearchParams({
-                                      [DRAFT_PARAM]: DRAFT_REVIEW,
-                                  }),
-                          },
-                      })
-                    : showToastInfo({
-                          title: `${publisher.subject} published a change to ${model}${publisher.where}`,
-                          subtitle:
-                              'It is outside what you changed, and your changes sit on top of it.',
-                      }),
-            );
-    }, [draft, showToastInfo, showToastWarning, setSearchParams]);
-};
-
-/** A draft in the toolbar: what it changes, the way to its review and back, and publishing it. */
-export const DraftDevelopmentBar: FC<{ projectUuid: string }> = ({
-    projectUuid,
-}) => {
+/** The way to the draft's review from any other page, and back. */
+export const DraftBar: FC<{ projectUuid: string }> = ({ projectUuid }) => {
     const { data: draft } = useSemanticLayerDraft(projectUuid);
     const [searchParams, setSearchParams] = useSearchParams();
-    const [publishing, setPublishing] = useState(false);
-    const [discarding, setDiscarding] = useState(false);
-    const [isPreviewing, setIsPreviewing] = useDevelopmentView();
-    const [isTrying, setIsTrying] = useState(false);
-    const discard = useDiscardSemanticLayerDraft(projectUuid);
-    const asPullRequest = usePublishMode(projectUuid) === 'pull_request';
-    const sendLabel =
-        useDraftPullRequest() !== null
-            ? 'Update pull request'
-            : 'Open pull request';
-    const impact = useSemanticLayerDraftImpact(projectUuid, null);
-    const check = useCheckSemanticLayerDraftImpact(projectUuid);
-    const isEmpty = !draft || draft.changes.length === 0;
-    usePublishedUnderNotice(draft);
-    // Once nothing is in development there is nothing to preview.
-    useEffect(() => {
-        if (draft && isEmpty && isPreviewing) setIsPreviewing(false);
-    }, [draft, isEmpty, isPreviewing, setIsPreviewing]);
-    if (isEmpty) return null;
+    if (!draft || draft.changes.length === 0) return null;
     const reviewing = searchParams.get(DRAFT_PARAM) === DRAFT_REVIEW;
-    const blocked = cannotApply(draft, null);
-    const conflicts = countConflicts(draft, null);
-    // A removed model has nothing to open.
-    const tryModel =
-        draft.models.find((entry) => getChangeKind(entry) !== 'removed')
-            ?.model ?? null;
     return (
-        <>
-            <DevelopmentBar
-                summary={
-                    draft.models.length > 0 ? null : (
-                        <Text fz="xs" c="dimmed" truncate>
-                            Nothing new to publish
-                        </Text>
-                    )
-                }
-            >
-                {tryModel ? (
-                    <Tooltip
-                        multiline
-                        w={240}
-                        label="Opens Explore over this page with your changes. Only you see them until you publish."
-                    >
-                        <Button
-                            size="xs"
-                            variant="subtle"
-                            color="gray"
-                            flex="none"
-                            leftSection={
-                                <MantineIcon icon={IconPlayerPlay} size={12} />
-                            }
-                            onClick={() => setIsTrying(true)}
-                        >
-                            Try it
-                        </Button>
-                    </Tooltip>
-                ) : null}
-                {conflicts > 0 ? (
-                    <Tooltip label="Someone published to a part you changed too. Choose which version to keep, then publish.">
-                        <Button
-                            size="xs"
-                            variant="default"
-                            leftSection={
-                                <MantineIcon
-                                    icon={IconAlertTriangle}
-                                    size={14}
-                                    color="yellow"
-                                />
-                            }
-                            onClick={() => {
-                                if (!reviewing) {
-                                    setSearchParams({
-                                        [DRAFT_PARAM]: DRAFT_REVIEW,
-                                    });
-                                    return;
-                                }
-                                document
-                                    .querySelector('[data-conflict]')
-                                    ?.scrollIntoView({
-                                        behavior: 'smooth',
-                                        block: 'center',
-                                    });
-                            }}
-                        >
-                            Resolve {count(conflicts, 'conflict')}
-                        </Button>
-                    </Tooltip>
-                ) : draft.models.length > 0 ? (
-                    <Tooltip
-                        label="Some changes no longer pass their checks."
-                        disabled={!blocked}
-                    >
-                        <Button
-                            size="xs"
-                            data-disabled={blocked || undefined}
-                            onClick={() => {
-                                if (!blocked) setPublishing(true);
-                            }}
-                        >
-                            {asPullRequest ? sendLabel : 'Publish'}
-                        </Button>
-                    </Tooltip>
-                ) : null}
-                <Menu position="bottom-end" withinPortal>
-                    <Menu.Target>
-                        <ActionIcon
-                            size="md"
-                            aria-label="More actions"
-                            variant="subtle"
-                            color="gray"
-                        >
-                            <MantineIcon icon={IconDots} />
-                        </ActionIcon>
-                    </Menu.Target>
-                    <Menu.Dropdown>
-                        {tryModel ? (
-                            <Menu.Item
-                                component={Link}
-                                to={`/projects/${projectUuid}/tables/${encodeURIComponent(tryModel)}`}
-                            >
-                                Open in Explore
-                            </Menu.Item>
-                        ) : null}
-                        <Menu.Item
-                            disabled={
-                                check.isLoading ||
-                                impact.data?.status === 'checking'
-                            }
-                            onClick={() => {
-                                check.mutate(undefined);
-                                setSearchParams({
-                                    [DRAFT_PARAM]: DRAFT_REVIEW,
-                                });
-                            }}
-                        >
-                            Check saved charts and dashboards
-                        </Menu.Item>
-                        <Menu.Divider />
-                        <Menu.Item
-                            color="red"
-                            onClick={() => setDiscarding(true)}
-                        >
-                            Discard draft
-                        </Menu.Item>
-                    </Menu.Dropdown>
-                </Menu>
-                {discarding ? (
-                    <MantineModal
-                        opened
-                        variant="delete"
-                        title="Discard draft"
-                        description={`${count(draft.changes.length, 'change')} in this draft will be removed. Published stays as it is, and this cannot be undone.`}
-                        confirmLabel="Discard"
-                        confirmLoading={discard.isLoading}
-                        onClose={() => setDiscarding(false)}
-                        onConfirm={() =>
-                            discard.mutate(null, {
-                                onSuccess: () => {
-                                    setDiscarding(false);
-                                },
-                            })
-                        }
-                    />
-                ) : null}
-                {publishing ? (
-                    <ApplyModal
-                        projectUuid={projectUuid}
-                        draft={draft}
-                        model={null}
-                        onClose={() => setPublishing(false)}
-                    />
-                ) : null}
-            </DevelopmentBar>
-            {isTrying ? (
-                <TryIt
-                    projectUuid={projectUuid}
-                    models={draft.models
-                        .filter((entry) => getChangeKind(entry) !== 'removed')
-                        .map(({ model }) => model)}
-                    previewProjectUuid={null}
-                    prUrl={null}
-                    onClose={() => setIsTrying(false)}
-                />
-            ) : null}
-        </>
+        <Button
+            size="xs"
+            variant={reviewing ? 'default' : 'filled'}
+            flex="none"
+            onClick={() =>
+                setSearchParams(
+                    reviewing ? {} : { [DRAFT_PARAM]: DRAFT_REVIEW },
+                )
+            }
+        >
+            {reviewing ? 'Close review' : 'Review draft'}
+        </Button>
     );
 };
 
@@ -649,30 +334,23 @@ const DraftNotes: FC<{ draft: SemanticLayerDraft }> = ({ draft }) => {
 
 type DraftProps = { projectUuid: string; draft: SemanticLayerDraft };
 
-type DraftReviewProps = DraftProps & {
-    /** Hands a request to the agent beside the review. */
-    onAskAgent: (prompt: string) => void;
-};
+export const DraftReviewHeading: FC<DraftProps> = ({ projectUuid, draft }) => (
+    <Group className={classes.heading} gap="xs" wrap="nowrap">
+        <Badge flex="none">Draft</Badge>
+        <Text fz="sm" fw={500} truncate flex={1}>
+            {draft.models.length > 0
+                ? summarizeDraftModels(draft)
+                : 'Already live, nothing to apply'}
+        </Text>
+        <DraftActions projectUuid={projectUuid} draft={draft} model={null} />
+    </Group>
+);
 
-export const DraftReview: FC<DraftReviewProps> = ({
-    projectUuid,
-    draft,
-    onAskAgent,
-}) => {
-    const publishesHere = usePublishMode(projectUuid) === 'live';
-    const impact = useSemanticLayerDraftImpact(projectUuid, null);
-    // A check that is running or found something is worth reading; one not yet run is asked for from the menu.
-    const showsImpact =
-        impact.data?.status === 'checking' ||
-        (impact.data?.status === 'done' && impact.data.breaks.length > 0);
+export const DraftReview: FC<DraftProps> = ({ projectUuid, draft }) => {
     // Applying or discarding the last change leaves nothing to review.
     if (draft.changes.length === 0) {
         return <Navigate to={{ search: '' }} replace />;
     }
-    // A model with a choice still to make comes first: nothing publishes until it is made.
-    const models = sortBy(draft.models, ({ reconciliation }) =>
-        reconciliation?.state === 'conflict' ? 0 : 1,
-    );
     return (
         <Stack gap="md" className={classes.review}>
             <MessageList
@@ -682,15 +360,13 @@ export const DraftReview: FC<DraftReviewProps> = ({
                     ({ model, message }) => `${model}: ${message}`,
                 )}
             />
-            {showsImpact ? (
-                <DraftImpact projectUuid={projectUuid} model={null} />
-            ) : null}
+            <DraftImpact projectUuid={projectUuid} model={null} />
             <DraftNotes draft={draft} />
             <WorkerPoolContextProvider
                 poolOptions={PIERRE_POOL_OPTIONS}
                 highlighterOptions={PIERRE_HIGHLIGHTER_OPTIONS}
             >
-                {models.map((modelChange) => {
+                {draft.models.map((modelChange) => {
                     const { title, subtitle } = describeModelChange(
                         modelChange.model,
                         modelChange,
@@ -714,12 +390,7 @@ export const DraftReview: FC<DraftReviewProps> = ({
                                     <MantineIcon icon={IconTable} size={14} />
                                 </ThemeIcon>
                                 <Box miw={0} flex={1}>
-                                    <Text
-                                        component="h3"
-                                        fz="sm"
-                                        fw={500}
-                                        truncate
-                                    >
+                                    <Text fz="sm" fw={500} truncate>
                                         {title}
                                     </Text>
                                     <Text fz="xs" c="dimmed" truncate>
@@ -729,17 +400,7 @@ export const DraftReview: FC<DraftReviewProps> = ({
                                             ]}
                                     </Text>
                                 </Box>
-                                {modelChange.reconciliation?.state ===
-                                'conflict' ? (
-                                    <Badge color="yellow" flex="none">
-                                        {count(
-                                            modelChange.reconciliation.conflicts
-                                                .length,
-                                            'conflict',
-                                        )}
-                                    </Badge>
-                                ) : null}
-                                {draft.models.length > 1 && publishesHere ? (
+                                {draft.models.length > 1 ? (
                                     <DraftActions
                                         projectUuid={projectUuid}
                                         draft={draft}
@@ -747,39 +408,15 @@ export const DraftReview: FC<DraftReviewProps> = ({
                                     />
                                 ) : null}
                             </Group>
-                            <ModelNotices
-                                projectUuid={projectUuid}
-                                model={modelChange}
-                            />
-                            {/* Until the choice is made the diff would only repeat both versions. */}
-                            {modelChange.reconciliation?.state ===
-                            'conflict' ? (
-                                <Text fz="xs" c="dimmed" p="sm">
-                                    The code shows once you choose which version
-                                    to keep.
-                                </Text>
-                            ) : (
-                                <ChangeDiff
-                                    modelName={modelChange.model}
-                                    change={modelChange}
-                                    variant="full"
-                                />
-                            )}
-                            <MetricComparison
-                                projectUuid={projectUuid}
-                                draft={draft}
-                                model={modelChange}
+                            <ChangeDiff
+                                modelName={modelChange.model}
+                                change={modelChange}
+                                variant="full"
                             />
                         </Paper>
                     );
                 })}
             </WorkerPoolContextProvider>
-            <DraftUsage projectUuid={projectUuid} />
-            <ChangeQueue
-                projectUuid={projectUuid}
-                draft={draft}
-                onAskAgent={onAskAgent}
-            />
         </Stack>
     );
 };

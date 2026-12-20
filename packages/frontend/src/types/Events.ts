@@ -69,7 +69,6 @@ export enum PageName {
     FUNNEL_BUILDER = 'funnel_builder',
     SEMANTIC_STUDIO = 'semantic_studio',
     ROADMAP = 'roadmap',
-    BILLING = 'billing',
     LEARN = 'learn',
     LEARN_WORKSPACE = 'learn_workspace',
 }
@@ -223,7 +222,6 @@ export enum EventName {
     AI_AGENT_SUGGESTIONS_DISPLAYED = 'ai_agent.suggestions_displayed',
     AI_AGENT_SUGGESTION_IMPRESSION = 'ai_agent.suggestion_impression',
     AI_AGENT_SUGGESTION_CLICK = 'ai_agent.suggestion_click',
-    AI_AGENT_QUESTION_ANSWERED = 'ai_agent.question_answered',
     AI_DEEP_RESEARCH_REPORT_ENGAGED = 'ai_deep_research.report_engaged',
     AI_AGENT_BATTLE_STARTED = 'ai_agent_battle.started',
     AI_AGENT_RESPONSE_FEEDBACK_CLICKED = 'ai_agent_response.feedback_clicked',
@@ -262,7 +260,6 @@ export enum EventName {
     HOMEPAGE_RECOMMENDED_ACTION_RESTORED = 'homepage_recommended_action.restored',
     HOMEPAGE_STARS_MEDIA_CARD_CLICKED = 'homepage_stars_media_card.clicked',
     AGENT_SETUP_PROMPT_COPIED = 'agent_setup_prompt.copied',
-    MOBILE_PITCH_DISMISSED = 'mobile_pitch.dismissed',
     ONBOARDING_DONE_ACTION_CLICKED = 'onboarding_done.action_clicked',
     CREATE_PROJECT_COLUMNS_DEFINED_BUTTON_CLICKED = 'create_project_columns_defined_button.click',
 

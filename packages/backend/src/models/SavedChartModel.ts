@@ -28,7 +28,6 @@ import {
     getChartKind,
     getChartType,
     getItemId,
-    getStoredMergeQueryExploreNames,
     isCustomBinDimension,
     isCustomSqlDimension,
     isFormulaTableCalculation,
@@ -934,9 +933,9 @@ export class SavedChartModel {
     }
 
     /**
-     * A query over one persisted-SQL child table at each chart's current version,
-     * joined to the owning space directly or through its dashboard. Callers add
-     * the table-specific `whereIn` + `distinct`.
+     * A query over one persisted-SQL child table, joined to the owning space
+     * directly or through its dashboard. Callers add the table-specific
+     * `whereIn` + `distinct`.
      */
     private provenanceBaseQuery(
         childTable: string,
@@ -976,17 +975,12 @@ export class SavedChartModel {
             .where(`${SavedChartsTableName}.project_uuid`, projectUuid)
             .where(`${SavedChartVersionsTableName}.explore_name`, exploreName)
             .whereNull(`${SavedChartsTableName}.deleted_at`)
-            .whereNull(`${SpaceTableName}.deleted_at`)
-            .whereRaw(
-                `${SavedChartVersionsTableName}.saved_queries_version_id = ${latestSavedChartVersionColumnSql(
-                    'saved_queries_version_id',
-                )}`,
-            );
+            .whereNull(`${SpaceTableName}.deleted_at`);
     }
 
     /**
-     * Finds the spaces of saved charts whose current version persists the given
-     * custom SQL, scoped to a project + explore. Used to authorize re-running unmodified
+     * Finds the spaces of saved charts that already persist the given custom SQL,
+     * scoped to a project + explore. Used to authorize re-running unmodified
      * saved-chart SQL from the ad-hoc query path without granting SQL-authoring
      * scopes. Callers must still check that the returned spaces are viewable.
      *
@@ -1310,10 +1304,6 @@ export class SavedChartModel {
                 targetTimestamp,
             )
             .orderBy(`${SavedChartVersionsTableName}.created_at`, 'desc')
-            .orderBy(
-                `${SavedChartVersionsTableName}.saved_queries_version_id`,
-                'desc',
-            )
             .first();
         return row ? SavedChartModel.convertVersionSummary(row) : undefined;
     }
@@ -1742,56 +1732,7 @@ export class SavedChartModel {
         );
     }
 
-    /** Non-deleted saved charts on any of these explores, each counted once. */
-    async getChartCountForExplores(
-        projectUuid: string,
-        exploreNames: string[],
-    ): Promise<number> {
-        if (exploreNames.length === 0) {
-            return 0;
-        }
-        const [{ count }] = await this.database
-            .countDistinct<{ count: string }[]>({
-                count: 'latest_versions.saved_query_id',
-            })
-            .from(this.getLatestChartVersions(projectUuid))
-            .innerJoin(
-                SavedChartVersionsTableName,
-                `${SavedChartVersionsTableName}.saved_queries_version_id`,
-                'latest_versions.max',
-            )
-            .whereIn(
-                `${SavedChartVersionsTableName}.explore_name`,
-                exploreNames,
-            );
-        return Number(count);
-    }
-
     async getChartCountPerField(projectUuid: string, fieldIds: string[]) {
-        const results = await this.database
-            .select({
-                fieldId: `${SavedChartVersionFieldsTableName}.name`,
-            })
-            .count<{ fieldId: string; count: BigInt }[]>(
-                `latest_versions.saved_query_id`,
-            )
-            .from(SavedChartVersionFieldsTableName)
-            .innerJoin(
-                this.getLatestChartVersions(projectUuid),
-                `${SavedChartVersionFieldsTableName}.saved_queries_version_id`,
-                'latest_versions.max',
-            )
-            .whereIn(`${SavedChartVersionFieldsTableName}.name`, fieldIds)
-            .groupBy(`${SavedChartVersionFieldsTableName}.name`);
-
-        return results.map(({ fieldId, count }) => ({
-            fieldId,
-            count: Number(count), // Count returns by default as BigInt, so we need to cast to number
-        }));
-    }
-
-    /** The latest version of each non-deleted chart in the project. */
-    private getLatestChartVersions(projectUuid: string) {
         const relevantCharts = this.database
             .select(`${SavedChartsTableName}.saved_query_id`)
             .distinct()
@@ -1809,13 +1750,35 @@ export class SavedChartModel {
             .where(`${SavedChartsTableName}.project_uuid`, projectUuid)
             .whereNull(`${SavedChartsTableName}.deleted_at`);
 
-        return this.database
+        // Get latest versions for these charts
+        const latestVersions = this.database
             .select('saved_query_id')
             .max('saved_queries_version_id')
             .from(SavedChartVersionsTableName)
             .whereIn('saved_query_id', relevantCharts)
             .groupBy('saved_query_id')
             .as('latest_versions');
+
+        const results = await this.database
+            .select({
+                fieldId: `${SavedChartVersionFieldsTableName}.name`,
+            })
+            .count<{ fieldId: string; count: BigInt }[]>(
+                `latest_versions.saved_query_id`,
+            )
+            .from(SavedChartVersionFieldsTableName)
+            .innerJoin(
+                latestVersions,
+                `${SavedChartVersionFieldsTableName}.saved_queries_version_id`,
+                'latest_versions.max',
+            )
+            .whereIn(`${SavedChartVersionFieldsTableName}.name`, fieldIds)
+            .groupBy(`${SavedChartVersionFieldsTableName}.name`);
+
+        return results.map(({ fieldId, count }) => ({
+            fieldId,
+            count: Number(count), // Count returns by default as BigInt, so we need to cast to number
+        }));
     }
 
     /**
@@ -3413,21 +3376,9 @@ export class SavedChartModel {
             'uuid' | 'name' | 'tableName' | 'dashboardUuid'
         > &
             Pick<Project, 'projectUuid'> &
-            Pick<Organization, 'organizationUuid'> & {
-                /** Every explore the chart queries: its own, then a merge's other queries'. */
-                exploreNames: string[];
-            })[]
+            Pick<Organization, 'organizationUuid'>)[]
     > {
-        const charts: (Pick<
-            SavedChartDAO,
-            'uuid' | 'name' | 'tableName' | 'dashboardUuid'
-        > & {
-            spaceUuid: Space['uuid'];
-            projectUuid: Project['projectUuid'];
-            organizationUuid: Organization['organizationUuid'];
-            mergeSchemaVersion: number | null;
-            merge: unknown;
-        })[] = await this.database(SavedChartsTableName)
+        const charts = await this.database(SavedChartsTableName)
             .whereIn(
                 `${SavedChartsTableName}.saved_query_uuid`,
                 savedChartUuids,
@@ -3440,9 +3391,6 @@ export class SavedChartModel {
                 tableName: `${SavedChartVersionsTableName}.explore_name`,
                 projectUuid: `${SavedChartsTableName}.project_uuid`,
                 organizationUuid: 'organizations.organization_uuid',
-                mergeSchemaVersion:
-                    'saved_queries_version_merges.schema_version',
-                merge: 'saved_queries_version_merges.merge',
             })
             .leftJoin(
                 DashboardsTableName,
@@ -3462,7 +3410,7 @@ export class SavedChartModel {
             })
             .joinRaw(
                 `inner join lateral (
-                    select sqv.explore_name, sqv.saved_queries_version_id
+                    select sqv.explore_name
                     from ?? as sqv
                     where sqv.saved_query_id = ??.saved_query_id
                     order by sqv.saved_queries_version_id desc
@@ -3473,11 +3421,6 @@ export class SavedChartModel {
                     SavedChartsTableName,
                     SavedChartVersionsTableName,
                 ],
-            )
-            .leftJoin(
-                'saved_queries_version_merges',
-                'saved_queries_version_merges.saved_queries_version_id',
-                `${SavedChartVersionsTableName}.saved_queries_version_id`,
             )
             .leftJoin(
                 'projects',
@@ -3495,20 +3438,7 @@ export class SavedChartModel {
         if (charts.length === 0) {
             throw new NotFoundError('Saved queries not found');
         }
-        return charts.map(({ mergeSchemaVersion, merge, ...chart }) => ({
-            ...chart,
-            exploreNames: [
-                ...new Set([
-                    chart.tableName,
-                    ...(mergeSchemaVersion === null
-                        ? []
-                        : getStoredMergeQueryExploreNames({
-                              schemaVersion: mergeSchemaVersion,
-                              value: merge,
-                          })),
-                ]),
-            ],
-        }));
+        return charts;
     }
 
     async findInfoForDbtExposures(
@@ -3831,32 +3761,35 @@ export class SavedChartModel {
         }
     }
 
-    async getCurrentVersionUuids(
-        savedChartUuids: UUID[],
-        db: Knex = this.database,
-    ): Promise<Map<UUID, UUID>> {
-        const rows = await db(SavedChartsTableName)
-            .select<{ saved_query_uuid: UUID; version_uuid: UUID }[]>(
-                'saved_query_uuid',
-                db.raw(
-                    `${latestSavedChartVersionColumnSql('saved_queries_version_uuid')} as version_uuid`,
-                ),
-            )
-            .whereIn('saved_query_uuid', savedChartUuids);
-        return new Map(rows.map((r) => [r.saved_query_uuid, r.version_uuid]));
-    }
-
-    /** Like getCurrentVersionUuids, and holds new versions of these charts until the transaction ends. */
-    async lockCurrentVersionUuids(
-        savedChartUuids: UUID[],
-        trx: Knex.Transaction,
-    ): Promise<Map<UUID, UUID>> {
-        await trx(SavedChartsTableName)
-            .select('saved_query_id')
-            .whereIn('saved_query_uuid', savedChartUuids)
-            .orderBy('saved_query_uuid')
-            .forUpdate();
-        // Read after the lock, in a new statement, so it sees versions committed while it waited
-        return this.getCurrentVersionUuids(savedChartUuids, trx);
+    /**
+     * Rollback a chart to the version that was active at the given timestamp.
+     * Returns undefined if no version existed at that time.
+     */
+    async rollbackToVersionAtTimestamp(
+        savedChartUuid: string,
+        targetTimestamp: Date,
+        user: SessionUser,
+        tx?: Knex,
+        agentIdentity: AgentIdentityClaim | null = null,
+    ): Promise<SavedChartDAO | undefined> {
+        const version = await this.getVersionSummaryAtTimestamp(
+            savedChartUuid,
+            targetTimestamp,
+        );
+        if (!version) {
+            return undefined;
+        }
+        const chartVersion = await this.get(
+            savedChartUuid,
+            version.versionUuid,
+        );
+        return this.createVersion(
+            savedChartUuid,
+            chartVersion,
+            user,
+            tx,
+            undefined,
+            agentIdentity,
+        );
     }
 }

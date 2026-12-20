@@ -1,7 +1,6 @@
 {
     "base": "classic",
     "addOns": [
-        "askUser",
         "contentReads",
         "contentTools",
         "customChartTypes",
@@ -17,7 +16,6 @@
         "projectContext",
         "pullRequests",
         "readAttachments",
-        "readPinnedThread",
         "repoDiscovery",
         "scheduling",
         "skills",
@@ -27,7 +25,6 @@
     ],
     "toolNames": [
         "analyzeFieldImpact",
-        "askUser",
         "closePullRequest",
         "createContent",
         "createScheduledDelivery",

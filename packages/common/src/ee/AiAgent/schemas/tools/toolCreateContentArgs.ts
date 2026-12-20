@@ -132,8 +132,6 @@ export type ToolCreateContentArgs = z.infer<typeof toolCreateContentArgsSchema>;
 
 const toolCreateContentMetadataSchema = z.discriminatedUnion('status', [
     z.object({ status: z.literal('error') }),
-    // The user rejected, or never answered, the SQL chart's approval.
-    z.object({ status: z.enum(['rejected', 'timeout']) }),
     z.object({
         status: z.literal('success'),
         slug: z.string(),

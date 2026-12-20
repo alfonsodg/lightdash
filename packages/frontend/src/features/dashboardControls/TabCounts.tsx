@@ -13,8 +13,7 @@ import {
 import { getParameterTabCounts } from './parameterPeers';
 import { getTakeableTabCounts, getTilesOnTab } from './peers';
 import classes from './TabCounts.module.css';
-import { useControlsEditorSelector } from './useControlsEditor';
-import { useDateZoomMapping } from './useDateZoomMapping';
+import { useControlsSidebarSelector } from './useControlsSidebar';
 import { useParameterMapping } from './useParameterMapping';
 import { usePortalTargets } from './usePortalTargets';
 import { useSqlColumnsByTile } from './useSqlColumnsByTile';
@@ -49,10 +48,10 @@ type Props = {
 
 export const TabCounts: FC<Props> = ({ hasTabSlots = false }) => {
     const getUiString = useUiStrings();
-    const editingRule = useControlsEditorSelector((c) => c.editingRule);
-    const isPlaceholder = useControlsEditorSelector((c) => c.isPlaceholder);
-    const isViewer = useControlsEditorSelector((c) => c.isViewer);
-    const isMapping = useControlsEditorSelector((c) => c.isMapping);
+    const editingRule = useControlsSidebarSelector((c) => c.editingRule);
+    const isPlaceholder = useControlsSidebarSelector((c) => c.isPlaceholder);
+    const isViewer = useControlsSidebarSelector((c) => c.isViewer);
+    const isMapping = useControlsSidebarSelector((c) => c.isMapping);
     const rule = editingRule;
     const dashboardTiles = useDashboardSelector(selectDashboardTiles);
     const dashboardTabs = useDashboardSelector(selectDashboardTabs);
@@ -61,12 +60,6 @@ export const TabCounts: FC<Props> = ({ hasTabSlots = false }) => {
     );
     const sqlColumnsByTile = useSqlColumnsByTile(rule);
     const parameterMapping = useParameterMapping();
-    const dateZoomMapping = useDateZoomMapping();
-    // A control's tiles are chosen, by takeable and applied tiles
-    const controlMapping = parameterMapping ?? dateZoomMapping;
-    const controlVerb = parameterMapping !== null ? 'set' : 'zoomed';
-    const mappedTakeable = controlMapping?.takeableTileUuids ?? null;
-    const mappedSet = controlMapping?.appliedTileUuids ?? null;
 
     const tabUuids = useMemo(
         () => dashboardTabs.map((tab) => tab.uuid),
@@ -76,7 +69,7 @@ export const TabCounts: FC<Props> = ({ hasTabSlots = false }) => {
     const isEnabled = dashboardTabs.length > 0 && !isViewer;
     // An embed editor's plain tabs have no slot: the count goes in the tab
     const isInSlot = hasTabSlots && !isViewer;
-    const isFilterOpen = rule !== null || controlMapping !== null;
+    const isFilterOpen = rule !== null || parameterMapping !== null;
     const targets = usePortalTargets(
         tabUuids,
         isInSlot ? getTabSlotSelector : getTabSelector,
@@ -100,9 +93,9 @@ export const TabCounts: FC<Props> = ({ hasTabSlots = false }) => {
     // The whole filter, whichever chip is hovered or selected, over the tiles
     // that can take it: the tabs add up to the mapping row's "of m"
     const counts = useMemo(() => {
-        if (mappedTakeable !== null && mappedSet !== null) {
-            const takeable = new Set(mappedTakeable);
-            const set = new Set(mappedSet);
+        if (parameterMapping !== null) {
+            const takeable = new Set(parameterMapping.takeableTileUuids);
+            const set = new Set(parameterMapping.setTileUuids);
             return getParameterTabCounts({
                 tiles: dashboardTiles ?? [],
                 tabs: dashboardTabs,
@@ -124,8 +117,7 @@ export const TabCounts: FC<Props> = ({ hasTabSlots = false }) => {
         dashboardTabs,
         fieldsByTile,
         sqlColumnsByTile,
-        mappedTakeable,
-        mappedSet,
+        parameterMapping,
     ]);
 
     // Every tile on the tab: no count is wider, so none reflows the tabs
@@ -162,7 +154,7 @@ export const TabCounts: FC<Props> = ({ hasTabSlots = false }) => {
                 if (!element) return null;
                 // Counts show only while tiles are chosen: the slot stays, empty
                 const count =
-                    controlMapping !== null
+                    parameterMapping !== null
                         ? counts[tab.uuid]
                         : rule === null || isPlaceholder || !isMapping
                           ? null
@@ -179,11 +171,11 @@ export const TabCounts: FC<Props> = ({ hasTabSlots = false }) => {
                         label={
                             countValues &&
                             interpolateUiString(
-                                controlMapping !== null
-                                    ? // Editors only map parameters and date zooms
+                                parameterMapping !== null
+                                    ? // Editors only map parameters
                                       countValues.total === 1
-                                        ? `{applied} of {total} tile on this tab is ${controlVerb} by {subject}`
-                                        : `{applied} of {total} tiles on this tab are ${controlVerb} by {subject}`
+                                        ? '{applied} of {total} tile on this tab is set by {subject}'
+                                        : '{applied} of {total} tiles on this tab are set by {subject}'
                                     : getUiString(
                                           countValues.total === 1
                                               ? 'controls.tabCountTooltip.singular'
@@ -191,7 +183,7 @@ export const TabCounts: FC<Props> = ({ hasTabSlots = false }) => {
                                       ),
                                 {
                                     ...countValues,
-                                    subject: controlMapping?.name ?? subject,
+                                    subject: parameterMapping?.name ?? subject,
                                 },
                             )
                         }

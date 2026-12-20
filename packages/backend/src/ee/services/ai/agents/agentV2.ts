@@ -4,12 +4,9 @@ import {
     AiAccessRefusedError,
     AnyType,
     assertUnreachable,
-    DBT_SAVE_CARD_REPLY,
-    describeSemanticLayerProposals,
     Explore,
     getErrorMessage,
     isSqlApprovalToolCall,
-    toolProposeSemanticLayerChangeOutputSchema,
     type AiDeepResearchBudget,
     type AiDeepResearchExecutionContextSnapshot,
     type CustomChartTypeLibrary,
@@ -85,11 +82,7 @@ import {
     getSystemPromptV2,
     type CapabilitySectionArgs,
 } from '../prompts/systemV2';
-import {
-    DOCUMENT_OFFER_LINE,
-    includesDocumentOffer,
-    MIN_CHARTS_FOR_DOCUMENT_OFFER,
-} from '../prompts/systemV2ContentTools';
+import { DOCUMENT_OFFER_LINE } from '../prompts/systemV2ContentTools';
 import {
     accumulatePromptTokenUsage,
     completedPromptTokenUsage,
@@ -97,11 +90,6 @@ import {
 } from '../promptTokenUsage';
 import type { AiAgentSkillReference } from '../skills/types';
 import { getAnalyzeFieldImpact } from '../tools/analyzeFieldImpact';
-import {
-    getAskUser,
-    getAskUserResponse,
-    withAskUserQuestions,
-} from '../tools/askUser';
 import { getClosePullRequest } from '../tools/closePullRequest';
 import { getCreateContent } from '../tools/createContent';
 import { getCreateScheduledDelivery } from '../tools/createScheduledDelivery';
@@ -159,7 +147,6 @@ import { getRunSql } from '../tools/runSql';
 import { getSearchFieldValues } from '../tools/searchFieldValues';
 import { getSearchSemanticLayer } from '../tools/searchSemanticLayer';
 import {
-    getListChanges,
     getProposeSemanticLayerChange,
     getReadSemanticModel,
 } from '../tools/semanticStudioTools';
@@ -196,7 +183,6 @@ import { getAiAccessRefusalFromToolFinish } from '../utils/slackAiAccessRefusals
 import type { SlackTableQueryResults } from '../utils/slackTableBlocks';
 import { toolErrorOutput } from '../utils/toolErrorHandler';
 import {
-    getUnapprovedToolResultStatus,
     isErrorToolResult,
     isPendingToolResult,
     summarizeToolCall,
@@ -569,14 +555,14 @@ const isDocumentInput = (input: unknown): boolean =>
     'type' in input &&
     input.type === 'document';
 
-/** Earlier replies made enough charts for an analysis, and no Document was offered or saved yet. The latest reply can add the last chart. */
+/** An earlier reply made a chart, and no Document was offered or saved yet. */
 export const shouldOfferDocument = (
     messageHistory: ModelMessage[],
 ): boolean => {
     const latestUserIndex = messageHistory.findLastIndex(
         (message) => message.role === 'user',
     );
-    let chartCount = 0;
+    let hasChart = false;
     for (const message of messageHistory.slice(0, latestUserIndex)) {
         if (message.role === 'assistant') {
             const parts =
@@ -584,7 +570,10 @@ export const shouldOfferDocument = (
                     ? [{ type: 'text' as const, text: message.content }]
                     : message.content;
             for (const part of parts) {
-                if (part.type === 'text' && includesDocumentOffer(part.text)) {
+                if (
+                    part.type === 'text' &&
+                    part.text.includes(DOCUMENT_OFFER_LINE)
+                ) {
                     return false;
                 }
                 if (part.type === 'tool-call') {
@@ -595,13 +584,13 @@ export const shouldOfferDocument = (
                         return false;
                     }
                     if (part.toolName === 'generateVisualization') {
-                        chartCount += 1;
+                        hasChart = true;
                     }
                 }
             }
         }
     }
-    return chartCount >= MIN_CHARTS_FOR_DOCUMENT_OFFER - 1;
+    return hasChart;
 };
 
 const previousReplyOfferedDocument = (
@@ -622,7 +611,7 @@ const previousReplyOfferedDocument = (
                               part.type === 'text' ? part.text : '',
                           )
                           .join('');
-            if (includesDocumentOffer(text)) return true;
+            if (text.includes(DOCUMENT_OFFER_LINE)) return true;
         }
     }
     return false;
@@ -656,7 +645,7 @@ export const getDocumentNudgeOutcome = (
     return {
         documentNudgesEnabled,
         documentOfferShown:
-            documentNudgesEnabled && includesDocumentOffer(response),
+            documentNudgesEnabled && response.includes(DOCUMENT_OFFER_LINE),
         documentOfferAccepted:
             documentNudgesEnabled &&
             previousReplyOfferedDocument(args.messageHistory) &&
@@ -673,7 +662,7 @@ const withDocumentOfferHint = (
     );
     const lastUser = messageHistory[lastUserIndex];
     if (lastUser?.role !== 'user') return messageHistory;
-    const hint = `\n\n(If your reply concludes a finding from the analysis so far, end it with this line on its own: "${DOCUMENT_OFFER_LINE}" Skip it if this reply only answers a quick follow-up or saves a Document.)`;
+    const hint = `\n\n(If your reply creates a chart or concludes a finding that took several steps, end it with this line on its own: "${DOCUMENT_OFFER_LINE}" Skip it if this reply saves a Document.)`;
     const updatedContent =
         typeof lastUser.content === 'string'
             ? `${lastUser.content}${hint}`
@@ -1269,14 +1258,7 @@ export const getDataAnswerFastResponse = (
     steps: ReadonlyArray<FastChartStep>,
 ): string | null => {
     const results = steps.flatMap((step) => step.toolResults);
-    if (
-        results.some(
-            (result) =>
-                isErrorToolResult(result.output) ||
-                getUnapprovedToolResultStatus(result.output) !== null,
-        )
-    )
-        return null;
+    if (results.some((result) => isErrorToolResult(result.output))) return null;
 
     const queryResults = results.filter(
         (result) => result.toolName === 'runQuery',
@@ -1344,83 +1326,12 @@ export const getDocumentWriteFastResponse = (
     return `Saved [${name || 'the document'}](${toAbsoluteHref(siteUrl, metadata.href)}).`;
 };
 
-/** A Studio turn that ends on its card with nothing written keeps one line saying what changed, so the reply is never blank. */
-export const withStudioCardReply = (
-    reply: string,
-    steps: ReadonlyArray<FastChartStep>,
-): string => {
-    if (reply.trim()) return reply;
-    const proposals = steps
-        .flatMap((step) => step.toolResults)
-        .flatMap(({ toolName, output }) => {
-            if (toolName !== 'proposeSemanticLayerChange') return [];
-            const parsed =
-                toolProposeSemanticLayerChangeOutputSchema.safeParse(output);
-            return parsed.success &&
-                parsed.data.metadata.status === 'success' &&
-                parsed.data.metadata.draftChangeUuid !== null
-                ? [parsed.data.metadata]
-                : [];
-        });
-    return proposals.length > 0
-        ? describeSemanticLayerProposals(proposals)
-        : reply;
-};
-
-/** A Studio turn ends on its card: once a change joined the draft cleanly, or a save started, there is nothing left to say. */
-export const getStudioCardResponse = (
-    steps: ReadonlyArray<FastChartStep>,
-): string | null => {
-    const last = steps.at(-1);
-    if (!last) return null;
-    const proposals = last.toolResults.flatMap(({ toolName, output }) => {
-        if (toolName !== 'proposeSemanticLayerChange') return [];
-        const parsed =
-            toolProposeSemanticLayerChangeOutputSchema.safeParse(output);
-        return parsed.success && parsed.data.metadata.status === 'success'
-            ? [parsed.data.metadata]
-            : [];
-    });
-    if (proposals.length > 0) {
-        // A failed model or advice means the agent still has work to do this turn.
-        const isClean = proposals.every(
-            ({ draftChangeUuid, models, needsFollowUp }) =>
-                draftChangeUuid !== null &&
-                !needsFollowUp &&
-                models.every(({ status }) => status !== 'failed'),
-        );
-        return isClean ? describeSemanticLayerProposals(proposals) : null;
-    }
-    // Only Studio's save takes a script; the main chat's keeps its own reply.
-    const studioSaves = new Set(
-        last.toolCalls
-            .filter(
-                ({ toolName, input }) =>
-                    toolName === 'editDbtProject' &&
-                    !!input &&
-                    typeof input === 'object' &&
-                    'script' in input,
-            )
-            .map(({ toolCallId }) => toolCallId),
-    );
-    const isSaving = last.toolResults.some(
-        ({ toolCallId, output }) =>
-            studioSaves.has(toolCallId) && !isErrorToolResult(output),
-    );
-    return isSaving ? DBT_SAVE_CARD_REPLY : null;
-};
-
 const getTurnFastResponse = (
     enableDataAnswerFastResponse: boolean,
     turnIntent: TurnIntent | null | undefined,
     steps: ReadonlyArray<FastChartStep>,
     siteUrl: string,
 ) => {
-    // Asking ends the turn on any intent; the questions are its reply.
-    const askUserResponse = getAskUserResponse(steps);
-    if (askUserResponse !== null) return askUserResponse;
-    const studioCardResponse = getStudioCardResponse(steps);
-    if (studioCardResponse !== null) return studioCardResponse;
     if (enableDataAnswerFastResponse && turnIntent === 'data_answer')
         return getDataAnswerFastResponse(steps);
     if (turnIntent === 'chart_from_previous')
@@ -2075,7 +1986,6 @@ export const getAgentTools = (
             getResolveUrl({ resolveUrl: dependencies.resolveUrl }),
         updateUserName: () =>
             getUpdateUserName({ updateUserName: dependencies.updateUserName }),
-        askUser: () => getAskUser(),
         readContent: () =>
             getReadContent({
                 readContent: dependencies.readContent,
@@ -2249,10 +2159,7 @@ export const getAgentTools = (
                 listDataAppConnections: dependencies.listDataAppConnections,
             }),
         editDbtProject: () =>
-            getEditDbtProject({
-                editDbtProject: dependencies.editDbtProject,
-                acceptsScript: args.semanticStudioCodeMode,
-            }),
+            getEditDbtProject({ editDbtProject: dependencies.editDbtProject }),
         editProjectContext: () =>
             getEditProjectContext({
                 editProjectContext: dependencies.editProjectContext,
@@ -2262,7 +2169,6 @@ export const getAgentTools = (
                 proposeSemanticLayerChange:
                     dependencies.proposeSemanticLayerChange,
             }),
-        listChanges: () => getListChanges(dependencies.listChanges),
         readSemanticModel: () =>
             getReadSemanticModel({
                 readSemanticModel: dependencies.readSemanticModel,
@@ -2273,11 +2179,7 @@ export const getAgentTools = (
                 updateProgress: dependencies.updateProgress,
             }),
         exploreRepo: () =>
-            getExploreRepo({
-                exploreRepo: dependencies.exploreRepo,
-                decisions: args.decisions,
-                question: getAgentQuestion(args),
-            }),
+            getExploreRepo({ exploreRepo: dependencies.exploreRepo }),
         readAttachments: () =>
             getReadAttachments({
                 readAttachments: dependencies.readAttachments,
@@ -2678,7 +2580,6 @@ const getCapabilitySectionArgs = (
     availableSkills: getAvailableSkills(args, loadout),
     // The content tools also load for Documents alone; chart guidance needs chart saves.
     canSaveCharts: args.enableContentTools,
-    customSqlPermissions: args.customSqlPermissions,
     enableDocumentNudges: areDocumentNudgesEnabled(args),
     // Custom charts reach Documents through findCustomChartTypes and
     // exportChartAsCode, so the guidance needs both tools.
@@ -2796,7 +2697,6 @@ export const getAgentMessages = (
         canRunSql: args.canRunSql,
         repoFsRoot: args.repoFsRoot,
         repoFsSupportsCodeSearch: args.repoFsSupportsCodeSearch,
-        semanticStudioCodeMode: args.semanticStudioCodeMode,
         slackLinksOnly: args.slackLinksOnly,
         enableComposerPythonNodes: args.enableComposerQueries,
         liveSources: args.liveSources,
@@ -3456,17 +3356,14 @@ const runGenerateAgentResponse = async ({
             },
             ...telemetry,
         });
-        const responseText = withAskUserQuestions(
-            result.text.trim()
-                ? result.text
-                : (getTurnFastResponse(
-                      args.enableDataAnswerFastResponse,
-                      preparedContext?.turnIntent,
-                      result.steps,
-                      args.siteUrl,
-                  ) ?? result.text),
-            result.steps,
-        );
+        const responseText = result.text.trim()
+            ? result.text
+            : (getTurnFastResponse(
+                  args.enableDataAnswerFastResponse,
+                  preparedContext?.turnIntent,
+                  result.steps,
+                  args.siteUrl,
+              ) ?? result.text);
 
         logger(
             'Generate Agent Response',
@@ -4029,21 +3926,16 @@ const runStreamAgentResponse = async ({
                 const modelResponse = steps
                     .map((step) => step.text ?? '')
                     .join('\n');
-                const responseText = withAskUserQuestions(
-                    modelResponse.trim()
-                        ? modelResponse
-                        : (getTurnFastResponse(
-                              args.enableDataAnswerFastResponse,
-                              preparedContext?.turnIntent,
-                              steps,
-                              args.siteUrl,
-                          ) ?? modelResponse),
-                    steps,
-                );
-                const completeResponse = withStudioCardReply(
-                    agentContext.responseBlocks.render(responseText),
-                    steps,
-                );
+                const responseText = modelResponse.trim()
+                    ? modelResponse
+                    : (getTurnFastResponse(
+                          args.enableDataAnswerFastResponse,
+                          preparedContext?.turnIntent,
+                          steps,
+                          args.siteUrl,
+                      ) ?? modelResponse);
+                const completeResponse =
+                    agentContext.responseBlocks.render(responseText);
 
                 const stepCapReached = steps.length >= args.execution.maxSteps;
 

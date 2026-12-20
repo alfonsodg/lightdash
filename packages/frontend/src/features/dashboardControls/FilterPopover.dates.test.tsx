@@ -26,9 +26,9 @@ import {
     selectHaveFiltersChanged,
     type DashboardStore,
 } from '../dashboard/store';
-import { ControlsEditorProvider } from './ControlsEditorProvider';
+import { ControlsSidebarProvider } from './ControlsSidebarProvider';
 import { EditorPopover } from './FilterEditor';
-import { useControlsEditorSelector } from './useControlsEditor';
+import { useControlsSidebarSelector } from './useControlsSidebar';
 
 // A day picked in a date calendar must leave the flag-on editor open with
 // the value set: the real popover, provider and value inputs, with Mantine's
@@ -135,8 +135,8 @@ const setters = (store: DashboardStore) => ({
 
 // The bar's pill: it opens the editor, which anchors on it
 const Pill: FC = () => {
-    const open = useControlsEditorSelector((c) => c.open);
-    const isOpen = useControlsEditorSelector((c) => c.isEditorOpen);
+    const open = useControlsSidebarSelector((c) => c.open);
+    const isOpen = useControlsSidebarSelector((c) => c.isSidebarOpen);
     return (
         <EditorPopover isOpen={isOpen}>
             <button
@@ -154,7 +154,7 @@ const Pill: FC = () => {
 const Draft: FC<{ onRule: (rule: DashboardFilterRule | null) => void }> = ({
     onRule,
 }) => {
-    onRule(useControlsEditorSelector((c) => c.editingRule));
+    onRule(useControlsSidebarSelector((c) => c.editingRule));
     return null;
 };
 
@@ -171,7 +171,6 @@ const renderEditor = (savedRule: DashboardFilterRule) => {
     );
     mockDashboardContext.current = {
         ...setters(store),
-        setDateZoomGranularity: vi.fn(),
         dashboard: {
             uuid: 'dash-1',
             tiles: [{ uuid: 't1' }],
@@ -190,7 +189,7 @@ const renderEditor = (savedRule: DashboardFilterRule) => {
     };
     const draft: { current: DashboardFilterRule | null } = { current: null };
     const Harness: FC = () => (
-        <ControlsEditorProvider>
+        <ControlsSidebarProvider>
             <Pill />
             <Draft
                 onRule={(next) => {
@@ -198,7 +197,7 @@ const renderEditor = (savedRule: DashboardFilterRule) => {
                 }}
             />
             <button type="button">Outside</button>
-        </ControlsEditorProvider>
+        </ControlsSidebarProvider>
     );
     renderWithProviders(
         // Mantine's test env renders dropdowns in place; the case under test

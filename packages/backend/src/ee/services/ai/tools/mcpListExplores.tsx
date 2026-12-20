@@ -2,7 +2,7 @@ import {
     ApiSourceExplore,
     Explore,
     listExploresToolDefinition,
-    LIVE_INTEGRATION_CATALOG,
+    LIVE_SOURCE_INTEGRATION_PROFILES,
     mcpToolListExploresOutputSchema,
 } from '@lightdash/common';
 import { tool } from 'ai';
@@ -23,7 +23,9 @@ const toolDefinition = listExploresToolDefinition.for('mcp');
  */
 const renderLiveDataSource = (apiSource: ApiSourceExplore) => (
     <liveDataSource
-        integration={LIVE_INTEGRATION_CATALOG[apiSource.integration].agentLabel}
+        integration={
+            LIVE_SOURCE_INTEGRATION_PROFILES[apiSource.integration].agentLabel
+        }
         maxDimensions={apiSource.maxDimensions ?? undefined}
         maxMetrics={apiSource.maxMetrics ?? undefined}
         orFilters={apiSource.filterGroups.or}
@@ -79,10 +81,6 @@ const renderExplore = (explore: Explore) => {
             type={explore.apiSource ? 'liveDataSource' : undefined}
         >
             {explore.apiSource && renderLiveDataSource(explore.apiSource)}
-            {explore.apiSource &&
-                [explore.aiHint ?? []]
-                    .flat()
-                    .map((hint) => <aiHint>{hint}</aiHint>)}
             {explore.tags && explore.tags.length > 0 && (
                 <tags>
                     {explore.tags.map((tag) => (

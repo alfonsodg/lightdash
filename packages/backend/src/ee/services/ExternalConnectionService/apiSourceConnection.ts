@@ -3,11 +3,7 @@ import {
     type ExternalConnectionApiSource,
     type ExternalConnectionAuthType,
 } from '@lightdash/common';
-import {
-    getLiveAccessRules,
-    validateLiveConnection,
-} from '../../../services/QuerySourceService/live/integration';
-import { getLiveIntegration } from '../../../services/QuerySourceService/live/registry';
+import { getApiSourceIntegration } from '../../../services/QuerySourceService/api/apiSourceIntegrations';
 
 /**
  * Api source connections reach only their integration's query and metadata
@@ -22,10 +18,9 @@ export const withApiSourceAccessRules = <
     config.apiSource
         ? {
               ...config,
-              ...getLiveAccessRules(
-                  getLiveIntegration(config.apiSource.connector),
-                  config.apiSource,
-              ),
+              ...getApiSourceIntegration(
+                  config.apiSource.connector,
+              ).getAccessRules(config.apiSource),
           }
         : config;
 
@@ -48,7 +43,7 @@ export const validateApiSourceConnection = ({
         }
         return;
     }
-    validateLiveConnection(getLiveIntegration(apiSource.connector), {
+    getApiSourceIntegration(apiSource.connector).validateConnection({
         apiSource,
         type,
         origin,

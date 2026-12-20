@@ -1,6 +1,6 @@
 import { type DimensionType } from '@lightdash/common';
 import {
-    IconNumber123,
+    Icon123,
     IconAbc,
     IconCalendar,
     IconClockHour4,
@@ -19,7 +19,7 @@ export const TableFieldIcon: FC<{
             case 'citation':
                 return IconAbc;
             case 'numerical':
-                return IconNumber123;
+                return Icon123;
             case 'calendar':
                 return IconCalendar;
             case 'time':

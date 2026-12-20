@@ -701,7 +701,8 @@ export const buildAiTokenDashboard = (): AnalyticsContentBundle => {
         slug: dashboardSlug,
         spaceSlug,
         name: 'AI usage · Tokens & billing coverage',
-        description: 'AI token consumption and reporting coverage.',
+        description:
+            'Daily token usage by feature, channel, user, project and agent, plus all-usage composition and reporting coverage. Duplicate this dashboard to keep a customized copy separate from future Sync content updates.',
         config: { isDateZoomDisabled: true, isAddFilterDisabled: false },
         tabs: [],
         tiles: [],

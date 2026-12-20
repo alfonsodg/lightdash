@@ -1,14 +1,10 @@
 import {
     DashboardTileTypes,
-    isComposerChartTileRequest,
     isDashboardChartTileType,
-    isDashboardComposerChartTile,
     isDashboardSqlChartTile,
-    type ComposerChartTileRequest,
-    type DashboardTile,
     type DashboardTileParameterReferencesTile,
     type DateZoomConfig,
-    type DashboardAvailableFiltersTile,
+    type SavedChartsInfoForDashboardAvailableFilters,
 } from '@lightdash/common';
 import { createSelector } from '@reduxjs/toolkit';
 import { isEqual } from 'es-toolkit/compat';
@@ -33,12 +29,6 @@ export const selectCanTidyTiles = (state: DashboardStoreState) =>
     canTidyTiles(state.edit);
 export const selectCanvasZoom = (state: DashboardStoreState) =>
     state.edit.canvasZoom;
-export const selectCanvasBackground = (state: DashboardStoreState) =>
-    state.edit.canvasBackground;
-export const selectIsTileSelected = (
-    state: DashboardStoreState,
-    tileUuid: string,
-) => state.edit.selectedTileUuid === tileUuid;
 export const selectDashboardTabs = (state: DashboardStoreState) =>
     state.edit.tabs;
 export const selectHaveTabsChanged = (state: DashboardStoreState) =>
@@ -69,7 +59,6 @@ export const selectHasControlOrderChanged = (state: DashboardStoreState) =>
 const tileTypesThatSupportFilters = [
     DashboardTileTypes.SQL_CHART,
     DashboardTileTypes.SAVED_CHART,
-    DashboardTileTypes.COMPOSER_CHART,
 ];
 export const selectHasTilesThatSupportFilters = (state: DashboardStoreState) =>
     !!state.edit.tiles?.some(({ type }) =>
@@ -80,27 +69,6 @@ export const selectHasTilesThatSupportFilters = (state: DashboardStoreState) =>
 export const selectTileUuidsKey = (state: DashboardStoreState) =>
     state.edit.tiles?.map((tile) => tile.uuid).join(',');
 
-const selectIsEmbed = (state: DashboardStoreState) => !!state.source.embedToken;
-
-// Embeds never draw a composer chart tile, so callers skip this there
-const composerChartTileRequests = (
-    tile: DashboardTile,
-): ComposerChartTileRequest[] =>
-    isDashboardComposerChartTile(tile) && tile.properties.composerChartUuid
-        ? [
-              {
-                  tileType: DashboardTileTypes.COMPOSER_CHART,
-                  tileUuid: tile.uuid,
-                  composerChartUuid: tile.properties.composerChartUuid,
-              },
-          ]
-        : [];
-
-const composerChartTileRequestKey = ({
-    tileUuid,
-    composerChartUuid,
-}: ComposerChartTileRequest) => `${tileUuid}:composer:${composerChartUuid}`;
-
 /**
  * Changes only when the chart-tile mapping changes, not when tiles are moved
  * or resized, so a drag doesn't re-run the filter chain.
@@ -108,40 +76,37 @@ const composerChartTileRequestKey = ({
 export const selectSavedChartUuidsAndTileUuidsKey = (
     state: DashboardStoreState,
 ) =>
-    selectSavedChartUuidsAndTileUuids(state)
-        ?.map((tile) =>
-            isComposerChartTileRequest(tile)
-                ? composerChartTileRequestKey(tile)
-                : `${tile.tileUuid}:${tile.savedChartUuid}`,
-        )
+    state.edit.tiles
+        ?.filter(isDashboardChartTileType)
+        .map((tile) => `${tile.uuid}:${tile.properties.savedChartUuid ?? ''}`)
         .sort()
         .join(',') ?? '';
 
-/** Chart tiles, and outside embeds composer chart tiles, whose fields the filter pickers offer */
 export const selectSavedChartUuidsAndTileUuids = createSelector(
-    [selectDashboardTiles, selectIsEmbed],
-    (tiles, isEmbed) =>
-        tiles?.flatMap<DashboardAvailableFiltersTile>((tile) => {
-            if (
-                isDashboardChartTileType(tile) &&
-                tile.properties.savedChartUuid
-            )
-                return [
-                    {
-                        tileUuid: tile.uuid,
-                        savedChartUuid: tile.properties.savedChartUuid,
-                    },
-                ];
-            return isEmbed ? [] : composerChartTileRequests(tile);
-        }),
+    [selectDashboardTiles],
+    (tiles) =>
+        tiles
+            ?.filter(isDashboardChartTileType)
+            .reduce<SavedChartsInfoForDashboardAvailableFilters>(
+                (acc, tile) => {
+                    if (tile.properties.savedChartUuid) {
+                        acc.push({
+                            tileUuid: tile.uuid,
+                            savedChartUuid: tile.properties.savedChartUuid,
+                        });
+                    }
+                    return acc;
+                },
+                [],
+            ),
     // Moving or resizing a tile keeps the mapping, and everything derived from it
     { memoizeOptions: { resultEqualityCheck: isEqual } },
 );
 
-/** Every chart and SQL chart tile with its saved query, and outside embeds every composer chart tile, on every tab */
+/** Every chart and SQL chart tile with its saved query, on every tab */
 export const selectTileQuerySources = createSelector(
-    [selectDashboardTiles, selectIsEmbed],
-    (tiles, isEmbed) =>
+    [selectDashboardTiles],
+    (tiles) =>
         tiles?.flatMap<DashboardTileParameterReferencesTile>((tile) => {
             if (
                 isDashboardChartTileType(tile) &&
@@ -162,7 +127,7 @@ export const selectTileQuerySources = createSelector(
                         savedSqlUuid: tile.properties.savedSqlUuid,
                     },
                 ];
-            return isEmbed ? [] : composerChartTileRequests(tile);
+            return [];
         }) ?? [],
 );
 
@@ -171,10 +136,9 @@ export const selectTileQuerySourcesKey = createSelector(
     [selectTileQuerySources],
     (sources) =>
         sources
-            .map((source) =>
-                isComposerChartTileRequest(source)
-                    ? composerChartTileRequestKey(source)
-                    : `${source.tileUuid}:${source.savedChartUuid ?? ''}:${source.savedSqlUuid ?? ''}`,
+            .map(
+                ({ tileUuid, savedChartUuid, savedSqlUuid }) =>
+                    `${tileUuid}:${savedChartUuid ?? ''}:${savedSqlUuid ?? ''}`,
             )
             .sort()
             .join(','),

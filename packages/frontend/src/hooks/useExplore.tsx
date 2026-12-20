@@ -10,7 +10,7 @@ import { useLightdashApi } from '../providers/LightdashApi/useLightdashApi';
 import { useProjectUuid } from './useProjectUuid';
 import useQueryError from './useQueryError';
 
-export const getExplore = async (
+const getExplore = async (
     lightdashApi: LightdashApi,
     projectUuid: string,
     exploreId: string,
@@ -62,11 +62,9 @@ export const useExploreByProjectUuid = (
 /** Loads several explores through the shared cache; the array is stable while their data is. */
 export const useExploreQueries = (
     exploreNames: (string | undefined)[],
-    projectUuidOverride?: string,
 ): (ApiExploreResults | undefined)[] => {
     const lightdashApi = useLightdashApi();
-    const routeProjectUuid = useProjectUuid();
-    const projectUuid = projectUuidOverride ?? routeProjectUuid;
+    const projectUuid = useProjectUuid();
     const setErrorResponse = useQueryError();
     const uniqueNames = [...new Set(exploreNames)];
     const queries = useQueries({

@@ -1,0 +1,23 @@
+name: OSS Privacy Leak Guard
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  leak-guard:
+    name: Verify zero client-specific identifiers in MIT extension
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Scan MIT extension and docs for disallowed private terms
+        run: |
+          set -euo pipefail
+          PATTERN='cosapi|cosapup|cosapia|fct_tareo|bi_gold|ispAnalytics|EPC PMTM|10\.20\.16\.20|172\.234\.196\.239'
+          if git grep -i -E "$PATTERN" -- packages/agent-bi packages/backend/src/ext packages/frontend/src/ext docs/; then
+            echo "::error::Client-specific identifier or internal IP detected in public open-source code!"
+            exit 1
+          fi
+          echo "OK: zero client-specific identifiers found."

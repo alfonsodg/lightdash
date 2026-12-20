@@ -7,11 +7,9 @@ import {
     getItemLabelWithoutTableName,
     getTotalFilterRules,
     hasNestedGroups,
-    LIVE_INTEGRATION_CATALOG,
     isAndFilterGroup,
     isFilterableField,
     isOrFilterGroup,
-    type ApiSourceExplore,
     type FilterGroup,
     type FilterRule,
     type Filters,
@@ -28,15 +26,10 @@ import {
     Text,
     Tooltip,
 } from '@mantine/core';
-import { useUncontrolled } from '@mantine/hooks';
 import { IconAlertTriangle, IconPlus, IconX } from '@tabler/icons-react';
 import { memo, useCallback, useMemo, useRef, type FC } from 'react';
+import { useToggle } from 'react-use';
 import { v4 as uuidv4 } from 'uuid';
-import {
-    getLiveSourceOperatorOptions,
-    getLiveSourceSupportedOperators,
-    isFilterableOnLiveSource,
-} from '../../../features/externalConnections/liveSources/apiSourceExplore';
 import {
     type FieldsWithSuggestions,
     type FieldWithSuggestions,
@@ -55,9 +48,6 @@ type Props = {
     setFilters: (value: Filters) => void;
     isEditMode: boolean;
     compact?: boolean;
-    /** Lets a parent open the "add filter" field picker, e.g. from a header. */
-    addFilterOpened?: boolean;
-    onAddFilterOpenedChange?: (opened: boolean) => void;
 };
 
 type InvalidFilterRule =
@@ -66,20 +56,11 @@ type InvalidFilterRule =
           reason: 'invalid_operator';
           rule: FilterRule;
           fieldLabel: string;
-      }
-    | {
-          reason: 'unsupported_on_live_source';
-          rule: FilterRule;
-          fieldLabel: string;
-          /** The operator as the filter builder names it; null when the field can't be filtered. */
-          operatorLabel: string | null;
-          sourceLabel: string;
       };
 
 const getInvalidFilterRules = (
     fields: FieldWithSuggestions[],
     filterRules: FilterRule[],
-    apiSource: ApiSourceExplore | null | undefined,
 ): InvalidFilterRule[] =>
     filterRules.reduce<InvalidFilterRule[]>((accumulator, filterRule) => {
         const fieldInRule = fields.find(
@@ -98,47 +79,18 @@ const getInvalidFilterRules = (
         }
 
         const filterType = getFilterTypeFromItem(fieldInRule);
-        const operatorOptions = getFilterOperatorOptions(
+        const validOperators = getFilterOperatorOptions(
             filterType,
             fieldInRule,
-        );
-        const fieldLabel = getItemLabelWithoutTableName(fieldInRule);
+        ).map((option) => option.value);
 
-        if (
-            !operatorOptions.some(({ value }) => value === filterRule.operator)
-        ) {
-            return [
-                ...accumulator,
-                { reason: 'invalid_operator', rule: filterRule, fieldLabel },
-            ];
-        }
-
-        // Saved before the builder followed the source's rules
-        if (
-            apiSource &&
-            !getLiveSourceOperatorOptions(
-                operatorOptions,
-                apiSource,
-                fieldInRule,
-            ).some(({ value }) => value === filterRule.operator)
-        ) {
+        if (!validOperators.includes(filterRule.operator)) {
             return [
                 ...accumulator,
                 {
-                    reason: 'unsupported_on_live_source',
+                    reason: 'invalid_operator',
                     rule: filterRule,
-                    fieldLabel,
-                    operatorLabel: isFilterableOnLiveSource(
-                        apiSource,
-                        fieldInRule,
-                    )
-                        ? (operatorOptions.find(
-                              ({ value }) => value === filterRule.operator,
-                          )?.label ?? filterRule.operator)
-                        : null,
-                    sourceLabel:
-                        LIVE_INTEGRATION_CATALOG[apiSource.integration]
-                            .messageLabel,
+                    fieldLabel: getItemLabelWithoutTableName(fieldInRule),
                 },
             ];
         }
@@ -168,21 +120,9 @@ const AddFilterSection: FC<AddFilterSectionProps> = ({
     return (
         <Box pos="relative" className={classes.raised}>
             {!isOpen ? (
-                <Group
-                    align="center"
-                    justify={
-                        totalFilterRules > 0 ? 'space-between' : 'flex-start'
-                    }
-                    gap="xs"
-                    flex={1}
-                >
-                    {totalFilterRules === 0 && (
-                        <Text fz="xs" c="dimmed">
-                            No filters yet.
-                        </Text>
-                    )}
+                <Group align="center" justify="space-between" flex={1}>
                     <Button
-                        variant={totalFilterRules > 0 ? 'light' : 'subtle'}
+                        variant="light"
                         size="xs"
                         leftSection={<MantineIcon icon={IconPlus} />}
                         disabled={fields.length <= 0}
@@ -211,7 +151,6 @@ const AddFilterSection: FC<AddFilterSectionProps> = ({
                     size="xs"
                     maw={300}
                     hasGrouping
-                    focusOnRender
                     baseTable={baseTable}
                     items={fields}
                     onChange={(field) => {
@@ -235,23 +174,10 @@ const FiltersFormComponent: FC<Props> = ({
     setFilters,
     isEditMode,
     compact = false,
-    addFilterOpened,
-    onAddFilterOpenedChange,
 }) => {
     // const theme = useMantineTheme();
-    const { itemsMap, baseTable, apiSource } =
-        useFiltersContext<FieldsWithSuggestions>();
-    const [isOpen, setIsOpen] = useUncontrolled({
-        value: addFilterOpened,
-        defaultValue: false,
-        onChange: onAddFilterOpenedChange,
-    });
-    // Also used as a click handler, so anything but a boolean means "toggle"
-    const toggleFieldInput = useCallback(
-        (next?: unknown) =>
-            setIsOpen(typeof next === 'boolean' ? next : !isOpen),
-        [isOpen, setIsOpen],
-    );
+    const { itemsMap, baseTable } = useFiltersContext<FieldsWithSuggestions>();
+    const [isOpen, toggleFieldInput] = useToggle(false);
     const fields = useMemo<FieldWithSuggestions[]>(() => {
         return Object.values(itemsMap);
     }, [itemsMap]);
@@ -260,20 +186,7 @@ const FiltersFormComponent: FC<Props> = ({
     const clearAllFilters = useCallback(() => {
         setFilters({});
     }, [setFilters]);
-    const invalidFilterRules = getInvalidFilterRules(
-        fields,
-        totalFilterRules,
-        apiSource,
-    );
-    const addableFields = useMemo(
-        () =>
-            fields.filter(
-                (field) =>
-                    !isFilterableField(field) ||
-                    isFilterableOnLiveSource(apiSource, field),
-            ),
-        [fields, apiSource],
-    );
+    const invalidFilterRules = getInvalidFilterRules(fields, totalFilterRules);
     const hasInvalidFilterRules = invalidFilterRules.length > 0;
 
     const showSimplifiedForm: boolean =
@@ -282,20 +195,11 @@ const FiltersFormComponent: FC<Props> = ({
     const addFieldRule = useCallback(
         (field: FieldWithSuggestions) => {
             if (isFilterableField(field)) {
-                setFilters(
-                    addFilterRule({
-                        filters,
-                        field,
-                        supportedOperators: getLiveSourceSupportedOperators(
-                            apiSource,
-                            field,
-                        ),
-                    }),
-                );
+                setFilters(addFilterRule({ filters, field }));
                 toggleFieldInput(false);
             }
         },
-        [filters, setFilters, toggleFieldInput, apiSource],
+        [filters, setFilters, toggleFieldInput],
     );
 
     const updateFiltersFromGroup = useCallback(
@@ -444,24 +348,6 @@ const FiltersFormComponent: FC<Props> = ({
                                             {entry.rule.target.fieldId}
                                         </Code>
                                     </>
-                                ) : entry.reason ===
-                                  'unsupported_on_live_source' ? (
-                                    <>
-                                        {entry.sourceLabel} can't filter{' '}
-                                        <Code fw={500} fz="xs">
-                                            {entry.fieldLabel}
-                                        </Code>
-                                        {entry.operatorLabel && (
-                                            <>
-                                                {' '}
-                                                with{' '}
-                                                <Code fw={500} fz="xs">
-                                                    {entry.operatorLabel}
-                                                </Code>
-                                            </>
-                                        )}
-                                        . Remove this filter to run the chart.
-                                    </>
                                 ) : (
                                     <>
                                         Filter on{' '}
@@ -496,7 +382,7 @@ const FiltersFormComponent: FC<Props> = ({
             {isEditMode && (
                 <AddFilterSection
                     isOpen={isOpen}
-                    fields={addableFields}
+                    fields={fields}
                     totalFilterRules={totalFilterRules.length}
                     baseTable={baseTable}
                     toggleFieldInput={toggleFieldInput}

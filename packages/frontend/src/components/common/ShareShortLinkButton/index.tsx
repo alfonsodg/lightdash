@@ -10,9 +10,7 @@ const ShareShortLinkButton: FC<{
     disabled?: boolean;
     withLabel?: boolean;
     url?: { pathname: string; search: string };
-    /** Look of the icon-only button; the Explorer's quiet toolbars use subtle. */
-    variant?: 'default' | 'subtle';
-}> = ({ disabled, url, withLabel = false, variant = 'default' }) => {
+}> = ({ disabled, url, withLabel = false }) => {
     const location = useLocation();
 
     const { isLoading, mutateAsync: createShareUrl } = useCreateShareMutation();
@@ -46,7 +44,7 @@ const ShareShortLinkButton: FC<{
     return (
         <ActionIcon
             aria-label={copied ? 'Link copied' : 'Copy share link'}
-            variant={variant}
+            variant="default"
             onClick={handleCopy}
             disabled={isDisabled}
             color="gray"

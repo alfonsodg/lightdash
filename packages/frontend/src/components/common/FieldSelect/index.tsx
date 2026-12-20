@@ -51,8 +51,6 @@ type FieldSelectProps<T extends Item = Item> = Omit<
     /** Fields not in the query yet, offered under an "Add to query" group.
      *  Picking one reaches `onChange` like any other item. */
     addItems?: T[];
-    /** Heading of the `addItems` group. */
-    addItemsGroupLabel?: string;
     /** Items from `items` to lift into a leading "Suggested" group, in the
      *  order given; they leave their table group so each is listed once. */
     suggestedItems?: T[];
@@ -71,7 +69,6 @@ const FieldSelectComponent = <T extends Item = Item>({
     item,
     items,
     addItems,
-    addItemsGroupLabel = ADD_TO_QUERY_GROUP_LABEL,
     suggestedItems,
     loading = false,
     onChange,
@@ -259,8 +256,7 @@ const FieldSelectComponent = <T extends Item = Item>({
                     : isCustomDimension(i)
                       ? tableLabelMap.get(i.table)
                       : undefined
-                : // Search never matches the group heading
-                  '',
+                : undefined,
             description: isField(i) ? i.description : undefined,
             disabled: inactiveItemIds.includes(getItemId(i)),
         }));
@@ -295,7 +291,7 @@ const FieldSelectComponent = <T extends Item = Item>({
             ...ungrouped,
             ...groupedData,
             ...(addEntries.length > 0
-                ? [{ group: addItemsGroupLabel, items: addEntries }]
+                ? [{ group: ADD_TO_QUERY_GROUP_LABEL, items: addEntries }]
                 : []),
         ];
     }, [
@@ -306,13 +302,9 @@ const FieldSelectComponent = <T extends Item = Item>({
         hasGrouping,
         tableLabelMap,
         inactiveItemIds,
-        addItemsGroupLabel,
     ]);
 
     const getUiString = useUiStrings();
-
-    // Icons follow the control: the default size overpowers xs text
-    const isCompact = rest.size === 'xs';
 
     const renderOption = useCallback(
         ({ option, checked }: { option: ComboboxItem; checked?: boolean }) => {
@@ -350,7 +342,6 @@ const FieldSelectComponent = <T extends Item = Item>({
                         <FieldIcon
                             className={classes.optionIcon}
                             item={fieldItem}
-                            size={isCompact ? 14 : 'lg'}
                         />
                         <Text
                             span
@@ -367,14 +358,14 @@ const FieldSelectComponent = <T extends Item = Item>({
                         </Text>
                         {checked && (
                             <Box component="span" ml="auto" display="flex">
-                                <CheckIcon size={isCompact ? 9 : 12} />
+                                <CheckIcon size={12} />
                             </Box>
                         )}
                     </Group>
                 </Tooltip>
             );
         },
-        [rest.size, isCompact, getUiString],
+        [rest.size, getUiString],
     );
 
     return (
@@ -389,11 +380,7 @@ const FieldSelectComponent = <T extends Item = Item>({
                 groupLabel: classes.separatorLabel,
             }}
             renderOption={renderOption}
-            leftSection={
-                item ? (
-                    <FieldIcon item={item} size={isCompact ? 14 : 'lg'} />
-                ) : undefined
-            }
+            leftSection={item ? <FieldIcon item={item} /> : undefined}
             placeholder={rest.placeholder ?? 'Search field...'}
             nothingFoundMessage={getUiString('filters.config.noMatchingFields')}
             allowDeselect={false}

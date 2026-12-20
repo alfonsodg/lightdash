@@ -8,11 +8,6 @@ import FilterGroupSeparator from './FilterGroupSeparator';
 type Props = {
     filtersCount: number;
     parametersCount: number;
-    /** Named date zooms on the bar (default 0). */
-    dateZoomsCount?: number;
-    /** The controls bar's summary: no funnel, "Show controls", "Default zoom Week" (default false). */
-    isControlsBar?: boolean;
-    /** The picked grain or "Default"; null: no date zoom. The controls bar passes '' for no grain. */
     dateZoomLabel: string | null;
     onExpand: () => void;
 };
@@ -20,21 +15,13 @@ type Props = {
 export const DashboardFiltersBarSummary: FC<Props> = ({
     filtersCount,
     parametersCount,
-    dateZoomsCount = 0,
-    isControlsBar = false,
     dateZoomLabel,
     onExpand,
 }) => {
     const getUiString = useUiStrings();
     const hasFilters = filtersCount > 0;
     const hasParameters = parametersCount > 0;
-    const hasDateZooms = dateZoomsCount > 0;
     const hasDateZoom = dateZoomLabel !== null;
-    const showLabel = getUiString(
-        isControlsBar
-            ? 'controls.summary.showControls'
-            : 'filters.summary.showFilters',
-    );
 
     return (
         <Group
@@ -45,13 +32,9 @@ export const DashboardFiltersBarSummary: FC<Props> = ({
             py="xxs"
         >
             <Group gap="xs" align="center">
-                {!isControlsBar &&
-                    (hasFilters ||
-                        hasParameters ||
-                        hasDateZooms ||
-                        hasDateZoom) && (
-                        <FilterGroupSeparator icon={IconFilter} />
-                    )}
+                {(hasFilters || hasParameters || hasDateZoom) && (
+                    <FilterGroupSeparator icon={IconFilter} />
+                )}
 
                 <Text fz="12" c="dimmed">
                     {hasFilters && (
@@ -79,37 +62,18 @@ export const DashboardFiltersBarSummary: FC<Props> = ({
                             )}
                         </>
                     )}
-                    {(hasFilters || hasParameters) && hasDateZooms && ' · '}
-                    {hasDateZooms && (
-                        <>
-                            <Text span fw={600}>
-                                {dateZoomsCount}{' '}
-                            </Text>
-                            {getUiString(
-                                dateZoomsCount === 1
-                                    ? 'filters.summary.dateZoomSingular'
-                                    : 'filters.summary.dateZoomPlural',
-                            )}
-                        </>
-                    )}
-                    {(hasFilters || hasParameters || hasDateZooms) &&
-                        hasDateZoom &&
-                        ' · '}
+                    {(hasFilters || hasParameters) && hasDateZoom && ' · '}
                     {hasDateZoom && (
                         <>
                             <Text span fw={600}>
-                                {getUiString(
-                                    isControlsBar
-                                        ? 'dateZoom.defaultZoom'
-                                        : 'filters.summary.dateZoomLabel',
-                                )}
+                                {getUiString('filters.summary.dateZoomLabel')}
                             </Text>{' '}
                             {dateZoomLabel}
                         </>
                     )}
                 </Text>
             </Group>
-            <Tooltip label={showLabel}>
+            <Tooltip label={getUiString('filters.summary.showFilters')}>
                 <Button
                     size="compact-xs"
                     variant="subtle"
@@ -117,7 +81,7 @@ export const DashboardFiltersBarSummary: FC<Props> = ({
                     rightSection={<MantineIcon icon={IconChevronDown} />}
                     onClick={onExpand}
                 >
-                    {showLabel}
+                    {getUiString('filters.summary.showFilters')}
                 </Button>
             </Tooltip>
         </Group>

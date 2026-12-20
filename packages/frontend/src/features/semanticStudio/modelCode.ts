@@ -1,6 +1,5 @@
 import {
     assertUnreachable,
-    diffModelDocuments,
     type ModelFragmentChange,
     type ModelFragmentRefusal,
     type SemanticLayerModelChange,
@@ -40,66 +39,13 @@ export const findFieldLine = (
     return index === -1 ? null : index + 1;
 };
 
-const indentOf = (line: string) => line.length - line.trimStart().length;
-
-/** The 1-based lines of a field's whole definition in model YAML: its line and all nested under it. */
-export const findFieldBlock = (
-    content: string,
-    fieldName: string,
-): { start: number; end: number } | null => {
-    const start = findFieldLine(content, fieldName);
-    if (start === null) return null;
-    const lines = content.split('\n');
-    const indent = indentOf(lines[start - 1]);
-    const next = lines.findIndex(
-        (line, index) =>
-            index >= start && line.trim() !== '' && indentOf(line) <= indent,
-    );
-    const body = lines.slice(start, next === -1 ? lines.length : next);
-    return {
-        start,
-        end: start + body.findLastIndex((line) => line.trim() !== '') + 1,
-    };
-};
-
-/** A changed part in plain words: the key and what it is on, or the name of a whole field or join. */
-const describePart = (path: string): string => {
-    if (path === '') return 'the whole model';
-    const segments = path.split('.');
-    const isKey = segments.length % 2 === 1 && segments.length > 1;
-    return isKey
-        ? `${segments.at(-1)} of ${segments.at(-2)}`
-        : (segments.at(-1) ?? path);
-};
-
-/** What a published change did, for one with no question to name it. */
-const describePublished = (
-    before: string | null,
-    after: string | null,
-): string => {
-    if (before === null) return 'Published a new model';
-    if (after === null) return 'Removed the model';
-    const parts = diffModelDocuments(before, after).map(({ path }) =>
-        describePart(path),
-    );
-    if (parts.length === 0) return 'Published with no change to this model';
-    return `Changed ${parts.slice(0, 2).join(' and ')}${
-        parts.length > 2 ? ` and ${parts.length - 2} more` : ''
-    }`;
-};
-
 export const changeTitle = ({
     source,
     question,
-    contentBefore,
-    contentAfter,
-}: Pick<
-    SemanticLayerModelChange,
-    'source' | 'question' | 'contentBefore' | 'contentAfter'
->): string => {
+}: Pick<SemanticLayerModelChange, 'source' | 'question'>): string => {
     switch (source) {
         case 'draft':
-            return question ?? describePublished(contentBefore, contentAfter);
+            return question ?? 'Applied a draft';
         case 'undo':
             return 'Undid an earlier change';
         default:
@@ -194,165 +140,15 @@ export const summarizeModelChanges = (
 const isRecord = (value: unknown): value is Record<string, unknown> =>
     typeof value === 'object' && value !== null && !Array.isArray(value);
 
-export type FieldChangeKind = 'dimension' | 'metric' | 'join' | 'model';
-
-/** One thing a change touched, in the words of the semantic layer. */
-export type FieldChange = {
-    kind: FieldChangeKind;
-    name: string;
-    change: ChangeKind;
-    label: string;
-    /** How it is defined when new, or which keys changed; null when removed. */
-    detail: string | null;
-};
-
-const kindOfPath = (path: string): FieldChangeKind => {
-    const [head, , second] = path.split('.');
-    if (head === 'joins') return 'join';
-    if (head === 'metrics' || second === 'metrics') return 'metric';
-    return head === 'dimensions' ? 'dimension' : 'model';
-};
-
-const loadRecord = (content: string | null): Record<string, unknown> => {
-    try {
-        const parsed: unknown = content === null ? null : load(content);
-        return isRecord(parsed) ? parsed : {};
-    } catch {
-        return {};
-    }
-};
-
-const namedIn = (list: unknown, key: string, name: string) =>
-    Array.isArray(list)
-        ? list.find((item) => isRecord(item) && item[key] === name)
-        : undefined;
-
-/** A field's or join's definition in a model document, and the dimension it hangs off when it is a nested metric. */
-const findDefinition = (
-    doc: Record<string, unknown>,
-    kind: FieldChangeKind,
-    name: string,
-): { part: Record<string, unknown>; parent: string | null } | null => {
-    if (kind === 'model') return { part: doc, parent: null };
-    if (kind === 'join') {
-        const join =
-            namedIn(doc.joins, 'alias', name) ??
-            namedIn(doc.joins, 'join', name);
-        return isRecord(join) ? { part: join, parent: null } : null;
-    }
-    const dimensions: unknown[] = Array.isArray(doc.dimensions)
-        ? doc.dimensions
-        : [];
-    if (kind === 'dimension') {
-        const own = namedIn(dimensions, 'name', name);
-        if (isRecord(own)) return { part: own, parent: null };
-    }
-    const group = kind === 'metric' ? 'metrics' : 'additional_dimensions';
-    const topLevel = isRecord(doc[group]) ? doc[group][name] : undefined;
-    if (isRecord(topLevel)) return { part: topLevel, parent: null };
-    const nested = dimensions.filter(isRecord).find((dimension) => {
-        const parts = dimension[group];
-        return isRecord(parts) && isRecord(parts[name]);
-    });
-    const parts = nested?.[group];
-    return nested && isRecord(parts) && isRecord(parts[name])
-        ? { part: parts[name], parent: String(nested.name) }
-        : null;
-};
-
-const SQL_REFERENCE = /^\$\{(\w+)\}$/;
-
-const describeNew = (
-    kind: FieldChangeKind,
-    definition: { part: Record<string, unknown>; parent: string | null },
-): string | null => {
-    const { part, parent } = definition;
-    const type = typeof part.type === 'string' ? part.type : null;
-    if (kind !== 'metric') return type;
-    const sql = typeof part.sql === 'string' ? part.sql.trim() : '';
-    const of = SQL_REFERENCE.exec(sql)?.[1] ?? parent;
-    return [type, of ? `of ${of}` : null].filter(Boolean).join(' ') || null;
-};
-
-const CHANGE_OF_ACTION: Record<ModelFragmentChange['action'], ChangeKind> = {
-    created: 'new',
-    added: 'new',
-    patched: 'changed',
-    redefined: 'changed',
-    removed: 'removed',
-};
-
-/** The fields, joins and model keys a proposal touched, labelled from the model before or after it. */
-export const listFieldChanges = (
-    model: string,
-    changes: ModelFragmentChange[],
-    content: { contentBefore: string | null; contentAfter: string | null },
-): FieldChange[] => {
-    const touched = new Map<
-        string,
-        {
-            kind: FieldChangeKind;
-            name: string;
-            change: ChangeKind;
-            keys: string[];
-        }
-    >();
-    changes.forEach(({ path, action }) => {
-        // A whole model being created or removed is the model's own header, not a row.
-        if (path === model || path === '') return;
-        const { name, key } = parseChangePath(path);
-        const kind = kindOfPath(path);
-        const id = `${kind}:${name ?? model}`;
-        const entry = touched.get(id) ?? {
-            kind,
-            name: name ?? model,
-            change: key === null ? CHANGE_OF_ACTION[action] : 'changed',
-            keys: [],
-        };
-        if (key === null) entry.change = CHANGE_OF_ACTION[action];
-        else if (!entry.keys.includes(key)) entry.keys.push(key);
-        touched.set(id, entry);
-    });
-    const before = loadRecord(content.contentBefore);
-    const after = loadRecord(content.contentAfter);
-    return [...touched.values()].map(({ kind, name, change, keys }) => {
-        const definition = findDefinition(
-            change === 'removed' ? before : after,
-            kind,
-            name,
-        );
-        const label = definition?.part.label;
-        return {
-            kind,
-            name,
-            change,
-            label: typeof label === 'string' ? label : name,
-            detail:
-                change === 'removed'
-                    ? null
-                    : change === 'new' && definition
-                      ? describeNew(kind, definition)
-                      : keys.join(', ') || null,
-        };
-    });
-};
-
 const countMetrics = (part: unknown): number => {
     if (!isRecord(part)) return 0;
     if (Array.isArray(part.metrics)) return part.metrics.length;
     return isRecord(part.metrics) ? Object.keys(part.metrics).length : 0;
 };
 
-type ModelSummary = {
-    label: string | null;
-    dimensions: number;
-    metrics: number;
-} | null;
-
-// The review asks for the same documents on every render; cleared when it grows, an LRU if drafts get large.
-const summaries = new Map<string, ModelSummary>();
-
-const readModelSummary = (content: string): ModelSummary => {
+const parseModel = (
+    content: string,
+): { label: string | null; dimensions: number; metrics: number } | null => {
     try {
         const parsed: unknown = load(content);
         if (!isRecord(parsed)) return null;
@@ -370,15 +166,6 @@ const readModelSummary = (content: string): ModelSummary => {
     } catch {
         return null;
     }
-};
-
-const parseModel = (content: string): ModelSummary => {
-    const known = summaries.get(content);
-    if (known !== undefined) return known;
-    if (summaries.size > 200) summaries.clear();
-    const summary = readModelSummary(content);
-    summaries.set(content, summary);
-    return summary;
 };
 
 export const count = (amount: number, noun: string) =>

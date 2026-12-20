@@ -145,13 +145,6 @@ export const ADD_ONS: Record<AddOnName, AddOnDefinition> = {
         section: null,
         skills: [],
     },
-    readPinnedThread: {
-        description: 'Read conversations pinned as context on the thread',
-        when: (input) => input.enableReadPinnedThread,
-        tools: ['readPinnedThread'],
-        section: null,
-        skills: [],
-    },
     intentRouting: {
         description: 'Start each turn with the tools its intent needs',
         when: hasDecisionsInStandardMode,
@@ -212,13 +205,6 @@ export const ADD_ONS: Record<AddOnName, AddOnDefinition> = {
             !!input.requestingUser && !input.requestingUser.isServiceAccount,
         tools: ['updateUserName'],
         section: { id: 'requestingUser', documents: ['updateUserName'] },
-        skills: [],
-    },
-    askUser: {
-        description: 'Ask the user clarifying questions with clickable options',
-        when: (input) => input.enableAskUser,
-        tools: ['askUser'],
-        section: null,
         skills: [],
     },
 };

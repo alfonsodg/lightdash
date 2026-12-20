@@ -38,23 +38,11 @@ import {
     type ComposerQuerySource,
     type ComposerQueryStage,
 } from '../services/AsyncQueryService/composerQueryStage';
-import {
-    QUERY_COST_ESTIMATE_CACHE_RESULTS,
-    QUERY_COST_ESTIMATE_OUTCOMES,
-    QUERY_COST_ESTIMATE_SOURCES,
-    type QueryCostEstimateCacheResult,
-    type QueryCostEstimateOutcome,
-    type QueryCostEstimateSource,
-} from '../services/AsyncQueryService/queryCostEstimateTypes';
-import {
-    QUERY_POLLING_SOURCES,
-    type QueryPollingSource,
-} from '../services/AsyncQueryService/queryPollingSource';
 import type { WarehouseExecutionSource } from '../services/AsyncQueryService/types';
 import {
-    LIVE_QUERY_OUTCOMES,
-    type LiveQueryOutcome,
-} from '../services/QuerySourceService/live/query/outcome';
+    API_QUERY_OUTCOMES,
+    type ApiQueryOutcome,
+} from '../services/QuerySourceService/api/apiQueryOutcome';
 import {
     serializeOtelHttpMetrics,
     shutdownOtelHttpMetrics,
@@ -182,6 +170,9 @@ export default class PrometheusMetrics {
     public aiAgentMemoryUnresolvedRetiredCounter: prometheus.Counter | null =
         null;
 
+    public aiDeepResearchReportCleanupCounter: prometheus.Counter<'outcome'> | null =
+        null;
+
     public schedulerDailyJobGenerationLastCompletedTimestamp: prometheus.Gauge | null =
         null;
 
@@ -261,22 +252,18 @@ export default class PrometheusMetrics {
         'source' | 'stage'
     > | null = null;
 
-    // Live API source requests (PostHog, ...), by integration and outcome
+    // Live API source requests (PostHog, ...), by connector and outcome
     public apiSourceRequestCounter: prometheus.Counter<
-        'integration' | 'outcome'
+        'connector' | 'outcome'
     > | null = null;
 
     public apiSourceRequestDurationHistogram: prometheus.Histogram<
-        'integration' | 'outcome'
+        'connector' | 'outcome'
     > | null = null;
 
-    public apiSourceInflightGauge: prometheus.Gauge<'integration'> | null =
-        null;
+    public apiSourceInflightGauge: prometheus.Gauge<'connector'> | null = null;
 
-    public apiSourceTruncatedCounter: prometheus.Counter<'integration'> | null =
-        null;
-
-    public liveSourceCacheHitCounter: prometheus.Counter<'integration'> | null =
+    public apiSourceTruncatedCounter: prometheus.Counter<'connector'> | null =
         null;
 
     // Pre-aggregate metrics
@@ -292,14 +279,6 @@ export default class PrometheusMetrics {
         null;
 
     public duckdbResolutionCounter: prometheus.Counter<string> | null = null;
-
-    public queryCostEstimateCounter: prometheus.Counter<
-        'source' | 'outcome' | 'cache'
-    > | null = null;
-
-    public queryCostEstimateDryRunDurationHistogram: prometheus.Histogram<
-        'source' | 'outcome'
-    > | null = null;
 
     public duckdbResolutionDurationHistogram: prometheus.Histogram<string> | null =
         null;
@@ -396,9 +375,6 @@ export default class PrometheusMetrics {
         'from' | 'to' | 'context'
     > | null = null;
 
-    private queryPollingTimeoutCounter: prometheus.Counter<'source'> | null =
-        null;
-
     private queueWaitHistogram: prometheus.Histogram | null = null;
 
     private totalDurationHistogram: prometheus.Histogram | null = null;
@@ -482,16 +458,6 @@ export default class PrometheusMetrics {
                     labelNames: ['from', 'to', 'context'],
                     ...rest,
                 });
-
-                this.queryPollingTimeoutCounter = new prometheus.Counter({
-                    name: 'lightdash_query_polling_timeouts_total',
-                    help: 'Queries whose result wait timed out, by caller source',
-                    labelNames: ['source'],
-                    ...rest,
-                });
-                for (const source of QUERY_POLLING_SOURCES) {
-                    this.queryPollingTimeoutCounter.inc({ source }, 0);
-                }
 
                 this.queueWaitHistogram = new prometheus.Histogram({
                     name: 'lightdash_query_queue_wait_duration_seconds',
@@ -746,6 +712,14 @@ export default class PrometheusMetrics {
                         ...rest,
                     });
 
+                this.aiDeepResearchReportCleanupCounter =
+                    new prometheus.Counter({
+                        name: 'ai_deep_research_report_cleanup_total',
+                        help: 'Deep Research reports processed by cleanup outcome',
+                        labelNames: ['outcome'],
+                        ...rest,
+                    });
+
                 this.schedulerDailyJobGenerationLastCompletedTimestamp =
                     new prometheus.Gauge({
                         name: 'lightdash_scheduler_daily_job_generation_last_completed_timestamp_seconds',
@@ -989,34 +963,28 @@ export default class PrometheusMetrics {
 
                 this.apiSourceRequestCounter = new prometheus.Counter({
                     name: 'lightdash_api_source_requests_total',
-                    help: 'Live API source requests, by integration and outcome',
-                    labelNames: ['integration', 'outcome'],
+                    help: 'Live API source requests, by connector and outcome',
+                    labelNames: ['connector', 'outcome'],
                     ...rest,
                 });
                 this.apiSourceRequestDurationHistogram =
                     new prometheus.Histogram({
                         name: 'lightdash_api_source_request_duration_seconds',
-                        help: 'Live API source request duration, by integration and outcome',
-                        labelNames: ['integration', 'outcome'],
+                        help: 'Live API source request duration, by connector and outcome',
+                        labelNames: ['connector', 'outcome'],
                         buckets: [0.25, 0.5, 1, 2.5, 5, 10, 20, 30, 45, 60],
                         ...rest,
                     });
                 this.apiSourceInflightGauge = new prometheus.Gauge({
                     name: 'lightdash_api_source_inflight_requests',
-                    help: 'Live API source requests in flight on this process, by integration',
-                    labelNames: ['integration'],
+                    help: 'Live API source requests in flight on this process, by connector',
+                    labelNames: ['connector'],
                     ...rest,
                 });
                 this.apiSourceTruncatedCounter = new prometheus.Counter({
                     name: 'lightdash_api_source_truncated_total',
-                    help: 'Live API source results cut at the row limit, by integration',
-                    labelNames: ['integration'],
-                    ...rest,
-                });
-                this.liveSourceCacheHitCounter = new prometheus.Counter({
-                    name: 'lightdash_live_source_cache_hits_total',
-                    help: 'Live data source queries answered from a stored result without calling the integration, by integration',
-                    labelNames: ['integration'],
+                    help: 'Live API source results cut at the row limit, by connector',
+                    labelNames: ['connector'],
                     ...rest,
                 });
 
@@ -1052,17 +1020,16 @@ export default class PrometheusMetrics {
                         });
                     },
                 );
-                Object.values(ApiConnectorType).forEach((integration) => {
-                    this.apiSourceInflightGauge?.set({ integration }, 0);
-                    this.apiSourceTruncatedCounter?.inc({ integration }, 0);
-                    this.liveSourceCacheHitCounter?.inc({ integration }, 0);
-                    LIVE_QUERY_OUTCOMES.forEach((outcome) => {
+                Object.values(ApiConnectorType).forEach((connector) => {
+                    this.apiSourceInflightGauge?.set({ connector }, 0);
+                    this.apiSourceTruncatedCounter?.inc({ connector }, 0);
+                    API_QUERY_OUTCOMES.forEach((outcome) => {
                         this.apiSourceRequestCounter?.inc(
-                            { integration, outcome },
+                            { connector, outcome },
                             0,
                         );
                         this.apiSourceRequestDurationHistogram?.zero({
-                            integration,
+                            connector,
                             outcome,
                         });
                     });
@@ -1077,6 +1044,14 @@ export default class PrometheusMetrics {
                 this.aiAgentMemoryUnknownToolPolicyCounter?.inc(0);
                 this.aiAgentMemoryCitedCounter?.inc(0);
                 this.aiAgentMemoryUnresolvedRetiredCounter?.inc(0);
+                (['scanned', 'expired', 'failed'] as const).forEach(
+                    (outcome) => {
+                        this.aiDeepResearchReportCleanupCounter?.inc(
+                            { outcome },
+                            0,
+                        );
+                    },
+                );
                 AI_AGENT_MEMORY_CONSOLIDATE_METRIC_OUTCOMES.forEach(
                     (outcome) => {
                         this.aiAgentMemoryConsolidateCounter?.inc(
@@ -1130,41 +1105,6 @@ export default class PrometheusMetrics {
                         buckets: [1, 5, 10, 30, 60, 120, 300, 600, 900, 1800],
                         ...rest,
                     });
-
-                this.queryCostEstimateCounter = new prometheus.Counter({
-                    name: 'lightdash_query_cost_estimate_total',
-                    help: 'Query cost estimates by source, outcome and estimate cache result',
-                    labelNames: ['source', 'outcome', 'cache'],
-                    ...rest,
-                });
-
-                this.queryCostEstimateDryRunDurationHistogram =
-                    new prometheus.Histogram({
-                        name: 'lightdash_query_cost_estimate_dry_run_duration_ms',
-                        help: 'Warehouse dry-run duration for query cost estimates in ms',
-                        labelNames: ['source', 'outcome'],
-                        buckets: [
-                            50, 100, 250, 500, 1000, 2000, 5000, 10000, 30000,
-                        ],
-                        ...rest,
-                    });
-
-                QUERY_COST_ESTIMATE_SOURCES.forEach((source) => {
-                    QUERY_COST_ESTIMATE_OUTCOMES.forEach((outcome) => {
-                        QUERY_COST_ESTIMATE_CACHE_RESULTS.forEach((cache) => {
-                            this.queryCostEstimateCounter?.inc(
-                                { source, outcome, cache },
-                                0,
-                            );
-                        });
-                    });
-                    (['ok', 'error'] as const).forEach((outcome) => {
-                        this.queryCostEstimateDryRunDurationHistogram?.zero({
-                            source,
-                            outcome,
-                        });
-                    });
-                });
 
                 this.duckdbResolutionCounter = new prometheus.Counter({
                     name: 'lightdash_pre_aggregate_duckdb_resolution_total',
@@ -1762,33 +1702,6 @@ export default class PrometheusMetrics {
         );
     }
 
-    public trackQueryCostEstimate({
-        source,
-        outcome,
-        cache,
-    }: {
-        source: QueryCostEstimateSource;
-        outcome: QueryCostEstimateOutcome;
-        cache: QueryCostEstimateCacheResult;
-    }) {
-        this.queryCostEstimateCounter?.inc({ source, outcome, cache });
-    }
-
-    public observeQueryCostEstimateDryRun({
-        source,
-        outcome,
-        durationMs,
-    }: {
-        source: QueryCostEstimateSource;
-        outcome: 'ok' | 'error';
-        durationMs: number;
-    }) {
-        this.queryCostEstimateDryRunDurationHistogram?.observe(
-            { source, outcome },
-            durationMs,
-        );
-    }
-
     public incrementPreAggregateFallback(reason: string) {
         this.preAggregateFallbackCounter?.inc({ reason });
     }
@@ -1911,10 +1824,6 @@ export default class PrometheusMetrics {
             to,
             context: getQueryContextLabel(context),
         });
-    }
-
-    public incrementQueryPollingTimeout(source: QueryPollingSource) {
-        this.queryPollingTimeoutCounter?.inc({ source });
     }
 
     public observeQueueWaitDuration(durationMs: number, context: string) {
@@ -2126,7 +2035,7 @@ export default class PrometheusMetrics {
     }
 
     public incrementRepoFsGithubRequest(
-        kind: 'tree' | 'file' | 'search' | 'list' | 'archive',
+        kind: 'tree' | 'file' | 'search' | 'list',
     ) {
         this.repoFsGithubRequestCounter?.inc({ kind });
     }
@@ -2146,7 +2055,7 @@ export default class PrometheusMetrics {
     }
 
     public incrementRepoFsGitlabRequest(
-        kind: 'tree' | 'file' | 'search' | 'list' | 'archive',
+        kind: 'tree' | 'file' | 'search' | 'list',
     ) {
         this.repoFsGitlabRequestCounter?.inc({ kind });
     }
@@ -2202,6 +2111,13 @@ export default class PrometheusMetrics {
 
     public incrementAiAgentMemoryUnresolvedRetired(count: number) {
         this.aiAgentMemoryUnresolvedRetiredCounter?.inc(count);
+    }
+
+    public incrementAiDeepResearchReportCleanup(
+        outcome: 'scanned' | 'expired' | 'failed',
+        count: number,
+    ) {
+        this.aiDeepResearchReportCleanupCounter?.inc({ outcome }, count);
     }
 
     public trackAiAgentMemoryConsolidate(
@@ -2278,30 +2194,23 @@ export default class PrometheusMetrics {
     }
 
     public observeApiSourceRequest(
-        integration: ApiConnectorType,
-        outcome: LiveQueryOutcome,
+        connector: ApiConnectorType,
+        outcome: ApiQueryOutcome,
         durationMs: number,
     ) {
-        this.apiSourceRequestCounter?.inc({ integration, outcome });
+        this.apiSourceRequestCounter?.inc({ connector, outcome });
         this.apiSourceRequestDurationHistogram?.observe(
-            { integration, outcome },
+            { connector, outcome },
             durationMs / 1000,
         );
     }
 
-    public trackApiSourceInflight(
-        integration: ApiConnectorType,
-        delta: 1 | -1,
-    ) {
-        this.apiSourceInflightGauge?.inc({ integration }, delta);
+    public trackApiSourceInflight(connector: ApiConnectorType, delta: 1 | -1) {
+        this.apiSourceInflightGauge?.inc({ connector }, delta);
     }
 
-    public incrementLiveSourceCacheHit(integration: ApiConnectorType) {
-        this.liveSourceCacheHitCounter?.inc({ integration });
-    }
-
-    public incrementApiSourceTruncated(integration: ApiConnectorType) {
-        this.apiSourceTruncatedCounter?.inc({ integration });
+    public incrementApiSourceTruncated(connector: ApiConnectorType) {
+        this.apiSourceTruncatedCounter?.inc({ connector });
     }
 
     public incrementUsageEventsPushed() {

@@ -139,7 +139,6 @@ import {
     type DbApp,
     type DbAppVersion,
 } from '../../database/entities/apps';
-import { ComposerChartsTableName } from '../../database/entities/composerCharts';
 import { ContentAsCodeSnapshotsTableName } from '../../database/entities/contentAsCodeSnapshots';
 import {
     DashboardsTableName,
@@ -164,10 +163,7 @@ import {
     SavedChartsTableName,
     SavedChartVersionsTableName,
 } from '../../database/entities/savedCharts';
-import {
-    SavedSqlTableName,
-    SavedSqlVersionsTableName,
-} from '../../database/entities/savedSql';
+import { SavedSqlTableName } from '../../database/entities/savedSql';
 import { SpaceTableName } from '../../database/entities/spaces';
 import { DbUser, UserTableName } from '../../database/entities/users';
 import { isUniqueConstraintViolation } from '../../database/errors';
@@ -304,15 +300,6 @@ import { AiSlackArtifactDeliveryModel } from './AiSlackArtifactDeliveryModel';
 import type { AiThreadFileModel } from './AiThreadFileModel';
 import { claimAiPromptExecutionMode } from './claimAiPromptExecutionMode';
 
-// A deleted composer chart reads as unsaved, so the answer offers Save again.
-function onSavedComposerChart(this: Knex.JoinClause) {
-    this.on(
-        `${ComposerChartsTableName}.composer_chart_uuid`,
-        '=',
-        `${AiArtifactVersionsTableName}.saved_composer_chart_uuid`,
-    ).andOnNull(`${ComposerChartsTableName}.deleted_at`);
-}
-
 // Tool calls that can wait on SQL approval: runSql, or a composer query call with a sql node.
 const sqlApprovalToolCallSql = (alias: string): string =>
     `(${alias}.tool_name = 'runSql' OR (${alias}.tool_name IN (${COMPOSER_QUERY_TOOL_NAMES.map(
@@ -321,14 +308,10 @@ const sqlApprovalToolCallSql = (alias: string): string =>
         queries: [{ sourceType: QuerySourceType.SQL }],
     })}'::jsonb))`;
 
-/** Which embedded threads a token can see: by its write spaces and thread owner, or by its thread owner alone when it has no write spaces. */
+/** Which embedded threads a token can see: by its write spaces, or by its viewer when it has none. */
 export type EmbedThreadScope =
-    | {
-          type: 'writeSpaces';
-          writeSpaceUuids: string[];
-          ownerIdentifier: string | null;
-      }
-    | { type: 'owner'; ownerIdentifier: string };
+    | { type: 'writeSpaces'; writeSpaceUuids: string[] }
+    | { type: 'externalUser'; externalUserId: string };
 
 export type AiPromptResponseState = {
     respondedAt: string | null;
@@ -635,20 +618,6 @@ const isPendingEditDbtProjectToolResult = (
     result: AiAgentToolResult,
 ): result is PendingEditDbtProjectToolResult =>
     isEditDbtProjectToolResult(result) && result.metadata.status === 'pending';
-
-/** A pull request recorded ahead of a preview that never settled reads as having no preview. */
-const settleAbandonedPreview = (result: AiAgentToolResult): AiAgentToolResult =>
-    isEditDbtProjectToolResult(result) &&
-    result.metadata.status === 'success' &&
-    result.metadata.previewPendingSince &&
-    Date.parse(result.metadata.previewPendingSince) +
-        AI_WRITEBACK_PENDING_GRACE_MS <=
-        Date.now()
-        ? {
-              ...result,
-              metadata: { ...result.metadata, previewPendingSince: null },
-          }
-        : result;
 
 type PendingDataAppBuildToolResult = AiAgentToolResult & {
     toolType: 'built-in';
@@ -3979,10 +3948,29 @@ export class AiAgentModel {
         filters?: AiAgentAdminFilters;
         sort?: AiAgentAdminSort;
     }): Promise<KnexPaginatedData<AiAgentAdminConversationsSummary>> {
-        // Feedback and prompt counts are read separately, for the returned
-        // page only. Aggregating them here made Postgres recompute them over
-        // every prompt in the table once per thread.
-        const threadsQuery = this.database
+        const threadFeedbackQuery = this.database(AiPromptTableName)
+            .select([
+                'ai_thread_uuid',
+                this.database.raw(`
+                     COUNT(CASE WHEN human_score = 1 THEN 1 END)::integer as upvotes,
+                     COUNT(CASE WHEN human_score = -1 THEN 1 END)::integer as downvotes,
+                     COUNT(CASE WHEN human_score = 0 THEN 1 END)::integer as neutral,
+                     COUNT(*)::integer as total_feedback
+                 `),
+            ])
+            .from(AiPromptTableName)
+            .whereNotNull('human_score')
+            .groupBy('ai_thread_uuid');
+
+        const threadPromptCountQuery = this.database(AiPromptTableName)
+            .select([
+                'ai_thread_uuid',
+                this.database.raw('COUNT(*)::integer as prompt_count'),
+            ])
+            .groupBy('ai_thread_uuid');
+        const threadsWithFeedbackQuery = this.database
+            .with('thread_feedback', threadFeedbackQuery)
+            .with('thread_prompt_count', threadPromptCountQuery)
             .select<
                 {
                     ai_thread_uuid: DbAiThread['ai_thread_uuid'];
@@ -4003,6 +3991,15 @@ export class AiAgentModel {
                     project_name: DbProject['name'];
                     organization_uuid: DbAiThread['organization_uuid'];
                     project_uuid: DbAiThread['project_uuid'];
+
+                    // Feedback aggregation from CTE
+                    upvotes: number | null;
+                    downvotes: number | null;
+                    neutral: number | null;
+                    total_feedback: number | null;
+
+                    // Prompt count from CTE
+                    prompt_count: number | null;
                 }[]
             >([
                 // Original thread fields
@@ -4012,7 +4009,7 @@ export class AiAgentModel {
                 `${AiThreadTableName}.created_from`,
                 `${AiThreadTableName}.title`,
                 `${AiThreadTableName}.title_generated_at`,
-                'first_thread_prompt.prompt as first_prompt',
+                `${AiPromptTableName}.prompt as first_prompt`,
                 `${UserTableName}.user_uuid`,
                 this.database.raw(
                     `COALESCE(NULLIF(TRIM(CONCAT(${UserTableName}.first_name, ' ', ${UserTableName}.last_name)), ''), ${EmailTableName}.email, 'Unknown user') as user_name`,
@@ -4025,23 +4022,25 @@ export class AiAgentModel {
                 `${AiAgentTableName}.image_url as agent_image_url`,
                 `${ProjectTableName}.name as project_name`,
                 `${ProjectTableName}.project_uuid`,
+
+                // Feedback aggregation from CTE
+                'thread_feedback.upvotes',
+                'thread_feedback.downvotes',
+                'thread_feedback.neutral',
+                'thread_feedback.total_feedback',
+
+                // Prompt count from CTE
+                'thread_prompt_count.prompt_count',
             ])
             .from(AiThreadTableName)
-            // The lateral join reads each thread's first prompt from the
-            // (ai_thread_uuid, created_at) index and gives the planner a
-            // correct row estimate.
-            .joinRaw(
-                `JOIN LATERAL (
-                    SELECT first_prompt.prompt, first_prompt.created_by_user_uuid
-                    FROM ${AiPromptTableName} AS first_prompt
-                    WHERE first_prompt.ai_thread_uuid = ${AiThreadTableName}.ai_thread_uuid
-                    ORDER BY first_prompt.created_at ASC
-                    LIMIT 1
-                ) AS first_thread_prompt ON true`,
+            .join(
+                AiPromptTableName,
+                `${AiThreadTableName}.ai_thread_uuid`,
+                `${AiPromptTableName}.ai_thread_uuid`,
             )
             .leftJoin(
                 UserTableName,
-                'first_thread_prompt.created_by_user_uuid',
+                `${AiPromptTableName}.created_by_user_uuid`,
                 `${UserTableName}.user_uuid`,
             )
             .leftJoin(EmailTableName, function joinEmails() {
@@ -4066,14 +4065,35 @@ export class AiAgentModel {
                 `${AiThreadTableName}.ai_thread_uuid`,
                 `${AiSlackThreadTableName}.ai_thread_uuid`,
             )
-            .where(`${AiThreadTableName}.organization_uuid`, organizationUuid)
+            .leftJoin(
+                'thread_feedback',
+                `${AiThreadTableName}.ai_thread_uuid`,
+                'thread_feedback.ai_thread_uuid',
+            )
+            .leftJoin(
+                'thread_prompt_count',
+                `${AiThreadTableName}.ai_thread_uuid`,
+                'thread_prompt_count.ai_thread_uuid',
+            )
+            .where(
+                `${AiPromptTableName}.created_at`,
+                this.database(AiPromptTableName)
+                    .select(this.database.raw('MIN(created_at)'))
+                    .whereRaw(
+                        `${AiPromptTableName}.ai_thread_uuid = ${AiThreadTableName}.ai_thread_uuid`,
+                    ),
+            )
+            .andWhere(
+                `${AiThreadTableName}.organization_uuid`,
+                organizationUuid,
+            )
             // Exclude eval threads by default
             .whereIn(
                 `${AiThreadTableName}.created_from`,
                 AI_USER_THREAD_CREATED_FROM,
             );
 
-        const finalQuery = threadsQuery;
+        const finalQuery = threadsWithFeedbackQuery;
 
         if (filters) {
             if (filters.projectUuids && filters.projectUuids.length > 0) {
@@ -4169,72 +4189,37 @@ export class AiAgentModel {
             paginateArgs,
         );
 
-        const threadStats =
-            data.length > 0
-                ? await this.database(AiPromptTableName)
-                      .select<
-                          {
-                              ai_thread_uuid: string;
-                              upvotes: number;
-                              downvotes: number;
-                              neutral: number;
-                              total_feedback: number;
-                              prompt_count: number;
-                          }[]
-                      >([
-                          'ai_thread_uuid',
-                          this.database.raw(`
-                              COUNT(*) FILTER (WHERE human_score = 1)::integer as upvotes,
-                              COUNT(*) FILTER (WHERE human_score = -1)::integer as downvotes,
-                              COUNT(*) FILTER (WHERE human_score = 0)::integer as neutral,
-                              COUNT(human_score)::integer as total_feedback,
-                              COUNT(*)::integer as prompt_count
-                          `),
-                      ])
-                      .whereIn(
-                          'ai_thread_uuid',
-                          data.map((row) => row.ai_thread_uuid),
-                      )
-                      .groupBy('ai_thread_uuid')
-                : [];
-        const statsByThreadUuid = new Map(
-            threadStats.map((stats) => [stats.ai_thread_uuid, stats]),
-        );
-
         const threads: AiAgentAdminThreadSummary[] = data.map(
-            (row): AiAgentAdminThreadSummary => {
-                const stats = statsByThreadUuid.get(row.ai_thread_uuid);
-                return {
-                    uuid: row.ai_thread_uuid,
-                    createdAt: row.created_at.toISOString(),
-                    createdFrom: row.created_from,
-                    title: row.title || row.first_prompt,
-                    user: {
-                        uuid: row.user_uuid ?? '',
-                        name: row.user_name || 'Unknown user',
-                        slackUserId: row.slack_user_id,
-                        email: row.user_email,
-                    },
-                    agent: {
-                        uuid: row.agent_uuid,
-                        name: row.agent_name,
-                        imageUrl: row.agent_image_url,
-                    },
-                    project: {
-                        uuid: row.project_uuid,
-                        name: row.project_name,
-                    },
-                    feedbackSummary: {
-                        upvotes: stats?.upvotes ?? 0,
-                        downvotes: stats?.downvotes ?? 0,
-                        neutral: stats?.neutral ?? 0,
-                        total: stats?.total_feedback ?? 0,
-                    },
-                    promptCount: stats?.prompt_count ?? 0,
-                    slackChannelId: row.slack_channel_id || null,
-                    slackThreadTs: row.slack_thread_ts || null,
-                };
-            },
+            (row): AiAgentAdminThreadSummary => ({
+                uuid: row.ai_thread_uuid,
+                createdAt: row.created_at.toISOString(),
+                createdFrom: row.created_from,
+                title: row.title || row.first_prompt,
+                user: {
+                    uuid: row.user_uuid ?? '',
+                    name: row.user_name || 'Unknown user',
+                    slackUserId: row.slack_user_id,
+                    email: row.user_email,
+                },
+                agent: {
+                    uuid: row.agent_uuid,
+                    name: row.agent_name,
+                    imageUrl: row.agent_image_url,
+                },
+                project: {
+                    uuid: row.project_uuid,
+                    name: row.project_name,
+                },
+                feedbackSummary: {
+                    upvotes: row.upvotes || 0,
+                    downvotes: row.downvotes || 0,
+                    neutral: row.neutral || 0,
+                    total: row.total_feedback || 0,
+                },
+                promptCount: row.prompt_count || 0,
+                slackChannelId: row.slack_channel_id || null,
+                slackThreadTs: row.slack_thread_ts || null,
+            }),
         );
 
         return {
@@ -6670,22 +6655,15 @@ export class AiAgentModel {
         artifactVersionUuid: string,
         update:
             | Pick<AiArtifact, 'savedDashboardUuid'>
-            | Pick<AiArtifact, 'savedSqlUuid'>
-            | Pick<AiArtifact, 'savedComposerChartUuid'>,
+            | Pick<AiArtifact, 'savedSqlUuid'>,
     ): Promise<void> {
-        let dbUpdate: Partial<DbAiArtifactVersion>;
-        if ('savedDashboardUuid' in update) {
-            dbUpdate = { saved_dashboard_uuid: update.savedDashboardUuid };
-        } else if ('savedSqlUuid' in update) {
-            dbUpdate = { saved_sql_uuid: update.savedSqlUuid };
-        } else {
-            dbUpdate = {
-                saved_composer_chart_uuid: update.savedComposerChartUuid,
-            };
-        }
+        const dbUpdate =
+            'savedDashboardUuid' in update
+                ? { saved_dashboard_uuid: update.savedDashboardUuid }
+                : { saved_sql_uuid: update.savedSqlUuid };
 
         await this.database(AiArtifactVersionsTableName)
-            .update(dbUpdate)
+            .update(dbUpdate satisfies Partial<DbAiArtifactVersion>)
             .where({
                 ai_artifact_version_uuid: artifactVersionUuid,
             });
@@ -6718,21 +6696,6 @@ export class AiAgentModel {
                 chart_config: chartConfig,
             } satisfies Partial<DbAiArtifactVersion>)
             .where({ ai_artifact_version_uuid: artifactVersionUuid });
-    }
-
-    async isComposerChartInProject(
-        composerChartUuid: string,
-        projectUuid: string,
-    ): Promise<boolean> {
-        const row = await this.database(ComposerChartsTableName)
-            .select('composer_chart_uuid')
-            .where({
-                composer_chart_uuid: composerChartUuid,
-                project_uuid: projectUuid,
-            })
-            .whereNull('deleted_at')
-            .first();
-        return row !== undefined;
     }
 
     async isSavedSqlInProject(
@@ -7175,7 +7138,6 @@ export class AiAgentModel {
                 threadUuid: `${AiPromptTableName}.ai_thread_uuid`,
                 threadCreatedFrom: `${AiThreadTableName}.created_from`,
                 threadEmbedSpaceUuid: `${AiWebAppThreadTableName}.embed_space_uuid`,
-                threadEmbedOwnerIdentifier: `${AiWebAppThreadTableName}.embed_external_user_id`,
                 agentUuid: `${AiThreadTableName}.agent_uuid`,
                 createdByUserUuid: `${AiPromptTableName}.created_by_user_uuid`,
                 userUuid: `${AiWebAppPromptTableName}.user_uuid`,
@@ -7230,7 +7192,7 @@ export class AiAgentModel {
                 embed_space_uuids: data.embedSpaceUuids?.length
                     ? data.embedSpaceUuids
                     : null,
-                embed_external_user_id: data.embedOwnerIdentifier ?? null,
+                embed_external_user_id: data.embedExternalUserId ?? null,
             });
 
             return row.ai_thread_uuid;
@@ -7249,7 +7211,7 @@ export class AiAgentModel {
             .select({
                 createdFrom: `${AiThreadTableName}.created_from`,
                 embedSpaceUuid: `${AiWebAppThreadTableName}.embed_space_uuid`,
-                embedOwnerIdentifier: `${AiWebAppThreadTableName}.embed_external_user_id`,
+                embedExternalUserId: `${AiWebAppThreadTableName}.embed_external_user_id`,
             })
             .where(`${AiThreadTableName}.ai_thread_uuid`, threadUuid)
             .first();
@@ -7362,16 +7324,15 @@ export class AiAgentModel {
             case 'writeSpaces': {
                 // Rows from older pods only have embed_space_uuid; a deleted space keeps the thread hidden.
                 const spaces = `COALESCE(${AiWebAppThreadTableName}.embed_space_uuids, ARRAY[${AiWebAppThreadTableName}.embed_space_uuid])`;
-                // A token without an owner only sees threads started without one.
                 return this.database.raw(
-                    `(${spaces} <@ ?::uuid[] AND cardinality(${spaces}) > 0 AND ${AiWebAppThreadTableName}.embed_external_user_id IS NOT DISTINCT FROM ?::text)`,
-                    [scope.writeSpaceUuids, scope.ownerIdentifier],
+                    `(${spaces} <@ ?::uuid[] AND cardinality(${spaces}) > 0)`,
+                    [scope.writeSpaceUuids],
                 );
             }
-            case 'owner':
+            case 'externalUser':
                 return this.database.raw(
                     `(${AiWebAppThreadTableName}.embed_space_uuid IS NULL AND ${AiWebAppThreadTableName}.embed_space_uuids IS NULL AND ${AiWebAppThreadTableName}.embed_external_user_id = ?)`,
-                    [scope.ownerIdentifier],
+                    [scope.externalUserId],
                 );
             default:
                 return assertUnreachable(scope, 'Unknown embed thread scope');
@@ -7694,46 +7655,6 @@ export class AiAgentModel {
             ).map((r) => [r.document_uuid, r] as const),
         );
 
-        const sqlChartUuids = context.flatMap((c) =>
-            c.type === 'sql_chart' ? [c.sqlChartUuid] : [],
-        );
-        const sqlChartLookup = new Map(
-            (sqlChartUuids.length === 0
-                ? []
-                : await trx(SavedSqlTableName)
-                      .leftJoin(
-                          SavedSqlVersionsTableName,
-                          `${SavedSqlTableName}.saved_sql_uuid`,
-                          `${SavedSqlVersionsTableName}.saved_sql_uuid`,
-                      )
-                      .whereIn(
-                          `${SavedSqlTableName}.saved_sql_uuid`,
-                          sqlChartUuids,
-                      )
-                      .whereNull(`${SavedSqlTableName}.deleted_at`)
-                      .distinctOn(`${SavedSqlTableName}.saved_sql_uuid`)
-                      .orderBy([
-                          { column: `${SavedSqlTableName}.saved_sql_uuid` },
-                          {
-                              column: `${SavedSqlVersionsTableName}.created_at`,
-                              order: 'desc',
-                              nulls: 'last',
-                          },
-                      ])
-                      .select<
-                          {
-                              saved_sql_uuid: string;
-                              name: string;
-                              saved_sql_version_uuid: string | null;
-                          }[]
-                      >({
-                          saved_sql_uuid: `${SavedSqlTableName}.saved_sql_uuid`,
-                          name: `${SavedSqlTableName}.name`,
-                          saved_sql_version_uuid: `${SavedSqlVersionsTableName}.saved_sql_version_uuid`,
-                      })
-            ).map((r) => [r.saved_sql_uuid, r] as const),
-        );
-
         const threadUuids = context.flatMap((c) =>
             c.type === 'thread' ? [c.threadUuid] : [],
         );
@@ -7871,17 +7792,6 @@ export class AiAgentModel {
                             dashboard?.dashboard_version_uuid ?? null,
                         display_name: dashboard?.name ?? null,
                         runtime_overrides: ctx.runtimeOverrides ?? null,
-                    };
-                }
-                case 'sql_chart': {
-                    const sqlChart = sqlChartLookup.get(ctx.sqlChartUuid);
-                    return {
-                        ai_prompt_uuid: promptUuid,
-                        entity_type: 'sql_chart' as AiPromptContextEntityType,
-                        entity_uuid: ctx.sqlChartUuid,
-                        pinned_version_uuid:
-                            sqlChart?.saved_sql_version_uuid ?? null,
-                        display_name: sqlChart?.name ?? null,
                     };
                 }
                 case 'document': {
@@ -8157,28 +8067,6 @@ export class AiAgentModel {
         return row?.slug ?? null;
     }
 
-    /** The on-screen state most recently attached for the dashboard in the thread; null when none, or as saved. */
-    async findThreadDashboardRuntimeOverrides(
-        threadUuid: string,
-        dashboardUuid: string,
-    ): Promise<AiDashboardRuntimeOverrides | null> {
-        const row = await this.database(AiPromptContextTableName)
-            .join(
-                AiPromptTableName,
-                `${AiPromptTableName}.ai_prompt_uuid`,
-                `${AiPromptContextTableName}.ai_prompt_uuid`,
-            )
-            .where(`${AiPromptTableName}.ai_thread_uuid`, threadUuid)
-            .andWhere(`${AiPromptContextTableName}.entity_type`, 'dashboard')
-            .andWhere(`${AiPromptContextTableName}.entity_uuid`, dashboardUuid)
-            .orderBy(`${AiPromptContextTableName}.created_at`, 'desc')
-            .first<
-                | { runtime_overrides: AiDashboardRuntimeOverrides | null }
-                | undefined
-            >(`${AiPromptContextTableName}.runtime_overrides`);
-        return row?.runtime_overrides ?? null;
-    }
-
     async getContextForPromptUuids(
         promptUuids: string[],
     ): Promise<Map<string, AiPromptContext>> {
@@ -8249,23 +8137,6 @@ export class AiAgentModel {
                         'slug',
                     )
             ).map((r) => [r.document_uuid, r.slug] as const),
-        );
-
-        const sqlChartUuids = rows
-            .filter((r) => r.entity_type === 'sql_chart')
-            .map((r) => r.entity_uuid)
-            .filter((u): u is string => u !== null);
-        const sqlChartSlugByUuid = new Map(
-            (sqlChartUuids.length === 0
-                ? []
-                : await this.database(SavedSqlTableName)
-                      .whereIn('saved_sql_uuid', sqlChartUuids)
-                      .whereNull('deleted_at')
-                      .select<{ saved_sql_uuid: string; slug: string }[]>(
-                          'saved_sql_uuid',
-                          'slug',
-                      )
-            ).map((r) => [r.saved_sql_uuid, r.slug] as const),
         );
 
         // review_finding / proposed_change pins resolve live finding data,
@@ -8426,7 +8297,6 @@ export class AiAgentModel {
                     chartDataByUuid,
                     dashboardSlugByUuid,
                     documentSlugByUuid,
-                    sqlChartSlugByUuid,
                     reviewItem,
                     projectNameByUuid,
                     appDataByUuid,
@@ -8474,7 +8344,6 @@ export class AiAgentModel {
         >,
         dashboardSlugByUuid: Map<string, string>,
         documentSlugByUuid: Map<string, string>,
-        sqlChartSlugByUuid: Map<string, string>,
         reviewItem: AiAgentReviewItemSummary | null,
         projectNameByUuid: Map<string, string>,
         appDataByUuid: Map<
@@ -8520,16 +8389,6 @@ export class AiAgentModel {
                     displayName: row.display_name,
                     runtimeOverrides:
                         row.runtime_overrides as AiDashboardRuntimeOverrides | null,
-                };
-            }
-            case 'sql_chart': {
-                const entityUuid = requireEntityUuid();
-                return {
-                    type: 'sql_chart',
-                    sqlChartUuid: entityUuid,
-                    sqlChartSlug: sqlChartSlugByUuid.get(entityUuid) ?? null,
-                    pinnedVersionUuid: row.pinned_version_uuid,
-                    displayName: row.display_name,
                 };
             }
             case 'document': {
@@ -9140,9 +8999,8 @@ export class AiAgentModel {
 
     private async resolvePendingWritebackToolResults(
         promptUuid: string,
-        stored: AiAgentToolResult[],
+        results: AiAgentToolResult[],
     ): Promise<AiAgentToolResult[]> {
-        const results = stored.map(settleAbandonedPreview);
         const pendingResults = results.filter(
             isPendingEditDbtProjectToolResult,
         );
@@ -9904,8 +9762,6 @@ export class AiAgentModel {
                 savedQueryUuid: version.saved_query_uuid,
                 savedSqlUuid: version.saved_sql_uuid,
                 savedDashboardUuid: version.saved_dashboard_uuid,
-                savedComposerChartUuid: null,
-                savedComposerChartDashboardUuid: null,
                 createdAt: artifact.created_at,
                 versionNumber: version.version_number,
                 versionUuid: version.ai_artifact_version_uuid,
@@ -9992,8 +9848,6 @@ export class AiAgentModel {
                 savedQueryUuid: version.saved_query_uuid,
                 savedSqlUuid: version.saved_sql_uuid,
                 savedDashboardUuid: version.saved_dashboard_uuid,
-                savedComposerChartUuid: null,
-                savedComposerChartDashboardUuid: null,
                 createdAt: artifact.created_at,
                 versionNumber: version.version_number,
                 versionUuid: version.ai_artifact_version_uuid,
@@ -10017,40 +9871,44 @@ export class AiAgentModel {
         title?: string;
         description?: string;
         vizConfig: Record<string, unknown>;
+        retry?: boolean;
     }): Promise<AiArtifact> {
-        return this.database.transaction(async (trx) => {
-            // Parallel tool calls in one agent step write to the same thread artifact
-            await trx(AiThreadTableName)
-                .where('ai_thread_uuid', data.threadUuid)
-                .forNoKeyUpdate()
-                .first('ai_thread_uuid');
-
-            const existingArtifacts = await this.findArtifactsByThreadUuid(
-                data.threadUuid,
-                data.artifactType,
-                { db: trx },
-            );
-
-            if (existingArtifacts.length > 0) {
-                // TODO: Currently assuming first artifact in array since we only support one artifact per thread per artifact type
-                // In the future, we may support multiple artifacts per thread
-                const existingArtifact = existingArtifacts[0];
-                return this.createArtifactVersion(
-                    {
-                        artifactUuid: existingArtifact.artifactUuid,
-                        promptUuid: data.promptUuid,
-                        title: data.title,
-                        description: data.description,
-                        vizConfig: data.vizConfig,
-                    },
-                    {
-                        db: trx,
-                    },
+        try {
+            return await this.database.transaction(async (trx) => {
+                const existingArtifacts = await this.findArtifactsByThreadUuid(
+                    data.threadUuid,
+                    data.artifactType,
+                    { db: trx },
                 );
-            }
 
-            return this.createArtifact({ ...data }, { db: trx });
-        });
+                if (existingArtifacts.length > 0) {
+                    // TODO: Currently assuming first artifact in array since we only support one artifact per thread per artifact type
+                    // In the future, we may support multiple artifacts per thread
+                    const existingArtifact = existingArtifacts[0];
+                    return this.createArtifactVersion(
+                        {
+                            artifactUuid: existingArtifact.artifactUuid,
+                            promptUuid: data.promptUuid,
+                            title: data.title,
+                            description: data.description,
+                            vizConfig: data.vizConfig,
+                        },
+                        {
+                            db: trx,
+                        },
+                    );
+                }
+
+                return this.createArtifact({ ...data }, { db: trx });
+            });
+        } catch (e) {
+            if (!data.retry) {
+                // TODO fix the race condition for version number
+                // this temporarily fixes the issue by retrying the operation
+                return this.createOrUpdateArtifact({ ...data, retry: true });
+            }
+            throw e;
+        }
     }
 
     async findArtifactUuidByVersionUuid(
@@ -10074,8 +9932,6 @@ export class AiAgentModel {
                 savedQueryUuid: `${AiArtifactVersionsTableName}.saved_query_uuid`,
                 savedSqlUuid: `${AiArtifactVersionsTableName}.saved_sql_uuid`,
                 savedDashboardUuid: `${AiArtifactVersionsTableName}.saved_dashboard_uuid`,
-                savedComposerChartUuid: `${ComposerChartsTableName}.composer_chart_uuid`,
-                savedComposerChartDashboardUuid: `${ComposerChartsTableName}.dashboard_uuid`,
                 createdAt: `${AiArtifactsTableName}.created_at`,
                 versionNumber: `${AiArtifactVersionsTableName}.version_number`,
                 versionUuid: `${AiArtifactVersionsTableName}.ai_artifact_version_uuid`,
@@ -10093,8 +9949,7 @@ export class AiAgentModel {
                 AiArtifactVersionsTableName,
                 `${AiArtifactsTableName}.ai_artifact_uuid`,
                 `${AiArtifactVersionsTableName}.ai_artifact_uuid`,
-            )
-            .leftJoin(ComposerChartsTableName, onSavedComposerChart);
+            );
 
         if (versionUuid) {
             // Get specific version by UUID
@@ -10147,8 +10002,6 @@ export class AiAgentModel {
                 savedQueryUuid: `${AiArtifactVersionsTableName}.saved_query_uuid`,
                 savedSqlUuid: `${AiArtifactVersionsTableName}.saved_sql_uuid`,
                 savedDashboardUuid: `${AiArtifactVersionsTableName}.saved_dashboard_uuid`,
-                savedComposerChartUuid: `${ComposerChartsTableName}.composer_chart_uuid`,
-                savedComposerChartDashboardUuid: `${ComposerChartsTableName}.dashboard_uuid`,
                 createdAt: `${AiArtifactsTableName}.created_at`,
                 versionNumber: `${AiArtifactVersionsTableName}.version_number`,
                 versionUuid: `${AiArtifactVersionsTableName}.ai_artifact_version_uuid`,
@@ -10167,7 +10020,6 @@ export class AiAgentModel {
                 `${AiArtifactsTableName}.ai_artifact_uuid`,
                 `${AiArtifactVersionsTableName}.ai_artifact_uuid`,
             )
-            .leftJoin(ComposerChartsTableName, onSavedComposerChart)
             .where(`${AiArtifactsTableName}.ai_artifact_uuid`, artifactUuid)
             .andWhere(
                 `${AiArtifactVersionsTableName}.version_number`,
@@ -10199,8 +10051,6 @@ export class AiAgentModel {
                     savedQueryUuid: `${AiArtifactVersionsTableName}.saved_query_uuid`,
                     savedSqlUuid: `${AiArtifactVersionsTableName}.saved_sql_uuid`,
                     savedDashboardUuid: `${AiArtifactVersionsTableName}.saved_dashboard_uuid`,
-                    savedComposerChartUuid: `${ComposerChartsTableName}.composer_chart_uuid`,
-                    savedComposerChartDashboardUuid: `${ComposerChartsTableName}.dashboard_uuid`,
                     createdAt: `${AiArtifactsTableName}.created_at`,
                     versionNumber: `${AiArtifactVersionsTableName}.version_number`,
                     versionUuid: `${AiArtifactVersionsTableName}.ai_artifact_version_uuid`,
@@ -10219,7 +10069,6 @@ export class AiAgentModel {
                     `${AiArtifactsTableName}.ai_artifact_uuid`,
                     `${AiArtifactVersionsTableName}.ai_artifact_uuid`,
                 )
-                .leftJoin(ComposerChartsTableName, onSavedComposerChart)
                 .where(`${AiArtifactsTableName}.ai_thread_uuid`, threadUuid)
                 .andWhere(
                     `${AiArtifactVersionsTableName}.version_number`,
@@ -10393,8 +10242,6 @@ export class AiAgentModel {
                 savedQueryUuid: `${AiArtifactVersionsTableName}.saved_query_uuid`,
                 savedSqlUuid: `${AiArtifactVersionsTableName}.saved_sql_uuid`,
                 savedDashboardUuid: `${AiArtifactVersionsTableName}.saved_dashboard_uuid`,
-                savedComposerChartUuid: `${ComposerChartsTableName}.composer_chart_uuid`,
-                savedComposerChartDashboardUuid: `${ComposerChartsTableName}.dashboard_uuid`,
                 createdAt: `${AiArtifactsTableName}.created_at`,
                 versionNumber: `${AiArtifactVersionsTableName}.version_number`,
                 versionUuid: `${AiArtifactVersionsTableName}.ai_artifact_version_uuid`,
@@ -10412,7 +10259,6 @@ export class AiAgentModel {
                 `${AiArtifactVersionsTableName}.ai_artifact_uuid`,
                 `${AiArtifactsTableName}.ai_artifact_uuid`,
             )
-            .leftJoin(ComposerChartsTableName, onSavedComposerChart)
             .where(`${AiArtifactVersionsTableName}.ai_prompt_uuid`, promptUuid)
             .orderBy(`${AiArtifactVersionsTableName}.created_at`, 'asc')
             .then((results) =>

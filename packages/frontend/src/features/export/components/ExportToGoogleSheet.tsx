@@ -78,9 +78,7 @@ export const ExportToGoogleSheet: FC<ExportToGoogleSheetProps> = memo(
         return (
             <Button
                 size="xs"
-                variant="subtle"
-                fullWidth
-                justify="flex-start"
+                variant="default"
                 loading={isExporting}
                 leftSection={<MantineIcon icon={GSheetsIcon} />}
                 onClick={() => mutate()}

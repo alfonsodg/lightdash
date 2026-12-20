@@ -1,7 +1,6 @@
 import { subject } from '@casl/ability';
 import {
     AbilityAction,
-    assertDashboardWithinLimits,
     assertRegisteredAccount,
     buildMergeQueryFromMergeDefinition,
     BulkActionable,
@@ -26,21 +25,17 @@ import {
     FeatureFlags,
     ForbiddenError,
     generateSlug,
-    getContentParameters,
     getDashboardDeleteAccess,
     getErrorMessage,
     getExploreParameterDefinitions,
     getItemId,
-    getNewHandWrittenAdditionalMetrics,
     getParameterMirror,
     getParameterReferences,
     getQueryParameterReferences,
     getReferencedParameterDefinitions,
     getSchedulerResourceTypeAndId,
     hasChartsInDashboard,
-    isComposerChartTileRequest,
     isDashboardChartTileType,
-    isDashboardComposerChartTile,
     isDashboardControlOrder,
     isDashboardScheduler,
     isDashboardSqlChartTile,
@@ -49,7 +44,6 @@ import {
     isExploreError,
     isJwtUser,
     isMergeMetricSource,
-    isTodayParameterDefault,
     isUserWithOrg,
     isValidDashboardTilePositions,
     isValidFrequency,
@@ -57,7 +51,6 @@ import {
     KnexPaginateArgs,
     KnexPaginatedData,
     NotFoundError,
-    omitDisallowedParameterValues,
     ParameterError,
     PossibleAbilities,
     ProjectType,
@@ -76,14 +69,11 @@ import {
     type Account,
     type AnonymousAccount,
     type ChartFieldUpdates,
-    type ChartParameterReferencesResult,
     type ChartVersionDifference,
     type ChartVersionSummary,
     type ContentDraftStaleness,
-    type ContentParameter,
     type ContentVerificationInfo,
     type DashboardBasicDetailsWithTileTypes,
-    type DashboardContentParameter,
     type DashboardCustomMetricUpdateResult,
     type DashboardHistory,
     type DashboardTileParameterReferences,
@@ -112,7 +102,6 @@ import {
     SchedulerDashboardUpsertEvent,
 } from '../../analytics/LightdashAnalytics';
 import {
-    fromSession,
     getAccountWriteContext,
     getEmbedActorChartSpaceUuids,
     toSessionUser,
@@ -125,7 +114,6 @@ import { type AgentActionLogModel } from '../../models/AgentActionLogModel';
 import { AnalyticsModel } from '../../models/AnalyticsModel';
 import type { CatalogModel } from '../../models/CatalogModel/CatalogModel';
 import { getChartFieldUsageChanges } from '../../models/CatalogModel/utils';
-import { type ComposerChartModel } from '../../models/ComposerChartModel';
 import { ContentAsCodeProjectSettingsModel } from '../../models/ContentAsCodeProjectSettingsModel';
 import { ContentAsCodeSnapshotModel } from '../../models/ContentAsCodeSnapshotModel';
 import {
@@ -155,10 +143,6 @@ import { runWithConcurrency } from '../../utils/runWithConcurrency';
 import { getContentWriteAgentIdentity } from '../AiAccessService/agentExecutionContext';
 import { logAgentContentWrite } from '../AiAccessService/logAgentContentWrite';
 import { BaseService } from '../BaseService';
-import type { ComposerChartService } from '../ComposerChartService/ComposerChartService';
-import { getCustomMetricSqlPermissionMessage } from '../ProjectService/customMetricSqlPermission';
-import { assertCanSaveInDevelopmentView } from '../ProjectService/developmentView';
-import { convertDashboardParametersToValuesMap } from '../ProjectService/parameters';
 import type { ProjectService } from '../ProjectService/ProjectService';
 import { SavedChartService } from '../SavedChartsService/SavedChartService';
 import type { SchedulerService } from '../SchedulerService/SchedulerService';
@@ -176,11 +160,6 @@ import {
     getVerificationAfterUpdate,
 } from '../verifiedContentGuards';
 import { withVersionAgentIdentity } from '../VersionAgentIdentity';
-import {
-    assertCanRollbackComposerCharts,
-    duplicateComposerChartTiles,
-    rollbackComposerCharts,
-} from './composerChartTiles';
 
 type DashboardServiceArguments = {
     featureFlagModel: Pick<FeatureFlagModel, 'get'>;
@@ -196,7 +175,6 @@ type DashboardServiceArguments = {
     schedulerService: SchedulerService;
     savedChartModel: SavedChartModel;
     savedSqlModel: SavedSqlModel;
-    composerChartModel: ComposerChartModel;
     savedChartService: SavedChartService;
     schedulerClient: SchedulerClient;
     contentAsCodeProjectSettingsModel: ContentAsCodeProjectSettingsModel;
@@ -211,14 +189,7 @@ type DashboardServiceArguments = {
     contentVerificationModel: ContentVerificationModel;
     projectService: Pick<
         ProjectService,
-        | 'findExplores'
-        | 'projectParametersModel'
-        | 'getQueryTimezoneForProject'
-        | 'getCustomMetricsNeedingPermission'
-    >;
-    getComposerChartService: () => Pick<
-        ComposerChartService,
-        'getParameterReferences' | 'assertCanRestore'
+        'findExplores' | 'projectParametersModel'
     >;
 };
 
@@ -242,7 +213,15 @@ type DashboardDraftOverlay = Partial<
 const TILE_LOAD_CONCURRENCY = 5;
 const MAX_PARAMETER_REFERENCE_TILES = 200;
 
-type ParameterReferencesResult = ChartParameterReferencesResult;
+type ParameterReferencesResult =
+    | {
+          parameterReferences: string[];
+          parameterDefinitions: ParameterDefinitions;
+          chartSavedValues: ParametersValuesMap;
+          virtualViewSavedValues: ParametersValuesMap;
+          error: null;
+      }
+    | { parameterReferences: null; error: string };
 
 const parameterReferencesFailure = (e: unknown): ParameterReferencesResult => ({
     parameterReferences: null,
@@ -356,8 +335,6 @@ export class DashboardService
 
     savedSqlModel: SavedSqlModel;
 
-    composerChartModel: ComposerChartModel;
-
     savedChartService: SavedChartService;
 
     catalogModel: CatalogModel;
@@ -383,8 +360,6 @@ export class DashboardService
     contentVerificationModel: ContentVerificationModel;
 
     private readonly projectService: DashboardServiceArguments['projectService'];
-
-    private readonly getComposerChartService: DashboardServiceArguments['getComposerChartService'];
 
     async scheduleExportContent(
         account: Account,
@@ -531,7 +506,6 @@ export class DashboardService
         schedulerService,
         savedChartModel,
         savedSqlModel,
-        composerChartModel,
         savedChartService,
         schedulerClient,
         contentAsCodeProjectSettingsModel,
@@ -545,7 +519,6 @@ export class DashboardService
         spacePermissionService,
         contentVerificationModel,
         projectService,
-        getComposerChartService,
     }: DashboardServiceArguments) {
         super();
         this.featureFlagModel = featureFlagModel;
@@ -561,7 +534,6 @@ export class DashboardService
         this.schedulerService = schedulerService;
         this.savedChartModel = savedChartModel;
         this.savedSqlModel = savedSqlModel;
-        this.composerChartModel = composerChartModel;
         this.savedChartService = savedChartService;
         this.projectModel = projectModel;
         this.catalogModel = catalogModel;
@@ -576,7 +548,6 @@ export class DashboardService
         this.spacePermissionService = spacePermissionService;
         this.contentVerificationModel = contentVerificationModel;
         this.projectService = projectService;
-        this.getComposerChartService = getComposerChartService;
     }
 
     async verifyDashboard(
@@ -718,10 +689,6 @@ export class DashboardService
                 dashboard.config?.defaultDateZoomGranularity ?? null,
             dateZoomControlsCount:
                 dashboard.config?.dateZoomConfig?.controls.length ?? 0,
-            hiddenDateZoomControlsCount:
-                dashboard.config?.dateZoomConfig?.controls.filter(
-                    ({ hidden }) => hidden === true,
-                ).length ?? 0,
             dateZoomTileTargetsCount: Object.keys(
                 dashboard.config?.dateZoomConfig?.tileTargets ?? {},
             ).length,
@@ -775,7 +742,9 @@ export class DashboardService
     }
 
     // Draft payloads are untrusted JSON, so narrow instead of casting.
-    private static collectDraftChartUuids(drafts: ContentDraft[]): Set<string> {
+    private static collectDraftSavedChartUuids(
+        drafts: ContentDraft[],
+    ): Set<string> {
         const chartUuids = new Set<string>();
         drafts.forEach(({ draft }) => {
             const { tiles } = draft as { tiles?: unknown };
@@ -785,15 +754,11 @@ export class DashboardService
                 const { properties } = tile as { properties?: unknown };
                 if (typeof properties !== 'object' || properties === null)
                     return;
-                const { savedChartUuid, composerChartUuid } = properties as {
+                const { savedChartUuid } = properties as {
                     savedChartUuid?: unknown;
-                    composerChartUuid?: unknown;
                 };
                 if (typeof savedChartUuid === 'string') {
                     chartUuids.add(savedChartUuid);
-                }
-                if (typeof composerChartUuid === 'string') {
-                    chartUuids.add(composerChartUuid);
                 }
             });
         });
@@ -812,7 +777,7 @@ export class DashboardService
         // that references it. When the author's save was held back as a draft,
         // no version references the chart, so the next published save would
         // permanently delete a chart the draft still points at.
-        const draftChartUuids = DashboardService.collectDraftChartUuids(
+        const draftChartUuids = DashboardService.collectDraftSavedChartUuids(
             await this.contentDraftModel.listOpenForContent(
                 projectUuid,
                 'dashboard',
@@ -851,10 +816,6 @@ export class DashboardService
                     throw error;
                 }
             }),
-        );
-        await this.composerChartModel.deleteOrphans(
-            dashboardUuid,
-            draftChartUuids,
         );
     }
 
@@ -1131,199 +1092,7 @@ export class DashboardService
                   tiles,
               )
             : tiles;
-        const projectDefinitions =
-            await this.getProjectParameterDefinitions(projectUuid);
-        return this.listTileParameterReferences(
-            account,
-            projectUuid,
-            tiles,
-            sources,
-            projectDefinitions,
-        );
-    }
-
-    /**
-     * The parameters a saved chart uses, their definitions, and the values
-     * saved on it, for integrations building their own parameter inputs.
-     */
-    async getChartParameters(
-        account: Account,
-        projectUuid: string,
-        chartUuidOrSlug: UuidOrSlug,
-    ): Promise<ContentParameter[]> {
-        const chart = await this.savedChartModel.get(
-            chartUuidOrSlug,
-            undefined,
-            { projectUuid },
-        );
-        const viewable = await this.getViewableChartUuids(account, [chart]);
-        if (!viewable.has(chart.uuid)) {
-            throw new ForbiddenError(
-                "You don't have access to view this chart",
-            );
-        }
-        const projectDefinitions =
-            await this.getProjectParameterDefinitions(projectUuid);
-        const result = (
-            await this.getSavedChartParameterReferences(
-                account,
-                projectUuid,
-                [chart.uuid],
-                projectDefinitions,
-            )
-        ).get(chart.uuid);
-        if (!result || result.error !== null) {
-            throw new ParameterError(
-                result?.error ??
-                    `Could not read the parameters of ${chart.uuid}`,
-            );
-        }
-        return getContentParameters({
-            parameterReferences: result.parameterReferences,
-            definitions: result.parameterDefinitions,
-            projectDefinitions,
-            // Chart values over virtual-view values; one outside the fixed options falls through
-            savedValues: {
-                ...omitDisallowedParameterValues(
-                    result.virtualViewSavedValues,
-                    result.parameterDefinitions,
-                ),
-                ...omitDisallowedParameterValues(
-                    result.chartSavedValues,
-                    result.parameterDefinitions,
-                ),
-            },
-            timezone: await this.getTodayDefaultTimezone(
-                projectUuid,
-                result.parameterDefinitions,
-            ),
-        });
-    }
-
-    /**
-     * The parameters a dashboard's tiles use, their definitions, the values
-     * saved on the dashboard, and which tiles use each. Tiles the user can't
-     * view, or whose queries can't be read, are left out.
-     */
-    async getDashboardParameters(
-        account: RegisteredAccount,
-        projectUuid: string,
-        dashboardUuidOrSlug: UuidOrSlug,
-    ): Promise<DashboardContentParameter[]> {
-        // The model, not this.getByIdOrSlug: that records a dashboard view
-        const dashboard = await this.dashboardModel.getByIdOrSlug(
-            dashboardUuidOrSlug,
-            { projectUuid },
-        );
-        const user = toSessionUser(account);
-        const spaceContext = await this.spacePermissionService.resolveAccess(
-            user.userUuid,
-            {
-                type: 'dashboard',
-                dashboardUuid: dashboard.uuid,
-                spaceUuid: dashboard.spaceUuid,
-            },
-        );
-        if (
-            this.createAuditedAbility(user).cannot(
-                'view',
-                subject('Dashboard', {
-                    ...dashboard,
-                    inheritsFromOrgOrProject:
-                        spaceContext.inheritsFromOrgOrProject,
-                    access: spaceContext.access,
-                    metadata: {
-                        dashboardUuid: dashboard.uuid,
-                        dashboardName: dashboard.name,
-                    },
-                }),
-            )
-        ) {
-            throw new ForbiddenError(
-                "You don't have access to the space this dashboard belongs to",
-            );
-        }
-        const tiles =
-            dashboard.tiles.flatMap<DashboardTileParameterReferencesTile>(
-                (tile) => {
-                    if (
-                        isDashboardChartTileType(tile) &&
-                        tile.properties.savedChartUuid
-                    ) {
-                        return [
-                            {
-                                tileUuid: tile.uuid,
-                                savedChartUuid: tile.properties.savedChartUuid,
-                                savedSqlUuid: null,
-                            },
-                        ];
-                    }
-                    if (isDashboardSqlChartTile(tile)) {
-                        return [
-                            {
-                                tileUuid: tile.uuid,
-                                savedChartUuid: null,
-                                savedSqlUuid: tile.properties.savedSqlUuid,
-                            },
-                        ];
-                    }
-                    return [];
-                },
-            );
-        const projectDefinitions =
-            await this.getProjectParameterDefinitions(projectUuid);
-        const tileResults = await this.listTileParameterReferences(
-            account,
-            projectUuid,
-            tiles,
-            tiles,
-            projectDefinitions,
-        );
-        const tileUuidsByName = new Map<string, string[]>();
-        const definitions = tileResults.reduce<ParameterDefinitions>(
-            (acc, result) => {
-                if (result.error !== null) return acc;
-                result.parameterReferences.forEach((name) => {
-                    tileUuidsByName.set(name, [
-                        ...(tileUuidsByName.get(name) ?? []),
-                        result.tileUuid,
-                    ]);
-                });
-                return { ...acc, ...result.parameterDefinitions };
-            },
-            {},
-        );
-        return getContentParameters({
-            parameterReferences: [...tileUuidsByName.keys()],
-            definitions,
-            projectDefinitions,
-            savedValues:
-                convertDashboardParametersToValuesMap(dashboard.parameters) ??
-                {},
-            timezone: await this.getTodayDefaultTimezone(
-                projectUuid,
-                definitions,
-            ),
-        }).map((parameter) => ({
-            ...parameter,
-            tileUuids: uniq(tileUuidsByName.get(parameter.name) ?? []),
-        }));
-    }
-
-    // A `today` default resolves in the project's query timezone; only looked up when needed
-    private async getTodayDefaultTimezone(
-        projectUuid: string,
-        definitions: ParameterDefinitions,
-    ): Promise<string | undefined> {
-        return Object.values(definitions).some(isTodayParameterDefault)
-            ? this.projectService.getQueryTimezoneForProject(projectUuid)
-            : undefined;
-    }
-
-    private async getProjectParameterDefinitions(
-        projectUuid: string,
-    ): Promise<ParameterDefinitions> {
-        return Object.fromEntries(
+        const projectDefinitions: ParameterDefinitions = Object.fromEntries(
             (
                 await this.projectService.projectParametersModel.find(
                     projectUuid,
@@ -1333,32 +1102,12 @@ export class DashboardService
                 { ...config, type: config.type || 'string' },
             ]),
         );
-    }
-
-    /** Each tile's parameters; `sources` says where each tile's query lives, null when it can't be listed */
-    private async listTileParameterReferences(
-        account: Account,
-        projectUuid: string,
-        tiles: DashboardTileParameterReferencesTile[],
-        sources: (DashboardTileParameterReferencesTile | null)[],
-        projectDefinitions: ParameterDefinitions,
-    ): Promise<DashboardTileParameterReferences[]> {
-        const savedSources = sources.flatMap((tile) =>
-            tile && !isComposerChartTileRequest(tile) ? [tile] : [],
-        );
-        const composerUuids = uniq(
-            sources.flatMap((tile) =>
-                tile && isComposerChartTileRequest(tile)
-                    ? [tile.composerChartUuid]
-                    : [],
-            ),
-        );
-        // One kind failing outright keeps the other kinds' results
-        const [chartResults, sqlResults, composerResults] = await Promise.all([
+        // One kind failing outright keeps the other kind's results
+        const [chartResults, sqlResults] = await Promise.all([
             this.getSavedChartParameterReferences(
                 account,
                 projectUuid,
-                uniq(savedSources.flatMap((tile) => tile.savedChartUuid ?? [])),
+                uniq(sources.flatMap((tile) => tile?.savedChartUuid ?? [])),
                 projectDefinitions,
             )
                 .then(toLookup)
@@ -1366,19 +1115,8 @@ export class DashboardService
             this.getSavedSqlParameterReferences(
                 account,
                 projectUuid,
-                uniq(savedSources.flatMap((tile) => tile.savedSqlUuid ?? [])),
+                uniq(sources.flatMap((tile) => tile?.savedSqlUuid ?? [])),
                 projectDefinitions,
-            )
-                .then(toLookup)
-                .catch(getFailedResults),
-            (composerUuids.length === 0
-                ? Promise.resolve(new Map<string, ParameterReferencesResult>())
-                : this.getComposerChartService().getParameterReferences(
-                      account,
-                      projectUuid,
-                      composerUuids,
-                      projectDefinitions,
-                  )
             )
                 .then(toLookup)
                 .catch(getFailedResults),
@@ -1393,16 +1131,12 @@ export class DashboardService
                     ),
                 };
             }
-            const result = isComposerChartTileRequest(source)
-                ? composerResults(source.composerChartUuid)
-                : (source.savedChartUuid &&
-                      chartResults(source.savedChartUuid)) ||
-                  (source.savedSqlUuid && sqlResults(source.savedSqlUuid));
-            return {
-                tileUuid,
-                ...(result ||
-                    parameterReferencesFailure('Tile has no saved chart')),
-            };
+            const result =
+                (source.savedChartUuid &&
+                    chartResults(source.savedChartUuid)) ||
+                (source.savedSqlUuid && sqlResults(source.savedSqlUuid)) ||
+                parameterReferencesFailure('Tile has no saved chart');
+            return { tileUuid, ...result };
         });
     }
 
@@ -1542,17 +1276,13 @@ export class DashboardService
                         ? [explore]
                         : [];
                 });
-                // A project parameter wins over a model's unprefixed copy of its name, as in queries
-                const definitions = {
-                    ...queryExplores.reduce<ParameterDefinitions>(
-                        (acc, explore) => ({
-                            ...acc,
-                            ...getExploreParameterDefinitions(explore),
-                        }),
-                        {},
-                    ),
-                    ...projectDefinitions,
-                };
+                const definitions = queryExplores.reduce<ParameterDefinitions>(
+                    (acc, explore) => ({
+                        ...acc,
+                        ...getExploreParameterDefinitions(explore),
+                    }),
+                    projectDefinitions,
+                );
                 results.set(chart.uuid, {
                     parameterReferences,
                     parameterDefinitions: getReferencedParameterDefinitions(
@@ -1804,7 +1534,6 @@ export class DashboardService
                 userId: user.userUuid,
                 properties: {
                     dashboardId: dashboard.uuid,
-                    dashboardSlug: dashboard.slug,
                     organizationId: dashboard.organizationUuid,
                     projectId: dashboard.projectUuid,
                     parametersCount: Object.keys(dashboard.parameters || {})
@@ -2343,7 +2072,6 @@ export class DashboardService
         projectUuid: UUID,
         dashboard: CreateDashboard,
     ): Promise<Dashboard> {
-        await assertCanSaveInDevelopmentView(projectUuid);
         const resolvedSpaceUuid =
             dashboard.spaceUuid ??
             (await this.spacePermissionService.getFirstViewableSpaceUuid(
@@ -2435,11 +2163,6 @@ export class DashboardService
         }
         DashboardService.assertControlOrder(
             createDashboard.config?.controlOrder,
-        );
-        assertDashboardWithinLimits(
-            { tiles: createDashboard.tiles, tabs: createDashboard.tabs ?? [] },
-            this.lightdashConfig.dashboard,
-            null,
         );
         const newDashboard = await this.dashboardModel.create(
             space.uuid,
@@ -2588,7 +2311,6 @@ export class DashboardService
         data: DuplicateDashboardParams,
         options?: { embedWriteSpaceUuids?: string[] },
     ): Promise<Dashboard> {
-        await assertCanSaveInDevelopmentView(projectUuid);
         const dashboardDao = await this.dashboardModel.getByIdOrSlug(
             dashboardUuidOrSlug,
             { projectUuid },
@@ -2692,35 +2414,17 @@ export class DashboardService
             ownerUserUuid: DashboardService.getDefaultOwnerUserUuid(user),
         };
 
-        // Composer tiles join in the second version, once their charts are copied
-        const hasComposerTiles = duplicatedDashboard.tiles.some(
-            isDashboardComposerChartTile,
-        );
         const newDashboard = await this.dashboardModel.create(
             targetSpaceUuid,
-            {
-                ...duplicatedDashboard,
-                tiles: duplicatedDashboard.tiles.filter(
-                    (tile) => !isDashboardComposerChartTile(tile),
-                ),
-            },
+            duplicatedDashboard,
             user,
             projectUuid,
         );
 
-        if (hasChartsInDashboard(newDashboard) || hasComposerTiles) {
+        if (hasChartsInDashboard(newDashboard)) {
             const tileUuidMap = new Map<string, string>();
 
-            const copiedComposerTiles = await duplicateComposerChartTiles(
-                this.composerChartModel,
-                duplicatedDashboard.tiles,
-                { dashboardUuid: newDashboard.uuid, userUuid: user.userUuid },
-            );
-            copiedComposerTiles.forEach(({ from, tile }) =>
-                tileUuidMap.set(from, tile.uuid),
-            );
-
-            const classicTiles = await Promise.all(
+            const updatedTiles = await Promise.all(
                 newDashboard.tiles.map(async (tile) => {
                     if (
                         isDashboardChartTileType(tile) &&
@@ -2750,10 +2454,6 @@ export class DashboardService
                     return tile;
                 }),
             );
-            const updatedTiles = [
-                ...classicTiles,
-                ...copiedComposerTiles.map(({ tile }) => tile),
-            ];
 
             const remapTileUuidKeys = <T>(
                 byTileUuid: Record<string, T>,
@@ -2769,25 +2469,21 @@ export class DashboardService
             ): Record<string, DashboardTileTarget> | undefined =>
                 tileTargets && remapTileUuidKeys(tileTargets);
 
-            // From the source: the first version dropped the composer tiles' targets
-            const remappedFilters: typeof duplicatedDashboard.filters = {
-                dimensions: duplicatedDashboard.filters.dimensions.map(
+            const remappedFilters: typeof newDashboard.filters = {
+                dimensions: newDashboard.filters.dimensions.map((filter) => ({
+                    ...filter,
+                    tileTargets: remapTileTargets(filter.tileTargets),
+                })),
+                metrics: newDashboard.filters.metrics.map((filter) => ({
+                    ...filter,
+                    tileTargets: remapTileTargets(filter.tileTargets),
+                })),
+                tableCalculations: newDashboard.filters.tableCalculations.map(
                     (filter) => ({
                         ...filter,
                         tileTargets: remapTileTargets(filter.tileTargets),
                     }),
                 ),
-                metrics: duplicatedDashboard.filters.metrics.map((filter) => ({
-                    ...filter,
-                    tileTargets: remapTileTargets(filter.tileTargets),
-                })),
-                tableCalculations:
-                    duplicatedDashboard.filters.tableCalculations.map(
-                        (filter) => ({
-                            ...filter,
-                            tileTargets: remapTileTargets(filter.tileTargets),
-                        }),
-                    ),
             };
 
             await this.dashboardModel.addVersion(
@@ -2797,20 +2493,20 @@ export class DashboardService
                     filters: remappedFilters,
                     tabs: newTabs,
                     parameters: newDashboard.parameters,
-                    config: duplicatedDashboard.config && {
-                        ...duplicatedDashboard.config,
-                        ...(duplicatedDashboard.config.dateZoomConfig && {
+                    config: newDashboard.config && {
+                        ...newDashboard.config,
+                        ...(newDashboard.config.dateZoomConfig && {
                             dateZoomConfig: {
-                                ...duplicatedDashboard.config.dateZoomConfig,
+                                ...newDashboard.config.dateZoomConfig,
                                 tileTargets: remapTileUuidKeys(
-                                    duplicatedDashboard.config.dateZoomConfig
+                                    newDashboard.config.dateZoomConfig
                                         .tileTargets,
                                 ),
                             },
                         }),
-                        ...(duplicatedDashboard.config.parameterControls && {
+                        ...(newDashboard.config.parameterControls && {
                             parameterControls:
-                                duplicatedDashboard.config.parameterControls.map(
+                                newDashboard.config.parameterControls.map(
                                     (control) => ({
                                         ...control,
                                         parameters: Object.fromEntries(
@@ -3226,7 +2922,6 @@ export class DashboardService
                 projectUuid: options?.projectUuid,
             },
         );
-        await assertCanSaveInDevelopmentView(existingDashboardDao.projectUuid);
         const { preserveVerification, ...incomingFields } = dashboard;
         let dashboardFields = incomingFields;
 
@@ -3259,17 +2954,6 @@ export class DashboardService
             projectUuid: existingDashboardDao.projectUuid,
             organizationUuid: existingDashboardDao.organizationUuid,
         });
-
-        if (isDashboardVersionedFields(incomingFields)) {
-            assertDashboardWithinLimits(
-                {
-                    tiles: incomingFields.tiles,
-                    tabs: incomingFields.tabs ?? [],
-                },
-                this.lightdashConfig.dashboard,
-                existingDashboardDao,
-            );
-        }
 
         if (
             isDashboardVersionedFields(incomingFields) &&
@@ -3745,56 +3429,6 @@ export class DashboardService
             affectedCharts.map((chart) => this.savedChartModel.get(chart.uuid)),
         );
 
-        if (
-            this.createAuditedAbility(user).cannot(
-                'manage',
-                subject('CustomFields', {
-                    organizationUuid: dashboard.organizationUuid,
-                    projectUuid: dashboard.projectUuid,
-                }),
-            )
-        ) {
-            const account = fromSession(user);
-            const savedMetric = registry[existingIndex];
-            // A metric no chart uses has no explore: changed SQL needs the permission
-            const needsPermission =
-                affected.length > 0
-                    ? (
-                          await Promise.all(
-                              affected.map((chart) =>
-                                  this.projectService.getCustomMetricsNeedingPermission(
-                                      {
-                                          account,
-                                          projectUuid: chart.projectUuid,
-                                          exploreName:
-                                              chart.metricQuery.exploreName,
-                                          additionalMetrics: [metric],
-                                          // The chart's own metric: the registry may hold SQL a rollback restored
-                                          savedAdditionalMetrics: (
-                                              chart.metricQuery
-                                                  .additionalMetrics ?? []
-                                          ).filter(
-                                              (chartMetric) =>
-                                                  getItemId(chartMetric) ===
-                                                  metricId,
-                                          ),
-                                      },
-                                  ),
-                              ),
-                          )
-                      ).some((metrics) => metrics.length > 0)
-                    : getNewHandWrittenAdditionalMetrics(
-                          [metric],
-                          [savedMetric],
-                          {},
-                      ).length > 0;
-            if (needsPermission) {
-                throw new ForbiddenError(
-                    getCustomMetricSqlPermissionMessage([metric]),
-                );
-            }
-        }
-
         const updatedRegistry = [
             ...registry.slice(0, existingIndex),
             metric,
@@ -3802,8 +3436,6 @@ export class DashboardService
         ];
         if (!dryRun) {
             await this.savedChartModel.transaction(async (tx) => {
-                // Waits for a rollback of this dashboard rather than locking its charts in another order
-                await this.dashboardModel.lockForVersioning(dashboard.uuid, tx);
                 await this.dashboardModel.updateLatestVersionConfig(
                     dashboard.uuid,
                     {
@@ -4995,11 +4627,10 @@ export class DashboardService
     }
 
     async rollback(
-        account: RegisteredAccount,
+        user: SessionUser,
         dashboardUuidOrSlug: UuidOrSlug,
         versionUuid: UUID,
     ): Promise<void> {
-        const user = toSessionUser(account);
         const dashboardDao =
             await this.dashboardModel.getByIdOrSlug(dashboardUuidOrSlug);
 
@@ -5017,7 +4648,7 @@ export class DashboardService
                 dashboardUuid: dashboardDao.uuid,
                 spaceUuid: dashboardDao.spaceUuid,
             });
-        const auditedAbility = this.createAuditedAbility(account);
+        const auditedAbility = this.createAuditedAbility(user);
         if (
             auditedAbility.cannot(
                 'manage',
@@ -5045,58 +4676,14 @@ export class DashboardService
         if (!targetVersion) {
             throw new NotFoundError('Dashboard version not found');
         }
-        assertDashboardWithinLimits(
-            targetVersion,
-            this.lightdashConfig.dashboard,
-            dashboardDao,
-        );
+
         const agentIdentity = getContentWriteAgentIdentity({
             userUuid: user.userUuid,
             organizationUuid: dashboardDao.organizationUuid,
         });
 
-        // Only rollback charts that belong to the dashboard
-        const uniqueChartUuids = [
-            ...new Set(
-                targetVersion.tiles
-                    .filter(
-                        (tile) =>
-                            isDashboardChartTileType(tile) &&
-                            tile.properties.savedChartUuid &&
-                            tile.properties.belongsToDashboard === true,
-                    )
-                    .map((tile) =>
-                        isDashboardChartTileType(tile)
-                            ? tile.properties.savedChartUuid!
-                            : '',
-                    )
-                    .filter(Boolean),
-            ),
-        ];
-
-        const chartRestores = await this.savedChartService.assertCanRestoreAt(
-            account,
-            uniqueChartUuids,
-            targetVersion.updatedAt,
-        );
-
         // Rollback dashboard and all owned charts in a single transaction
         await this.savedChartModel.transaction(async (tx) => {
-            // Dashboard before its charts, the order permanent delete takes them in
-            await this.dashboardModel.lockForVersioning(dashboardDao.uuid, tx);
-            await this.savedChartService.lockCheckedRestores(chartRestores, tx);
-            await assertCanRollbackComposerCharts(
-                this.composerChartModel,
-                this.getComposerChartService,
-                account,
-                {
-                    organizationUuid: dashboardDao.organizationUuid,
-                    projectUuid: dashboardDao.projectUuid,
-                },
-                targetVersion,
-                tx,
-            );
-
             // Rollback dashboard version
             await this.dashboardModel.addVersion(
                 dashboardDao.uuid,
@@ -5113,26 +4700,54 @@ export class DashboardService
                 agentIdentity,
             );
 
-            // Charts created after the target version have no restore and stay as they are
-            await Promise.all(
-                chartRestores.map((restore) =>
-                    this.savedChartModel.createVersion(
-                        restore.chartUuid,
-                        restore.restored,
-                        user,
-                        tx,
-                        undefined,
-                        agentIdentity,
-                    ),
+            // Only rollback charts that belong to the dashboard
+            const uniqueChartUuids = [
+                ...new Set(
+                    targetVersion.tiles
+                        .filter(
+                            (tile) =>
+                                isDashboardChartTileType(tile) &&
+                                tile.properties.savedChartUuid &&
+                                tile.properties.belongsToDashboard === true,
+                        )
+                        .map((tile) =>
+                            isDashboardChartTileType(tile)
+                                ? tile.properties.savedChartUuid!
+                                : '',
+                        )
+                        .filter(Boolean),
                 ),
-            );
-            await rollbackComposerCharts(
-                this.composerChartModel,
-                targetVersion.tiles,
-                targetVersion.versionUuid,
-                user.userUuid,
-                tx,
-            );
+            ];
+
+            // Rollback each dashboard-owned chart to its version at the target dashboard version time
+            if (uniqueChartUuids.length > 0) {
+                this.logger.info(
+                    `Rolling back ${uniqueChartUuids.length} dashboard-owned charts`,
+                );
+
+                await Promise.all(
+                    uniqueChartUuids.map(async (chartUuid) => {
+                        const result =
+                            await this.savedChartModel.rollbackToVersionAtTimestamp(
+                                chartUuid,
+                                targetVersion.updatedAt,
+                                user,
+                                tx,
+                                agentIdentity,
+                            );
+
+                        if (result) {
+                            this.logger.info(`Rolled back chart ${chartUuid}`);
+                        } else {
+                            this.logger.warn(
+                                `No chart version found for ${chartUuid} at timestamp ${targetVersion.updatedAt}. Chart may have been created after this dashboard version.`,
+                            );
+                        }
+                    }),
+                );
+            } else {
+                this.logger.info('No dashboard-owned charts to rollback');
+            }
         });
 
         this.analytics.track({
@@ -5228,11 +4843,6 @@ export class DashboardService
                 'Dashboard tile positions must cover every chart within the 36-column grid without overlap.',
             );
         }
-        assertDashboardWithinLimits(
-            { tiles: data.charts.map(() => ({})), tabs: [] },
-            this.lightdashConfig.dashboard,
-            null,
-        );
         // 1. Create empty dashboard
         const emptyDashboard: CreateDashboard = {
             name: data.name,

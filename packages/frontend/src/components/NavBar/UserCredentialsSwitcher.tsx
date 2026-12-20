@@ -58,12 +58,6 @@ const UserCredentialsSwitcher = () => {
         );
     }, [userWarehouseCredentials, activeProject]);
 
-    const requiresUserCredentials =
-        !!activeProject?.warehouseConnection?.requireUserCredentials;
-    const allowsOptionalCredentials = allowsOptionalUserCredentials(
-        activeProject?.warehouseConnection,
-    );
-
     // Listen for SnowflakeTokenError in query client
     useEffect(() => {
         const unsubscribe = queryClient.getQueryCache().subscribe((event) => {
@@ -77,7 +71,8 @@ const UserCredentialsSwitcher = () => {
                     if (
                         error?.error?.name ===
                             'MissingWarehouseCredentialsError' &&
-                        requiresUserCredentials
+                        activeProject?.warehouseConnection
+                            ?.requireUserCredentials
                     ) {
                         setShowCreateModalOnPageLoad(true);
                         setIsCreatingCredentials(true);
@@ -87,10 +82,8 @@ const UserCredentialsSwitcher = () => {
                         error?.error?.name === 'SnowflakeTokenError' &&
                         activeProject?.warehouseConnection?.type ===
                             'snowflake' &&
-                        (requiresUserCredentials ||
-                            (allowsOptionalCredentials &&
-                                error?.error?.data
-                                    ?.requiresUserReauthentication === true))
+                        activeProject?.warehouseConnection
+                            ?.requireUserCredentials
                     ) {
                         console.info('Triggering reauth modal for Snowflake');
                         setShowCreateModalOnPageLoad(true);
@@ -100,7 +93,8 @@ const UserCredentialsSwitcher = () => {
                         error?.error?.name === 'DatabricksTokenError' &&
                         activeProject?.warehouseConnection?.type ===
                             'databricks' &&
-                        requiresUserCredentials
+                        activeProject?.warehouseConnection
+                            ?.requireUserCredentials
                     ) {
                         console.info('Triggering reauth modal for Databricks');
                         setShowCreateModalOnPageLoad(true);
@@ -110,7 +104,8 @@ const UserCredentialsSwitcher = () => {
                         error?.error?.name === 'BigqueryTokenError' &&
                         activeProject?.warehouseConnection?.type ===
                             'bigquery' &&
-                        requiresUserCredentials
+                        activeProject?.warehouseConnection
+                            ?.requireUserCredentials
                     ) {
                         console.info('Triggering reauth modal for BigQuery');
                         setShowCreateModalOnPageLoad(true);
@@ -120,7 +115,8 @@ const UserCredentialsSwitcher = () => {
                         error?.error?.name === 'RedshiftIamTokenError' &&
                         activeProject?.warehouseConnection?.type ===
                             'redshift' &&
-                        requiresUserCredentials
+                        activeProject?.warehouseConnection
+                            ?.requireUserCredentials
                     ) {
                         console.info('Triggering reauth modal for Redshift');
                         setShowCreateModalOnPageLoad(true);
@@ -134,8 +130,7 @@ const UserCredentialsSwitcher = () => {
     }, [
         queryClient,
         activeProject?.warehouseConnection?.type,
-        requiresUserCredentials,
-        allowsOptionalCredentials,
+        activeProject?.warehouseConnection?.requireUserCredentials,
     ]);
 
     useEffect(() => {
@@ -165,8 +160,9 @@ const UserCredentialsSwitcher = () => {
     // Show the switcher when personal credentials are mandatory, or when they
     // are optional for this warehouse type and the user already has some
     const isSwitcherVisible =
-        requiresUserCredentials ||
-        (allowsOptionalCredentials && !!compatibleCredentials?.length);
+        activeProject?.warehouseConnection?.requireUserCredentials ||
+        (allowsOptionalUserCredentials(activeProject?.warehouseConnection) &&
+            !!compatibleCredentials?.length);
 
     if (
         isLoadingCredentials ||
@@ -244,12 +240,7 @@ const UserCredentialsSwitcher = () => {
                                 : undefined
                         }
                         description={
-                            !showCreateModalOnPageLoad ? undefined : !requiresUserCredentials ? (
-                                <Text>
-                                    Your Snowflake sign-in has expired. Sign in
-                                    again to continue.
-                                </Text>
-                            ) : (
+                            showCreateModalOnPageLoad ? (
                                 <Text>
                                     The admin of your organization "
                                     {user.data?.organizationName}" requires that
@@ -259,7 +250,7 @@ const UserCredentialsSwitcher = () => {
                                     )}{' '}
                                     to continue.
                                 </Text>
-                            )
+                            ) : undefined
                         }
                         nameValue={
                             showCreateModalOnPageLoad ? 'Default' : undefined
@@ -273,13 +264,7 @@ const UserCredentialsSwitcher = () => {
                                 userWarehouseCredentialsUuid: data.uuid,
                             });
                         }}
-                        onClose={() => {
-                            setIsCreatingCredentials(false);
-                            // "Create new" must not reopen as the expired sign-in prompt
-                            if (!requiresUserCredentials) {
-                                setShowCreateModalOnPageLoad(false);
-                            }
-                        }}
+                        onClose={() => setIsCreatingCredentials(false)}
                     />
                 </AppColorSchemeScope>
             )}

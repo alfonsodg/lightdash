@@ -27,7 +27,6 @@ const makePrompt = (promptUuid = 'prompt-1'): AiWebAppPrompt => ({
     threadUuid: 'thread-uuid',
     threadCreatedFrom: 'web_app',
     threadEmbedSpaceUuid: null,
-    threadEmbedOwnerIdentifier: null,
     externalUserId: null,
     createdByUserUuid: 'user-uuid',
     userUuid: 'user-uuid',
@@ -354,7 +353,7 @@ describe('SQL approved earlier in the same turn', () => {
         );
         await turns.call('createContent', 'create-1', approvedSql);
 
-        expect(output.metadata?.status).toBe('rejected');
+        expect(output.metadata?.status).toBe('error');
         expect(turns.runSqlJob).not.toHaveBeenCalled();
         expect(turns.asked).toEqual(['query-1', 'create-1']);
     });
@@ -516,7 +515,7 @@ describe('SQL approved earlier in the same turn', () => {
 });
 
 test.each(['createContent', 'editContent'] as const)(
-    '%s records rejection before its tool output reports it',
+    '%s records rejection before its tool output handles the error',
     async (toolName) => {
         const turns = makeTurns();
         turns.answer('rejected-chart', 'rejected');
@@ -525,7 +524,7 @@ test.each(['createContent', 'editContent'] as const)(
             'rejected-chart',
             approvedSql,
         );
-        expect(result.metadata?.status).toBe('rejected');
+        expect(result.metadata?.status).toBe('error');
         expect(turns.recordRefusal).toHaveBeenCalledExactlyOnceWith(
             toolName === 'createContent' ? 'create' : 'update',
             'sql_approval_rejected',

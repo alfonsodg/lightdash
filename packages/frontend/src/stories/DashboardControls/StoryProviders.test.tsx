@@ -27,13 +27,7 @@ const StoreProbe: FC = () => {
 describe('StoryFrame', () => {
     it('seeds the dashboard tiles into the store', () => {
         renderWithProviders(
-            <StoryFrame
-                startOfWeek={null}
-                sections={sections}
-                hasParameters
-                isManyFields={false}
-                dateZoom={{}}
-            >
+            <StoryFrame startOfWeek={null} sections={sections}>
                 <StoreProbe />
             </StoryFrame>,
         );
@@ -44,13 +38,7 @@ describe('StoryFrame', () => {
 
     it('rebuilds the store when the sections change', () => {
         const { rerender } = renderWithProviders(
-            <StoryFrame
-                startOfWeek={null}
-                sections={sections}
-                hasParameters
-                isManyFields={false}
-                dateZoom={{}}
-            >
+            <StoryFrame startOfWeek={null} sections={sections}>
                 <StoreProbe />
             </StoryFrame>,
         );
@@ -58,13 +46,7 @@ describe('StoryFrame', () => {
             'Customers,Orders',
         );
         rerender(
-            <StoryFrame
-                startOfWeek={null}
-                sections={[]}
-                hasParameters
-                isManyFields={false}
-                dateZoom={{}}
-            >
+            <StoryFrame startOfWeek={null} sections={[]}>
                 <StoreProbe />
             </StoryFrame>,
         );

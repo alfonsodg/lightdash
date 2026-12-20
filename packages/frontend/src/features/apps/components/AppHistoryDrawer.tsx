@@ -22,8 +22,6 @@ type Props = Pick<
 > & {
     opened: boolean;
     onClose: () => void;
-    /** Matches the host's chat column; null falls back to the default size. */
-    width: number | null;
 };
 
 /**
@@ -31,21 +29,16 @@ type Props = Pick<
  * slid over the chat. "Back to chat" and the overlay both close it; the
  * host owns what Preview and Restore do.
  */
-const AppHistoryDrawer: FC<Props> = ({
-    opened,
-    onClose,
-    width,
-    ...panelProps
-}) => (
+const AppHistoryDrawer: FC<Props> = ({ opened, onClose, ...panelProps }) => (
     <Drawer.Root
         opened={opened}
         onClose={onClose}
         position="left"
-        size={width ?? 'lg'}
+        size="lg"
         lockScroll={false}
         classNames={{ inner: classes.inner, content: classes.content }}
     >
-        <Drawer.Overlay opacity={0} blur={0} />
+        <Drawer.Overlay opacity={0.1} blur={0} />
         <Drawer.Content aria-label="Project history">
             <Drawer.Body className={classes.body}>
                 <AppVersionHistoryPanel
@@ -53,7 +46,7 @@ const AppHistoryDrawer: FC<Props> = ({
                     onBack={onClose}
                     onClose={null}
                     emptyPromptLabel={null}
-                    versionTime="absolute"
+                    olderVersionTime="relative"
                 />
             </Drawer.Body>
         </Drawer.Content>

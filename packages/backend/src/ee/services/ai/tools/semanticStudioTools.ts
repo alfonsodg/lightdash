@@ -1,9 +1,7 @@
 import {
-    listChangesToolDefinition,
     proposeSemanticLayerChangeToolDefinition,
     readSemanticModelToolDefinition,
     type SemanticLayerDraftItemResult,
-    type StudioChangeSummary,
     type ToolProposeSemanticLayerChangeOutput,
 } from '@lightdash/common';
 import { tool } from 'ai';
@@ -42,10 +40,6 @@ const renderProposedModel = (
         ...advice.map((line) => `  advice: ${line}`),
     ].join('\n');
 
-/** A model can escape the quotes inside a string it writes; the card shows text, so they are plain again. */
-const unescapeQuotes = (text: string | null): string | null =>
-    text === null ? null : text.replaceAll('\\"', '"');
-
 export const getProposeSemanticLayerChange = ({
     proposeSemanticLayerChange,
 }: {
@@ -53,38 +47,31 @@ export const getProposeSemanticLayerChange = ({
 }) =>
     tool({
         ...proposeSemanticLayerChangeToolDefinition.for('agent'),
-        execute: async ({ models, changeName, note, options }) => {
+        execute: async ({ models }) => {
             try {
-                const { results, diffs, draftChangeUuid, startedChange } =
-                    await proposeSemanticLayerChange(models, changeName);
-                const advised = results.map((result) => {
-                    const created = diffs.find(
-                        ({ model, contentBefore }) =>
-                            model === result.model && contentBefore === null,
-                    );
-                    return {
-                        result,
-                        advice:
-                            result.status === 'ready' && created?.contentAfter
-                                ? findNewModelAdvice(
-                                      result.model,
-                                      created.contentAfter,
-                                  )
-                                : [],
-                    };
-                });
+                const { results, diffs, draftChangeUuid } =
+                    await proposeSemanticLayerChange(models);
                 const output: ToolProposeSemanticLayerChangeOutput = {
                     result: [
-                        ...advised.map(({ result, advice }) =>
-                            renderProposedModel(result, advice),
-                        ),
-                        ...(startedChange
-                            ? [
-                                  `Started draft "${startedChange.name}" and checked it out.`,
-                              ]
-                            : []),
+                        ...results.map((result) => {
+                            const created = diffs.find(
+                                ({ model, contentBefore }) =>
+                                    model === result.model &&
+                                    contentBefore === null,
+                            );
+                            return renderProposedModel(
+                                result,
+                                result.status === 'ready' &&
+                                    created?.contentAfter
+                                    ? findNewModelAdvice(
+                                          result.model,
+                                          created.contentAfter,
+                                      )
+                                    : [],
+                            );
+                        }),
                         draftChangeUuid
-                            ? "This joined the person's draft, and its card shows them what changed, your note and your options, so write nothing more. Nothing is published until they publish the draft."
+                            ? "This joined the person's draft and they see its diff. Nothing is live until they apply the draft."
                             : 'Nothing joined the draft.',
                     ].join('\n'),
                     metadata: {
@@ -92,16 +79,6 @@ export const getProposeSemanticLayerChange = ({
                         models: results,
                         diffs,
                         draftChangeUuid,
-                        startedChange,
-                        needsFollowUp: advised.some(
-                            ({ advice }) => advice.length > 0,
-                        ),
-                        note: draftChangeUuid ? unescapeQuotes(note) : null,
-                        options: draftChangeUuid
-                            ? options.map(
-                                  (option) => unescapeQuotes(option) ?? option,
-                              )
-                            : [],
                     },
                     structuredContent: { models: results },
                 };
@@ -130,7 +107,7 @@ export const getReadSemanticModel = ({
                         return `${read.inDraft ? 'This is the draft of this model; it is not live yet.\n' : ''}${read.content}`;
                     }
                     return read.inDraft
-                        ? `The draft removes ${name}; it is still live until the draft is published.`
+                        ? `The draft removes ${name}; it is still live until the draft is applied.`
                         : `No model is named ${name}. Models: ${read.modelNames.join(', ') || 'none yet'}.`;
                 };
                 return {
@@ -143,25 +120,6 @@ export const getReadSemanticModel = ({
                     error,
                     'Error reading the semantic model.',
                 );
-            }
-        },
-    });
-
-export const getListChanges = (
-    listChanges: () => Promise<StudioChangeSummary[]>,
-) =>
-    tool({
-        ...listChangesToolDefinition.for('agent'),
-        execute: async () => {
-            try {
-                const changes = await listChanges();
-                return {
-                    result: JSON.stringify(changes),
-                    structuredContent: { changes },
-                    metadata: { status: 'success' as const },
-                };
-            } catch (error) {
-                return toolErrorOutput(error, 'Error listing your changes.');
             }
         },
     });

@@ -223,7 +223,6 @@ const buildService = ({
         } as never,
         coderService: {} as never,
         documentService: {} as never,
-        composerChartService: {} as never,
         dashboardService: {} as never,
         projectService: {} as never,
         promoteService: {} as never,
@@ -236,7 +235,6 @@ const buildService = ({
             appModel: appModel as never,
         }),
         chartRegistryClient: {} as never,
-        contentDraftModel: {} as never,
         contentVerificationModel: {
             getByContent: async () => null,
         } as never,

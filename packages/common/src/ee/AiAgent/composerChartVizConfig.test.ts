@@ -1,6 +1,4 @@
-import { toComposerResultRows } from '../../composer/composerResultChart';
 import { DimensionType } from '../../types/field';
-import { type SortField } from '../../types/metricQuery';
 import { QuerySourceType } from '../../types/querySources';
 import { type ResultColumn } from '../../types/results';
 import { ChartType } from '../../types/savedCharts';
@@ -14,6 +12,7 @@ import {
     getComposerBigNumber,
     getComposerChartStage,
     getComposerRunQueryChart,
+    toComposerResultRows,
 } from './composerChartVizConfig';
 import {
     composerChartVizConfigSchema,
@@ -161,56 +160,30 @@ describe('getComposerRunQueryChart', () => {
             }),
         );
         expect(result.metricQuery.dimensions).toEqual([
-            'orders_month',
-            'status',
+            'composer_result_orders_month',
+            'composer_result_status',
         ]);
-        expect(result.metricQuery.metrics).toEqual(['revenue']);
-        expect(result.fields.orders_month).toMatchObject({
+        expect(result.metricQuery.metrics).toEqual(['composer_result_revenue']);
+        expect(result.fields.composer_result_orders_month).toMatchObject({
             type: DimensionType.DATE,
-            table: '<composer>',
+            table: 'composer_result',
             name: 'orders_month',
         });
-        expect(result.fields.revenue).toMatchObject({
-            table: '<composer>',
+        expect(result.fields.composer_result_revenue).toMatchObject({
+            table: 'composer_result',
             name: 'revenue',
         });
         expect(result.chartConfig).toMatchObject({
             type: ChartType.CARTESIAN,
             config: {
                 layout: {
-                    xField: 'orders_month',
-                    yField: ['revenue'],
+                    xField: 'composer_result_orders_month',
+                    yField: ['composer_result_revenue'],
                 },
                 eChartsConfig: { series: [{ type: 'bar' }] },
             },
         });
-        expect(result.pivotColumns).toEqual(['status']);
-    });
-
-    test('names a dotted column by its column name and refuses one that shares its id', () => {
-        const dotted: ResultColumn = {
-            reference: 'orders.status',
-            type: DimensionType.STRING,
-        };
-        const build = (extra: ResultColumn[]) =>
-            getComposerRunQueryChart({
-                columns: [...columns, dotted, ...extra],
-                vizConfig: viz({
-                    type: 'bar',
-                    x: 'orders.status',
-                    y: ['revenue'],
-                }),
-                metadata: { title: '', description: '' },
-                customChartTypeSlots: [],
-            });
-        expect(build([]).metricQuery.dimensions).toEqual(['orders__status']);
-        expect(() =>
-            build([
-                { reference: 'orders__status', type: DimensionType.STRING },
-            ]),
-        ).toThrow(
-            'Columns "orders.status" and "orders__status" cannot be charted together',
-        );
+        expect(result.pivotColumns).toEqual(['composer_result_status']);
     });
 
     test('stacked bar sets stack on the series', () => {
@@ -227,36 +200,11 @@ describe('getComposerRunQueryChart', () => {
             config: {
                 layout: { stack: true },
                 eChartsConfig: {
-                    series: [{ stack: 'revenue' }],
+                    series: [{ stack: 'composer_result_revenue' }],
                 },
             },
         });
     });
-
-    test.each([false, true])(
-        'stacked bar without groupBy puts every y in one stack (horizontal: %s)',
-        (horizontal) => {
-            const { chartConfig } = chart(
-                viz({
-                    type: 'bar',
-                    horizontal,
-                    x: 'orders_month',
-                    y: ['revenue', 'order_count'],
-                    stack: true,
-                }),
-            );
-            expect(chartConfig).toMatchObject({
-                config: {
-                    eChartsConfig: {
-                        series: [
-                            { stack: 'stack-all-series' },
-                            { stack: 'stack-all-series' },
-                        ],
-                    },
-                },
-            });
-        },
-    );
 
     test('horizontal bar flips axes', () => {
         const { chartConfig } = chart(
@@ -277,8 +225,13 @@ describe('getComposerRunQueryChart', () => {
         const { metricQuery, chartConfig, pivotColumns } = chart(
             viz({ type: 'line' }),
         );
-        expect(metricQuery.dimensions).toEqual(['orders_month']);
-        expect(metricQuery.metrics).toEqual(['revenue', 'order_count']);
+        expect(metricQuery.dimensions).toEqual([
+            'composer_result_orders_month',
+        ]);
+        expect(metricQuery.metrics).toEqual([
+            'composer_result_revenue',
+            'composer_result_order_count',
+        ]);
         expect(chartConfig).toMatchObject({
             config: {
                 eChartsConfig: {
@@ -286,13 +239,13 @@ describe('getComposerRunQueryChart', () => {
                         {
                             type: 'line',
                             encode: {
-                                yRef: { field: 'revenue' },
+                                yRef: { field: 'composer_result_revenue' },
                             },
                         },
                         {
                             type: 'line',
                             encode: {
-                                yRef: { field: 'order_count' },
+                                yRef: { field: 'composer_result_order_count' },
                             },
                         },
                     ],
@@ -320,7 +273,7 @@ describe('getComposerRunQueryChart', () => {
                 },
             },
         });
-        expect(pivotColumns).toEqual(['status']);
+        expect(pivotColumns).toEqual(['composer_result_status']);
     });
 
     test('y2 goes on the secondary axis', () => {
@@ -333,7 +286,10 @@ describe('getComposerRunQueryChart', () => {
                 labels: { x: null, y: 'Revenue', y2: 'Orders' },
             }),
         );
-        expect(metricQuery.metrics).toEqual(['revenue', 'order_count']);
+        expect(metricQuery.metrics).toEqual([
+            'composer_result_revenue',
+            'composer_result_order_count',
+        ]);
         expect(chartConfig).toMatchObject({
             config: {
                 eChartsConfig: {
@@ -389,7 +345,7 @@ describe('getComposerRunQueryChart', () => {
         );
         expect(chartConfig).toMatchObject({
             config: {
-                layout: { xField: 'order_count' },
+                layout: { xField: 'composer_result_order_count' },
                 eChartsConfig: { series: [{ type: 'scatter' }] },
             },
         });
@@ -404,12 +360,12 @@ describe('getComposerRunQueryChart', () => {
                 groupBy: ['orders_month'],
             }),
         );
-        expect(metricQuery.dimensions).toEqual(['status']);
+        expect(metricQuery.dimensions).toEqual(['composer_result_status']);
         expect(chartConfig).toMatchObject({
             type: ChartType.PIE,
             config: {
-                groupFieldIds: ['status'],
-                metricId: 'revenue',
+                groupFieldIds: ['composer_result_status'],
+                metricId: 'composer_result_revenue',
             },
         });
         expect(pivotColumns).toEqual([]);
@@ -421,7 +377,7 @@ describe('getComposerRunQueryChart', () => {
         );
         expect(chartConfig).toMatchObject({
             type: ChartType.FUNNEL,
-            config: { fieldId: 'revenue' },
+            config: { fieldId: 'composer_result_revenue' },
         });
     });
 
@@ -434,11 +390,13 @@ describe('getComposerRunQueryChart', () => {
             }),
         );
         expect(result.metricQuery.dimensions).toEqual([]);
-        expect(result.metricQuery.metrics).toEqual(['order_count']);
+        expect(result.metricQuery.metrics).toEqual([
+            'composer_result_order_count',
+        ]);
         expect(result.chartConfig).toEqual({
             type: ChartType.BIG_NUMBER,
             config: {
-                selectedField: 'order_count',
+                selectedField: 'composer_result_order_count',
                 showBigNumberLabel: true,
                 showTableNamesInLabel: false,
                 label: 'Orders',
@@ -450,10 +408,13 @@ describe('getComposerRunQueryChart', () => {
         const result = chart(viz({ type: 'table' }));
         expect(result.chartConfig).toEqual({ type: ChartType.TABLE });
         expect(result.metricQuery.dimensions).toEqual([
-            'orders_month',
-            'status',
+            'composer_result_orders_month',
+            'composer_result_status',
         ]);
-        expect(result.metricQuery.metrics).toEqual(['revenue', 'order_count']);
+        expect(result.metricQuery.metrics).toEqual([
+            'composer_result_revenue',
+            'composer_result_order_count',
+        ]);
         expect(result.pivotColumns).toEqual([]);
     });
 
@@ -469,14 +430,14 @@ describe('getComposerRunQueryChart', () => {
                 dataAppVizUuid: 'viz-uuid',
                 dataAppVizVersion: 3,
                 fieldMapping: {
-                    x: 'orders_month',
-                    series: 'status',
-                    values: ['revenue'],
+                    x: 'composer_result_orders_month',
+                    series: 'composer_result_status',
+                    values: ['composer_result_revenue'],
                 },
             },
         });
-        expect(result.pivotColumns).toEqual(['status']);
-        expect(result.metricQuery.metrics).toEqual(['revenue']);
+        expect(result.pivotColumns).toEqual(['composer_result_status']);
+        expect(result.metricQuery.metrics).toEqual(['composer_result_revenue']);
     });
 
     test('an unknown column is rejected', () => {
@@ -546,12 +507,10 @@ describe('getComposerChartStage', () => {
             name: string;
             type: DataAppVizFieldType;
         }[] = [],
-        sorts: SortField[] = [],
     ) =>
         getComposerChartStage({
             vizConfig: config,
             customChartTypeSlots,
-            sorts: { sorts, sortedMeasures: [] },
             nodeId: 'chart_stage',
             source: 'orders',
         });
@@ -587,80 +546,28 @@ describe('getComposerChartStage', () => {
         ).toEqual({
             sourceType: QuerySourceType.DUCKDB,
             nodeId: 'chart_stage',
-            sql: 'SELECT "orders_month" AS "orders_month", "say ""hi""" AS "say ""hi""", "revenue" AS "revenue", "order_count" AS "order_count" FROM "node_result"',
+            sql: 'SELECT "orders_month" AS "composer_result_orders_month", "say ""hi""" AS "composer_result_say ""hi""", "revenue" AS "composer_result_revenue", "order_count" AS "composer_result_order_count" FROM "node_result"',
             references: { node_result: 'orders' },
             pivotConfiguration: {
                 indexColumn: [
                     {
-                        reference: 'orders_month',
+                        reference: 'composer_result_orders_month',
                         type: VizIndexType.CATEGORY,
                     },
                 ],
-                groupByColumns: [{ reference: 'say "hi"' }],
+                groupByColumns: [{ reference: 'composer_result_say "hi"' }],
                 valuesColumns: [
                     {
-                        reference: 'revenue',
+                        reference: 'composer_result_revenue',
                         aggregation: VizAggregationOptions.ANY,
                     },
                     {
-                        reference: 'order_count',
+                        reference: 'composer_result_order_count',
                         aggregation: VizAggregationOptions.ANY,
                     },
                 ],
                 sortBy: undefined,
             },
-        });
-    });
-
-    test('pivots like a classic chart: source sorts kept, stacked groups past the limit folded', () => {
-        const split = (type: 'bar' | 'area', stack: boolean | null) =>
-            stage(
-                viz({
-                    type,
-                    x: 'orders_month',
-                    y: ['revenue'],
-                    groupBy: ['status'],
-                    stack,
-                }),
-                [],
-                [{ fieldId: 'revenue', descending: true }],
-            )?.pivotConfiguration;
-        expect(split('bar', true)).toMatchObject({
-            sortBy: [{ reference: 'revenue', direction: 'DESC' }],
-            foldOverflowGroups: true,
-        });
-        expect(split('area', null)).toMatchObject({
-            foldOverflowGroups: true,
-        });
-        expect(split('bar', null)?.foldOverflowGroups).toBeUndefined();
-    });
-
-    test('x that is also a y stays an index column; sorts, y-only values and the fold still apply', () => {
-        expect(
-            stage(
-                viz({
-                    type: 'bar',
-                    x: 'revenue',
-                    y: ['revenue'],
-                    groupBy: ['status'],
-                    stack: true,
-                }),
-                [],
-                [{ fieldId: 'revenue', descending: true }],
-            )?.pivotConfiguration,
-        ).toMatchObject({
-            indexColumn: [
-                { reference: 'revenue', type: VizIndexType.CATEGORY },
-            ],
-            groupByColumns: [{ reference: 'status' }],
-            valuesColumns: [
-                {
-                    reference: 'revenue',
-                    aggregation: VizAggregationOptions.ANY,
-                },
-            ],
-            sortBy: [{ reference: 'revenue', direction: 'DESC' }],
-            foldOverflowGroups: true,
         });
     });
 
@@ -680,9 +587,9 @@ describe('getComposerChartStage', () => {
             { name: 'values', type: 'metric' },
         ]);
         expect(result?.pivotConfiguration).toMatchObject({
-            indexColumn: [{ reference: 'orders_month' }],
-            groupByColumns: [{ reference: 'status' }],
-            valuesColumns: [{ reference: 'revenue' }],
+            indexColumn: [{ reference: 'composer_result_orders_month' }],
+            groupByColumns: [{ reference: 'composer_result_status' }],
+            valuesColumns: [{ reference: 'composer_result_revenue' }],
         });
     });
 });
@@ -706,8 +613,8 @@ describe('toComposerResultRows', () => {
             ]),
         ).toEqual([
             {
-                status: value('completed'),
-                revenue: value(10),
+                composer_result_status: value('completed'),
+                composer_result_revenue: value(10),
             },
         ]);
     });

@@ -35,7 +35,7 @@ describe('embed class contract', () => {
             'ld-dashboard-parameter-dropdown',
             'ld-dashboard-guided-setup',
             'ld-dashboard-export-all',
-            'ld-dashboard-control-editor',
+            'ld-dashboard-filter-rail',
             'ld-sdk-root',
             'ld-sdk-portal',
         ]);

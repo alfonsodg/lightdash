@@ -1,5 +1,8 @@
 import { z } from 'zod';
-import { structuredToolOutputSchema } from '../outputMetadata';
+import {
+    baseOutputMetadataSchema,
+    structuredToolOutputSchema,
+} from '../outputMetadata';
 import { createToolSchema } from '../toolSchemaBuilder';
 import { toolChartAsCodeMetricQuerySchema } from './toolCreateContentArgs';
 
@@ -196,12 +199,10 @@ export type ToolRunContentQueryStructuredContent = z.infer<
 >;
 
 export const toolRunContentQueryOutputSchema = structuredToolOutputSchema({
-    metadata: z.object({
-        status: z.enum(['success', 'error', 'rejected', 'timeout']),
+    metadata: baseOutputMetadataSchema.extend({
         queryCacheHit: z.boolean().optional(),
     }),
     structuredContent: toolRunContentQueryStructuredContentSchema,
-    errorStatuses: z.enum(['error', 'rejected', 'timeout']),
 });
 
 export type ToolRunContentQueryOutput = z.infer<

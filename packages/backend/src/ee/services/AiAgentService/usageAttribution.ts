@@ -22,9 +22,9 @@ export const getPromptUsageAttribution = (
         embedSpaceUuid: isSlackPrompt(prompt)
             ? null
             : prompt.threadEmbedSpaceUuid,
-        embedOwnerIdentifier: isSlackPrompt(prompt)
+        embedExternalUserId: isSlackPrompt(prompt)
             ? null
-            : (prompt.threadEmbedOwnerIdentifier ?? prompt.externalUserId),
+            : prompt.externalUserId,
     }),
     externalUserId: isSlackPrompt(prompt) ? null : prompt.externalUserId,
 });

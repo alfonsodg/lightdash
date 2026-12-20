@@ -35,7 +35,6 @@ import styles from './ContentLink.module.css';
 type ContentReferenceKind =
     | 'artifact'
     | 'chart'
-    | 'sql_chart'
     | 'dashboard'
     | 'document'
     | 'data_app'
@@ -197,7 +196,6 @@ const getIconMeta = ({
                 icon: IconSend,
             };
         case 'chart':
-        case 'sql_chart':
         default:
             return {
                 color: 'blue.7',

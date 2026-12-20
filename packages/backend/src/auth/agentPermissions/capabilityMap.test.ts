@@ -237,7 +237,6 @@ const buildAgentTools = (overrides: Partial<AiAgentArgs>) => {
         enableGenerateDataApp: true,
         enableRepoDiscovery: true,
         enableReadAttachments: true,
-        enableReadPinnedThread: true,
         enableFilterExpressions: true,
         projectContextEnabled: true,
         aiAgentMemoryEnabled: true,
@@ -293,10 +292,8 @@ it('covers common agent definitions and all runtime variants without stale entri
     const variants: Partial<AiAgentArgs>[] = [
         {},
         { enableComposerQueries: true },
-        { enableAskUser: true },
         { enableContentTools: false },
-        { isSemanticStudioThread: true, semanticStudioDrafts: true },
-        { isSemanticStudioThread: true, semanticStudioDrafts: false },
+        { isSemanticStudioThread: true },
         { enableContentReads: false, enableContentTools: false },
         { decisions: undefined, canRunSql: false, enableDataAccess: false },
         ...(['coordinator', 'worker'] as const).flatMap((role) =>

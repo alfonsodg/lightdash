@@ -5,7 +5,6 @@ import {
     DashboardTileTypes,
     getDefaultChartTileSize,
     hasUnusedDimensions,
-    normalizeSavedMergeDefinition,
     type CreateChartInDashboard,
     type CreateDashboardChartTile,
     type ChartMetadataStyle,
@@ -49,7 +48,6 @@ import {
 } from '../../../../hooks/dashboard/useDashboard';
 import { useDashboards } from '../../../../hooks/dashboard/useDashboards';
 import useDashboardStorage from '../../../../hooks/dashboard/useDashboardStorage';
-import { useSavedToDashboardToast } from '../../../../hooks/dashboard/useSavedToDashboardToast';
 import { getTileLinkPath } from '../../../../hooks/dashboard/useTileLink';
 import useToaster from '../../../../hooks/toaster/useToaster';
 import { useOptionalProjectRoute } from '../../../../hooks/useProjectRoute';
@@ -159,16 +157,11 @@ export const SaveToSpaceOrDashboard: FC<Props> = ({
     // Saving to a dashboard lands on the new tile instead of the chart.
     const redirectToChartOnSuccess =
         redirectOnSuccess && saveDestination !== SaveDestination.Dashboard;
-    // Without a redirect, one toast links to the new tile instead.
-    const showsSavedToDashboardToast =
-        !redirectOnSuccess && saveDestination === SaveDestination.Dashboard;
     const { mutateAsync: createChart, isLoading: isSavingChart } =
         useCreateMutation({
             redirectOnSuccess: redirectToChartOnSuccess,
             showViewChartAction,
-            showToastOnSuccess: !showsSavedToDashboardToast,
         });
-    const showSavedToDashboardToast = useSavedToDashboardToast();
 
     const {
         clearIsEditingDashboardChart,
@@ -219,12 +212,6 @@ export const SaveToSpaceOrDashboard: FC<Props> = ({
         const queryDimensions = getChartQueryDimensions(
             savedData.metricQuery,
             mergeResults,
-            savedData.merge
-                ? normalizeSavedMergeDefinition(
-                      savedData.merge,
-                      savedData.metricQuery,
-                  )
-                : null,
         );
         return hasUnusedDimensions({
             chartType: savedData.chartConfig?.type,
@@ -332,14 +319,9 @@ export const SaveToSpaceOrDashboard: FC<Props> = ({
     const { mutateAsync: updateDashboard } = useUpdateDashboard(
         form.values.dashboardUuid ?? undefined,
         projectUuid,
-        false,
-        undefined,
-        { showToastOnSuccess: redirectOnSuccess },
     );
     const { mutateAsync: createDashboard, isLoading: isCreatingDashboard } =
-        useCreateDashboardMutation(projectUuid, false, {
-            showToastOnSuccess: redirectOnSuccess,
-        });
+        useCreateDashboardMutation(projectUuid);
     const { mutateAsync: createSpace, isLoading: isCreatingSpace } =
         useCreateSpaceMutation(projectUuid);
     const {
@@ -594,22 +576,15 @@ export const SaveToSpaceOrDashboard: FC<Props> = ({
                     ]),
                     tabs: destinationDashboard.tabs,
                 };
-                const updatedDashboard =
-                    isCreatingNewDashboard && projectUuid
-                        ? await updateDashboardApi(
-                              lightdashApi,
-                              destinationDashboard.uuid,
-                              updateFields,
-                              projectUuid,
-                          )
-                        : await updateDashboard(updateFields);
-                if (showsSavedToDashboardToast && projectUrlIdentifier) {
-                    showSavedToDashboardToast({
-                        projectUrlIdentifier,
-                        dashboard: updatedDashboard,
-                        tileUuid: newTile.uuid,
-                        tabUuid: destinationTab?.uuid ?? null,
-                    });
+                if (isCreatingNewDashboard && projectUuid) {
+                    await updateDashboardApi(
+                        lightdashApi,
+                        destinationDashboard.uuid,
+                        updateFields,
+                        projectUuid,
+                    );
+                } else {
+                    await updateDashboard(updateFields);
                 }
 
                 if (redirectOnSuccess && projectUrlIdentifier) {
@@ -687,8 +662,6 @@ export const SaveToSpaceOrDashboard: FC<Props> = ({
             projectUrlIdentifier,
             navigate,
             showToastSuccess,
-            showSavedToDashboardToast,
-            showsSavedToDashboardToast,
             getUnsavedDashboardTiles,
             setUnsavedDashboardTiles,
             getDashboardActiveTabUuid,

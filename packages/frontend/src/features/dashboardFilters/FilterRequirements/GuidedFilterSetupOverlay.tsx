@@ -1,4 +1,4 @@
-import { type DashboardFilterRule, type WeekDay } from '@lightdash/common';
+import { type WeekDay } from '@lightdash/common';
 import { useDisclosure } from '@mantine/hooks';
 import { IconFilterExclamation } from '@tabler/icons-react';
 import { useMemo, type FC } from 'react';
@@ -20,15 +20,12 @@ type Props = {
     /** Applied to the modal root (embed passes its contract class) */
     className?: string;
     startOfWeek?: WeekDay;
-    /** Leaves out rules that do not reach what is on screen; unset, all are listed */
-    doesRuleApply?: (members: DashboardFilterRule[]) => boolean;
     onDismiss: () => void;
 };
 
 const GuidedFilterSetupOverlay: FC<Props> = ({
     className,
     startOfWeek,
-    doesRuleApply,
     onDismiss,
 }) => {
     const getUiString = useUiStrings();
@@ -48,11 +45,9 @@ const GuidedFilterSetupOverlay: FC<Props> = ({
     const rules = useMemo(
         () =>
             getFilterRequirementRules(dashboardFilters).filter(
-                (rule) =>
-                    !rule.members.every(isLocked) &&
-                    (doesRuleApply?.(rule.members) ?? true),
+                (rule) => !rule.members.every(isLocked),
             ),
-        [dashboardFilters, isLocked, doesRuleApply],
+        [dashboardFilters, isLocked],
     );
 
     // Until the filterable fields arrive every member resolves an undefined

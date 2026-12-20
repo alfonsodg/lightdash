@@ -1,8 +1,5 @@
 import {
-    assertUnreachable,
-    friendlyName,
     QuerySourceType,
-    type MergeSourceQuery,
     type ToolComposerQueriesArgs,
     type ToolComposerQueryNode,
     WarehouseTypes,
@@ -18,7 +15,6 @@ import {
 } from '@mantine/core';
 import {
     IconApi,
-    IconArrowsJoin,
     IconBrandPython,
     IconChevronRight,
     IconDatabase,
@@ -30,14 +26,6 @@ import { clsx } from 'clsx';
 import { useMemo, useState, type FC } from 'react';
 import CodeBlock from '../../../../../../../components/common/CodeBlock/CodeBlock';
 import MantineIcon from '../../../../../../../components/common/MantineIcon';
-import { useCanViewAiAgentSql } from '../../../../../../../features/composerCharts/hooks/useCanViewAiAgentSql';
-import {
-    useComposerNodeStatusLabel,
-    type ComposerQueryNodeStatus,
-} from '../../../../../../../features/composerCharts/lineage/composerNodeStatus';
-import { summarizeMergeNode } from '../../../../../../../features/composerCharts/lineage/mergeNodeSummary';
-import { RepeatsValuesBadge } from '../../../../../../../features/composerCharts/lineage/MergeStepParts';
-import { useMergeNodeCopy } from '../../../../../../../features/composerCharts/lineage/useMergeNodeCopy';
 import {
     useApiSourceExploreConnectionUuid,
     useLiveSourceExplore,
@@ -45,7 +33,11 @@ import {
 import { getLiveSource } from '../../../../../../../features/externalConnections/liveSources/liveSourceCatalog';
 import { LiveSourceIcon } from '../../../../../../../features/externalConnections/liveSources/LiveSourceIcon';
 import { useLiveSourceConnection } from '../../../../../../../features/externalConnections/liveSources/useLiveSourceConnection';
-import { useUiStrings } from '../../../../../../providers/Embed/useUiStrings';
+import { useCanViewAiAgentSql } from '../../../../hooks/useCanViewAiAgentSql';
+import {
+    useComposerNodeStatusLabel,
+    type ComposerQueryNodeStatus,
+} from '../../composerNodeStatus';
 import shimmerStyles from '../../shimmer.module.css';
 import {
     SqlApprovalActions,
@@ -132,15 +124,6 @@ const getNodePresentation = (
         }
         case QuerySourceType.API:
             return LIVE_SOURCE_PRESENTATION;
-        case QuerySourceType.MERGE:
-            // Its body names every merged step
-            return {
-                icon: IconArrowsJoin,
-                badge: 'Merge',
-                detail: '',
-            } as const;
-        default:
-            return assertUnreachable(node, 'Unknown composer node');
     }
 };
 
@@ -167,130 +150,7 @@ const NodeExploreFields: FC<{ exploreName: string; fieldIds: string[] }> = ({
     );
 };
 
-type ToolComposerMergeNode = Extract<
-    ToolComposerQueryNode,
-    { sourceType: QuerySourceType.MERGE }
->;
-
-// Streaming args can be partial: keep only the parts that have arrived.
-const toMergeSourceQuery = (
-    node: ToolComposerMergeNode,
-): MergeSourceQuery | null => {
-    if (!Array.isArray(node.sources) || !node.joinType) return null;
-    return {
-        sourceType: QuerySourceType.MERGE,
-        sources: node.sources
-            .filter((source) => typeof source?.nodeId === 'string')
-            .map(({ nodeId, repeatValues }) => ({
-                nodeId,
-                repeatValues: !!repeatValues,
-            })),
-        joinKey: (node.joinKey ?? [])
-            .filter((part) => Array.isArray(part?.fields))
-            .map(({ name, fields }) => ({
-                name,
-                fieldIdBySourceId: Object.fromEntries(
-                    fields
-                        .filter((field) => field?.nodeId && field.fieldId)
-                        .map((field) => [field.nodeId, field.fieldId]),
-                ),
-            })),
-        joinType: node.joinType,
-        tableCalculations: (node.tableCalculations ?? [])
-            .filter((calc) => !!calc?.name)
-            .map((calc) => ({
-                name: calc.name,
-                displayName: calc.displayName ?? calc.name,
-                sql: '',
-                formula: calc.formula,
-            })),
-    };
-};
-
-const MergeNodeBody: FC<{
-    node: ToolComposerMergeNode;
-    queries: ToolComposerQueryNode[];
-}> = ({ node, queries }) => {
-    const getUiString = useUiStrings();
-    const { joinTypeLabel, joinTypeHelp, repeatsHelp } = useMergeNodeCopy();
-    const summary = useMemo(() => {
-        const query = toMergeSourceQuery(node);
-        if (!query) return null;
-        const byId = new Map(queries.map((query) => [query.nodeId, query]));
-        const sourceInfo = Object.fromEntries(
-            query.sources.map(({ nodeId }) => {
-                const source = byId.get(nodeId);
-                return [
-                    nodeId,
-                    {
-                        title: source?.title ?? friendlyName(nodeId),
-                        exploreName:
-                            source?.sourceType ===
-                            QuerySourceType.SEMANTIC_LAYER
-                                ? source.exploreName
-                                : null,
-                    },
-                ];
-            }),
-        );
-        return summarizeMergeNode(query, sourceInfo, (nodeId, fieldId) => {
-            const exploreName = sourceInfo[nodeId]?.exploreName;
-            return friendlyName(
-                exploreName && fieldId.startsWith(`${exploreName}_`)
-                    ? fieldId.slice(exploreName.length + 1)
-                    : fieldId,
-            );
-        });
-    }, [node, queries]);
-    if (!summary) return null;
-    return (
-        <Stack gap={4}>
-            {summary.sources.map((source) => (
-                <Group key={source.nodeId} gap={4} wrap="wrap">
-                    <Text size="xs">{source.title}</Text>
-                    {source.exploreName && (
-                        <Text size="xs" c="dimmed">
-                            {source.exploreName}
-                        </Text>
-                    )}
-                    {source.keyFields.length > 0 && (
-                        <Text size="xs" c="dimmed">
-                            {getUiString('aiAgent.composer.mergeNode.joinedOn')}
-                        </Text>
-                    )}
-                    {source.keyFields.map(({ fieldId, label }) => (
-                        <ToolCallChip key={fieldId}>{label}</ToolCallChip>
-                    ))}
-                    {source.repeatValues && (
-                        <RepeatsValuesBadge
-                            help={repeatsHelp(summary, source.nodeId)}
-                        />
-                    )}
-                </Group>
-            ))}
-            <Text size="xs" c="dimmed">
-                <Text span size="xs" fw={500} className={styles.mergeValue}>
-                    {joinTypeLabel(summary)}
-                </Text>{' '}
-                {joinTypeHelp(summary)}
-            </Text>
-            {summary.calculations.length > 0 && (
-                <Group gap={4} wrap="wrap">
-                    {summary.calculations.map((calc) => (
-                        <ToolCallChip key={calc.name}>
-                            {calc.displayName}
-                        </ToolCallChip>
-                    ))}
-                </Group>
-            )}
-        </Stack>
-    );
-};
-
-const NodeBody: FC<{
-    node: ToolComposerQueryNode;
-    queries: ToolComposerQueryNode[];
-}> = ({ node, queries }) => {
+const NodeBody: FC<{ node: ToolComposerQueryNode }> = ({ node }) => {
     const canViewSql = useCanViewAiAgentSql();
 
     if (node.sourceType === QuerySourceType.SEMANTIC_LAYER) {
@@ -331,9 +191,6 @@ const NodeBody: FC<{
             </Box>
         );
     }
-    if (node.sourceType === QuerySourceType.MERGE) {
-        return <MergeNodeBody node={node} queries={queries} />;
-    }
     if (!canViewSql || !node.sql) return null;
     return (
         <ToolCallSqlBlock
@@ -350,11 +207,10 @@ const NodeBody: FC<{
 
 const ComposerQueryNode: FC<{
     node: ToolComposerQueryNode;
-    queries: ToolComposerQueryNode[];
     titlesByNodeId: Record<string, string>;
     nodeStatus?: ComposerQueryNodeStatus;
     approval?: SqlApprovalTarget;
-}> = ({ node, queries, titlesByNodeId, nodeStatus, approval }) => {
+}> = ({ node, titlesByNodeId, nodeStatus, approval }) => {
     const exploreConnectionUuid = useApiSourceExploreConnectionUuid(
         node.sourceType === QuerySourceType.SEMANTIC_LAYER
             ? node.exploreName
@@ -492,7 +348,7 @@ const ComposerQueryNode: FC<{
                             {presentation.detail}
                         </Text>
                     ) : null}
-                    <NodeBody node={node} queries={queries} />
+                    <NodeBody node={node} />
                     {showApproval ? (
                         <SqlApprovalActions {...approval} review={null} />
                     ) : null}
@@ -523,7 +379,6 @@ export const ComposerQueriesToolCallDescription: FC<
                 <ComposerQueryNode
                     key={node.nodeId}
                     node={node}
-                    queries={queries}
                     titlesByNodeId={titlesByNodeId}
                     nodeStatus={nodeStatuses?.[node.nodeId]}
                     approval={

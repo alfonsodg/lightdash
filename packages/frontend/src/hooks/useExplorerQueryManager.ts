@@ -16,7 +16,6 @@ import {
     selectParameterReferences,
     selectParameters,
     selectQueryUuidHistory,
-    selectSavedChart,
     selectTableName,
     selectUnpivotedQueryArgs,
     selectUnpivotedQueryUuidHistory,
@@ -104,18 +103,11 @@ export const useExplorerQueryManager = ({
         explicitProjectUuid || embed?.projectUuid || routeProjectUuid!;
     const contextParam =
         useSearchParams<QueryExecutionContext>('context') || undefined;
-    // Set only when the chart was read with the viewer's own draft applied
-    const includeUnpublishedDraft =
-        useExplorerSelector(selectSavedChart)?.hasUnpublishedChanges;
     const viewModeQueryArgs = useMemo(() => {
         return savedQueryUuid
-            ? {
-                  chartUuid: savedQueryUuid,
-                  context: contextParam,
-                  includeUnpublishedDraft,
-              }
+            ? { chartUuid: savedQueryUuid, context: contextParam }
             : undefined;
-    }, [savedQueryUuid, contextParam, includeUnpublishedDraft]);
+    }, [savedQueryUuid, contextParam]);
 
     const dateZoomGranularity = useDateZoomGranularitySearch();
 

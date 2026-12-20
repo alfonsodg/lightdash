@@ -1,12 +1,10 @@
 import {
     MOBILE_APP_STORE_URL,
     MOBILE_GOOGLE_PLAY_URL,
-    MobileSignInCodeStatus,
 } from '@lightdash/common';
-import { screen, waitFor } from '@testing-library/react';
+import { screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { mockedLightdashApi } from '../../testing/mockedLightdashApi';
 import { renderWithProviders } from '../../testing/testUtils';
 import MobileAppLandingPage from './MobileAppLandingPage';
 import { MobileSettingsPage } from './MobileSettingsPage';
@@ -16,7 +14,6 @@ vi.mock('../../hooks/health/useHealth', () => ({
     default: () => ({ data: { siteUrl: 'https://app.example.com' } }),
 }));
 vi.mock('./useMobileAppLink', () => ({ useMobileAppLink: vi.fn() }));
-vi.mock('../../api');
 const qrSignIn = vi.hoisted(() => ({ enabled: false }));
 vi.mock('../../hooks/useServerOrClientFeatureFlag', () => ({
     useServerFeatureFlag: () => ({
@@ -26,14 +23,6 @@ vi.mock('../../hooks/useServerOrClientFeatureFlag', () => ({
 
 const SCAN_URL = 'https://app.example.com/m/app/scan-id';
 const QR_NAME = 'QR code to install the Lightdash app';
-const SIGN_IN_QR_NAME = 'Sign-in QR code';
-
-const signInCalls = (method: string) =>
-    mockedLightdashApi.mock.calls.filter(
-        ([call]) =>
-            call.method === method &&
-            call.url.startsWith('/user/mobile/sign-in-codes'),
-    );
 
 const mockLink = (overrides: Partial<ReturnType<typeof useMobileAppLink>>) =>
     vi.mocked(useMobileAppLink).mockReturnValue({
@@ -52,29 +41,6 @@ const mockLink = (overrides: Partial<ReturnType<typeof useMobileAppLink>>) =>
 beforeEach(() => {
     vi.mocked(useMobileAppLink).mockReset();
     qrSignIn.enabled = false;
-    mockedLightdashApi.mockReset();
-    mockedLightdashApi.mockImplementation(
-        async ({ method }: { method: string }) => {
-            if (method === 'POST') {
-                return {
-                    codeUuid: 'code-1',
-                    signInUrl: 'https://app.example.com/m/sign-in#c=code-1',
-                    approvalNonce: 'nonce-1',
-                    expiresAt: '2026-11-09T12:02:00.000Z',
-                    expiresInSeconds: 120,
-                };
-            }
-            if (method === 'DELETE') return undefined;
-            return {
-                codeUuid: 'code-1',
-                status: MobileSignInCodeStatus.PENDING,
-                expiresAt: '2026-11-09T12:02:00.000Z',
-                matchNumber: null,
-                declinedBy: null,
-                device: null,
-            };
-        },
-    );
 });
 
 describe('MobileSettingsPage with mobile-qr-sign-in off', () => {
@@ -147,10 +113,7 @@ describe('MobileSettingsPage with mobile-qr-sign-in on', () => {
         expect(
             await screen.findByRole('img', { name: QR_NAME }),
         ).toBeInTheDocument();
-        expect(screen.getByText('Waiting for scan')).toHaveAttribute(
-            'aria-live',
-            'polite',
-        );
+        expect(screen.getByText('Waiting for scan')).toBeVisible();
         expect(
             screen.queryByText(/Expires|minutes|\d+:\d{2}/),
         ).not.toBeInTheDocument();
@@ -160,10 +123,9 @@ describe('MobileSettingsPage with mobile-qr-sign-in on', () => {
         expect(
             screen.queryByRole('button', { name: 'Show sign-in code' }),
         ).not.toBeInTheDocument();
-        expect(signInCalls('POST')).toHaveLength(0);
     });
 
-    it('shows the sign-in code without a click and cancels it on the way back', async () => {
+    it('moves to the sign-in step and back when the user already has the app', async () => {
         mockLink({});
         renderWithProviders(<MobileSettingsPage />);
 
@@ -177,20 +139,15 @@ describe('MobileSettingsPage with mobile-qr-sign-in on', () => {
             screen.queryByRole('img', { name: QR_NAME }),
         ).not.toBeInTheDocument();
         expect(
-            await screen.findByRole('img', { name: SIGN_IN_QR_NAME }),
-        ).toBeInTheDocument();
+            screen.getByRole('heading', { name: 'Sign in on your phone' }),
+        ).toHaveFocus();
         expect(
-            screen.queryByRole('button', { name: 'Show sign-in code' }),
-        ).not.toBeInTheDocument();
-        expect(
-            screen.queryByRole('button', { name: 'Hide code' }),
-        ).not.toBeInTheDocument();
-        expect(signInCalls('POST')).toHaveLength(1);
+            screen.getByRole('button', { name: 'Show sign-in code' }),
+        ).toBeVisible();
 
         await userEvent.click(
             screen.getByRole('button', { name: 'Show code' }),
         );
-        await waitFor(() => expect(signInCalls('DELETE')).toHaveLength(1));
 
         expect(
             await screen.findByRole('img', { name: QR_NAME }),
@@ -206,29 +163,20 @@ describe('MobileSettingsPage with mobile-qr-sign-in on', () => {
     it('pauses link polling while the user already has the app', async () => {
         mockLink({});
         renderWithProviders(<MobileSettingsPage />);
-        expect(useMobileAppLink).toHaveBeenLastCalledWith({
-            isPaused: false,
-            enabled: true,
-        });
+        expect(useMobileAppLink).toHaveBeenLastCalledWith({ isPaused: false });
 
         await userEvent.click(
             screen.getByRole('button', { name: 'I already have the app' }),
         );
-        expect(useMobileAppLink).toHaveBeenLastCalledWith({
-            isPaused: true,
-            enabled: true,
-        });
+        expect(useMobileAppLink).toHaveBeenLastCalledWith({ isPaused: true });
 
         await userEvent.click(
             screen.getByRole('button', { name: 'Show code' }),
         );
-        expect(useMobileAppLink).toHaveBeenLastCalledWith({
-            isPaused: false,
-            enabled: true,
-        });
+        expect(useMobileAppLink).toHaveBeenLastCalledWith({ isPaused: false });
     });
 
-    it('announces a scan and opens the sign-in step with its code', async () => {
+    it('announces a scan and opens the sign-in step', () => {
         mockLink({ isScanned: true });
         renderWithProviders(<MobileSettingsPage />);
 
@@ -237,9 +185,8 @@ describe('MobileSettingsPage with mobile-qr-sign-in on', () => {
         );
         expect(screen.getByText('app.example.com')).toBeVisible();
         expect(
-            await screen.findByRole('img', { name: SIGN_IN_QR_NAME }),
-        ).toBeInTheDocument();
-        expect(signInCalls('POST')).toHaveLength(1);
+            screen.getByRole('button', { name: 'Show sign-in code' }),
+        ).toBeVisible();
         expect(
             screen.queryByRole('img', { name: QR_NAME }),
         ).not.toBeInTheDocument();

@@ -1827,8 +1827,7 @@ export class SchedulerClient {
             {
                 queueName: 'usage-events-compaction',
                 jobKey: `initial-usage-processing:${payload.organizationUuid}`,
-                // Recreating the project must revive failed initial processing.
-                jobKeyMode: 'preserve_run_at',
+                jobKeyMode: 'unsafe_dedupe',
                 maxAttempts: 1,
                 priority: JobPriority.LOW,
             },

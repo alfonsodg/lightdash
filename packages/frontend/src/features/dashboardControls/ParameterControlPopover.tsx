@@ -7,10 +7,27 @@ import {
     type ParameterValue,
     type UiStringResolver,
 } from '@lightdash/common';
-import { ActionIcon, Box, Group, Stack, Text, Tooltip } from '@mantine/core';
-import { IconAdjustmentsHorizontal, IconPencil } from '@tabler/icons-react';
+import {
+    ActionIcon,
+    Box,
+    Button,
+    Group,
+    Stack,
+    Switch,
+    Text,
+    Title,
+    Tooltip,
+} from '@mantine/core';
+import {
+    IconAdjustmentsHorizontal,
+    IconArrowLeft,
+    IconEye,
+    IconLayoutGrid,
+    IconPencil,
+    IconSettings,
+} from '@tabler/icons-react';
 import { isEqual } from 'es-toolkit/compat';
-import { useState, type FC } from 'react';
+import { useId, useState, type FC } from 'react';
 import MantineIcon from '../../components/common/MantineIcon';
 import TruncatedText from '../../components/common/TruncatedText';
 import { useUiStrings } from '../../ee/providers/Embed/useUiStrings';
@@ -21,20 +38,11 @@ import {
 import { ParameterInput } from '../parameters/components/ParameterInput';
 import { ShadowedReservedNameWarning } from '../parameters/components/ShadowedReservedNameWarning';
 import { getParameterDisplayValue } from '../parameters/utils/parameterDisplayValue';
-import {
-    SettingsChip,
-    SettingsHeader,
-    ShowToViewersSetting,
-    TilesChip,
-} from './ControlPopoverParts';
 import { focusParameterValueOnMount } from './editorFocus';
 import { formatTileCount, formatTilesOf } from './fieldLabels';
 import classes from './FilterEditor.module.css';
-import {
-    EditorActions,
-    EditorFrame,
-    type EditorView as PopoverView,
-} from './FilterPopover';
+import { EditorPrompt, type EditorView as PopoverView } from './FilterPopover';
+import { focusOnMount } from './mappingFocus';
 import { useRefocusAfter } from './nameFocus';
 import { NameInput } from './NameInput';
 import {
@@ -89,8 +97,6 @@ type Props = {
     input: ParameterControlParameter;
     /** Distinct tiles it sets: the N in "Sets N of M tiles". */
     tileCount: number;
-    /** Its tiles were chosen in this edit: none left blocks Apply, as the mapping row's. */
-    hasChosenTiles: boolean;
     /** For a parameter whose options come from a field's values. */
     projectUuid: string;
     /** Resolves a `today` default on the project's calendar. */
@@ -125,7 +131,6 @@ export const ParameterControlPopover: FC<Props> = ({
     parameters,
     input,
     tileCount,
-    hasChosenTiles,
     projectUuid,
     projectTimezone,
     parameterValues,
@@ -143,6 +148,7 @@ export const ParameterControlPopover: FC<Props> = ({
     onChooseTiles,
 }) => {
     const getUiString = useUiStrings();
+    const visibilityId = useId();
     const sections = useDashboardSelector(selectControlSections);
     // As the filter's Settings chip: the section is its whole summary
     const sectionName =
@@ -182,16 +188,9 @@ export const ParameterControlPopover: FC<Props> = ({
                 : `${tilesOf.count} ${tilesOf.noun}`,
     });
     const chooseTiles = getUiString('controls.chooseTiles');
-    // Editors can save an empty assignment for later mapping, unless they
-    // chose no tiles in this edit
+    // Editors can save an empty assignment for later mapping.
     const applyBlockedReason =
-        tileCount > 0
-            ? null
-            : isViewer
-              ? getUiString('controls.setsNoTiles')
-              : hasChosenTiles
-                ? 'Choose at least one tile'
-                : null;
+        tileCount > 0 || !isViewer ? null : getUiString('controls.setsNoTiles');
 
     const valueView = (
         <Box ref={focusValueView}>
@@ -294,13 +293,29 @@ export const ParameterControlPopover: FC<Props> = ({
 
     const settingsView = (
         <Stack gap="sm" className={classes.content}>
-            <SettingsHeader
-                name={name}
-                onBack={() => {
-                    markBackFromSettings();
-                    setView('value');
-                }}
-            />
+            <Group gap="xs" wrap="nowrap">
+                <Tooltip fz="xs" label="Back">
+                    <ActionIcon
+                        size="sm"
+                        aria-label="Back"
+                        ref={focusOnMount}
+                        onClick={() => {
+                            markBackFromSettings();
+                            setView('value');
+                        }}
+                    >
+                        <MantineIcon icon={IconArrowLeft} />
+                    </ActionIcon>
+                </Tooltip>
+                <Box miw={0}>
+                    <Title order={6} lh="sm">
+                        Settings
+                    </Title>
+                    <TruncatedText maxWidth="100%" fz="xs" c="dimmed">
+                        {name}
+                    </TruncatedText>
+                </Box>
+            </Group>
             <Stack gap="sm">
                 <SectionSetting
                     sections={sections}
@@ -312,50 +327,162 @@ export const ParameterControlPopover: FC<Props> = ({
                         );
                     }}
                 />
-                <ShowToViewersSetting
-                    hidden={!!control.hidden}
-                    description="The value still applies to its tiles when hidden."
-                    onChange={(hidden) => {
-                        const { hidden: _hidden, ...rest } = control;
-                        onChange(hidden ? { ...rest, hidden: true } : rest);
-                    }}
-                />
+                <Stack gap={4}>
+                    <Group justify="space-between" wrap="nowrap">
+                        <Group gap={6} wrap="nowrap">
+                            <MantineIcon
+                                icon={IconEye}
+                                size="sm"
+                                color="ldGray.6"
+                            />
+                            <Text
+                                component="label"
+                                htmlFor={visibilityId}
+                                size="xs"
+                                fw={600}
+                            >
+                                Show to viewers
+                            </Text>
+                        </Group>
+                        <Switch
+                            id={visibilityId}
+                            size="xs"
+                            checked={!control.hidden}
+                            aria-describedby={`${visibilityId}-description`}
+                            onChange={({ currentTarget }) => {
+                                const { hidden: _hidden, ...rest } = control;
+                                onChange(
+                                    currentTarget.checked
+                                        ? rest
+                                        : { ...rest, hidden: true },
+                                );
+                            }}
+                        />
+                    </Group>
+                    <Text
+                        id={`${visibilityId}-description`}
+                        size="xs"
+                        c="dimmed"
+                    >
+                        The value still applies to its tiles when hidden.
+                    </Text>
+                </Stack>
             </Stack>
         </Stack>
     );
 
     return (
-        <EditorFrame
-            name={name}
-            applyBlockedReason={applyBlockedReason}
-            isAsking={isAsking}
-            onResolvePending={onResolvePending}
-            footer={
-                <EditorActions
+        <Box className={classes.root} role="dialog" aria-label={name}>
+            {isAsking && (
+                <EditorPrompt
+                    name={name}
                     applyBlockedReason={applyBlockedReason}
-                    isApplyDisabled={false}
-                    isAsking={isAsking}
-                    applyLabel={applyLabel}
-                    onCancel={onCancel}
-                    onApply={onApply}
+                    onResolvePending={onResolvePending}
                 />
-            }
-        >
-            {view === 'settings' ? settingsView : valueView}
-            {view === 'value' && !isViewer && (
-                <Group gap="xs" align="center" px="md" pb="sm">
-                    <TilesChip
-                        label={sets}
-                        chooseTiles={chooseTiles}
-                        onChooseTiles={onChooseTiles}
-                    />
-                    <SettingsChip
-                        summary={sectionName}
-                        chipRef={focusSettingsChip}
-                        onClick={() => setView('settings')}
-                    />
-                </Group>
             )}
-        </EditorFrame>
+            <Box
+                className={classes.body}
+                data-dimmed={isAsking || undefined}
+                inert={isAsking || undefined}
+            >
+                {view === 'settings' ? settingsView : valueView}
+                {view === 'value' && !isViewer && (
+                    <Group gap="xs" align="center" px="md" pb="sm">
+                        {onChooseTiles === null ? (
+                            <Group gap={6} wrap="nowrap" mih={24} px={6}>
+                                <MantineIcon
+                                    icon={IconLayoutGrid}
+                                    size={14}
+                                    color="dimmed"
+                                />
+                                <Text span fz="xs" c="dimmed">
+                                    {sets}
+                                </Text>
+                            </Group>
+                        ) : (
+                            <Button
+                                variant="subtle"
+                                color="gray"
+                                size="compact-xs"
+                                mih={24}
+                                flex="0 0 auto"
+                                aria-label={`${sets}. ${chooseTiles}`}
+                                leftSection={
+                                    <MantineIcon
+                                        icon={IconLayoutGrid}
+                                        size={14}
+                                    />
+                                }
+                                onClick={onChooseTiles}
+                            >
+                                <Text span fz="xs">
+                                    <Text span fz="xs" c="dimmed">
+                                        {sets}
+                                    </Text>
+                                    {` · ${chooseTiles}`}
+                                </Text>
+                            </Button>
+                        )}
+                        <Button
+                            ref={focusSettingsChip}
+                            variant="subtle"
+                            color="gray"
+                            size="compact-xs"
+                            miw={0}
+                            mih={24}
+                            classNames={{
+                                root: classes.wrappingChip,
+                                label: classes.wrappingChipLabel,
+                            }}
+                            leftSection={
+                                <MantineIcon icon={IconSettings} size={14} />
+                            }
+                            aria-label={
+                                sectionName === null
+                                    ? 'Settings'
+                                    : `Settings: ${sectionName}`
+                            }
+                            onClick={() => setView('settings')}
+                        >
+                            <Text span fz="xs">
+                                Settings
+                                {sectionName !== null && (
+                                    <Text span fz="xs" c="dimmed">
+                                        {` · ${sectionName}`}
+                                    </Text>
+                                )}
+                            </Text>
+                        </Button>
+                    </Group>
+                )}
+                <Group
+                    justify="flex-end"
+                    wrap="nowrap"
+                    className={classes.footer}
+                >
+                    <Group gap="xs" wrap="nowrap" flex="0 0 auto">
+                        <Button variant="default" size="xs" onClick={onCancel}>
+                            {getUiString('filters.actions.cancel')}
+                        </Button>
+                        <Tooltip
+                            fz="xs"
+                            label={applyBlockedReason}
+                            disabled={applyBlockedReason === null}
+                        >
+                            <Box>
+                                <Button
+                                    size="xs"
+                                    data-controls-apply
+                                    disabled={applyBlockedReason !== null}
+                                    onClick={onApply}
+                                >
+                                    {applyLabel ?? getUiString('filters.apply')}
+                                </Button>
+                            </Box>
+                        </Tooltip>
+                    </Group>
+                </Group>
+            </Box>
+        </Box>
     );
 };

@@ -80,6 +80,7 @@ import { createDatabase } from './database/createDatabase';
 import { MigrationLeaseManager } from './database/migrationLease';
 import { errorHandler, scimErrorHandler } from './errors';
 import { buildExpressSessionOptions } from './expressSessionOptions';
+import { agentBiRouter } from './ext/agentBiRouter';
 import { RegisterRoutes } from './generated/routes';
 import apiSpec from './generated/swagger.json';
 import Logger from './logging/logger';
@@ -122,8 +123,6 @@ import {
     initOtelTracing,
     shutdownOtelTracing,
 } from './tracing/tracing';
-import { helmetForInternalHttpHost } from './utils/internalHttpHost';
-import { oauthPopupCoopMiddleware } from './utils/oauthPopupCoop';
 import { personaliseSharedSignInError } from './utils/sharedSignInExpiry';
 import { UtilProviderMap, UtilRepository } from './utils/UtilRepository';
 import { VERSION } from './version';
@@ -196,8 +195,6 @@ const schedulerWorkerFactory = (context: {
             context.models.getAgentConnectionApprovalRequestModel(),
         aiUsageLedgerModel: context.models.getAiUsageLedgerModel(),
         learnSandboxService: context.serviceRepository.getLearnSandboxService(),
-        composerChartService:
-            context.serviceRepository.getComposerChartService(),
         resolveOrganizationName: createOrganizationNameResolver(
             context.models.getOrganizationModel(),
         ),
@@ -692,15 +689,7 @@ export default class App {
             },
         } as const;
 
-        const helmetForRequest = (config: typeof helmetConfig) =>
-            helmetForInternalHttpHost(
-                config,
-                this.lightdashConfig.headlessBrowser.internalLightdashHost,
-            );
-
-        expressApp.use(helmetForRequest(helmetConfig));
-        // Popup-based OAuth clients need window.opener to survive sign-in
-        expressApp.use(oauthPopupCoopMiddleware);
+        expressApp.use(helmet(helmetConfig));
 
         // Allow site icons to be embedded cross-origin so MCP hosts
         // (e.g. claude.ai) can display them in connector listings. Claude
@@ -729,7 +718,7 @@ export default class App {
                 embedFrameAncestors;
         });
 
-        expressApp.use('/embed/*', helmetForRequest(helmetConfigForEmbeds));
+        expressApp.use('/embed/*', helmet(helmetConfigForEmbeds));
 
         expressApp.use('/api/v1/file/*', (_req, res, next) => {
             res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
@@ -775,7 +764,6 @@ export default class App {
                                 organizationId: p.organizationUuid,
                                 projectId: p.projectUuid,
                                 appUuid: p.appUuid,
-                                appSlug: p.appSlug,
                                 viewContext: p.viewContext,
                                 version: p.version,
                                 navigationId,
@@ -890,6 +878,8 @@ export default class App {
 
         // api router
         expressApp.use('/api/v1', apiV1Router);
+        // Isolated analytics-agent extension; the router authenticates each route.
+        expressApp.use('/api/ext/v1', agentBiRouter);
         RegisterRoutes(expressApp);
         // Api docs
         if (

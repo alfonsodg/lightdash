@@ -1,12 +1,7 @@
 import { TooManyRequestsError } from '@lightdash/common';
 import { randomUUID } from 'node:crypto';
-import { type LiveLimits } from '../../../services/QuerySourceService/live/types';
+import type { ApiConnectorLimits } from '../../../services/QuerySourceService/api/ApiConnector';
 import type { ExternalConnectionModel } from '../../models/ExternalConnectionModel';
-
-type LiveCallLimits = Pick<
-    LiveLimits,
-    'concurrentCalls' | 'callsPerMinute' | 'callsPerHour'
->;
 
 type CallLimiterModel = Pick<
     ExternalConnectionModel,
@@ -60,7 +55,7 @@ export class ApiSourceCallLimiter {
 
     async run<T>(
         connection: LimitedConnection,
-        limits: LiveCallLimits,
+        limits: ApiConnectorLimits,
         call: () => Promise<T>,
     ): Promise<T> {
         const leaseUuid = randomUUID();
@@ -89,7 +84,7 @@ export class ApiSourceCallLimiter {
 
     private async acquireSlot(
         connection: LimitedConnection,
-        limits: LiveCallLimits,
+        limits: ApiConnectorLimits,
         leaseUuid: string,
     ): Promise<void> {
         const giveUpAt = this.now().getTime() + SLOT_WAIT_MS;

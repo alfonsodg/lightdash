@@ -1,13 +1,10 @@
 import { Ability } from '@casl/ability';
 import {
-    DBFieldTypes,
     DbtProjectType,
     DimensionType,
     ExploreType,
-    FieldImpactSeverity,
     ForbiddenError,
     isExploreError,
-    JobStatusType,
     MetricType,
     NotFoundError,
     ParameterError,
@@ -15,22 +12,15 @@ import {
     ValidationErrorType,
     ValidationSourceType,
     WarehouseTypes,
-    type CompileSemanticStudioBranchPayload,
     type CreateValidation,
     type Explore,
     type ExploreError,
     type LightdashModelFragment,
     type PossibleAbilities,
-    type Project,
-    type SemanticLayerModelChange,
-    type SemanticStudioWorkspace,
-    type SemanticStudioWorkspacePullRequestState,
     type SessionUser,
 } from '@lightdash/common';
-import { Readable } from 'node:stream';
 import { stringify } from 'yaml';
 import { user } from '../../../services/ProjectService/ProjectService.mock';
-import { type DbSemanticStudioBranchCompile } from '../../database/entities/semanticStudioBranchCompiles';
 import {
     ModelDocumentsChangedError,
     type ChangeSet,
@@ -39,7 +29,6 @@ import {
     type StoredDraftChange,
 } from '../../models/ProjectModelDocumentModel';
 import {
-    isSourcePath,
     SemanticStudioService,
     type SemanticStudioServiceArguments,
 } from './SemanticStudioService';
@@ -97,25 +86,6 @@ const deployer = withAbility([
     { subject: 'Project', action: 'view' },
 ]);
 const viewer = withAbility([]);
-const repoWriter = withAbility([
-    { subject: 'DeployProject', action: 'manage' },
-    { subject: 'Project', action: 'view' },
-    { subject: 'SourceCode', action: 'manage' },
-]);
-const PREVIEW_UUID = 'preview-project';
-const PULL_REQUEST_URL = 'https://github.example/acme/analytics/pull/1';
-const GITHUB_REPO = {
-    type: DbtProjectType.GITHUB,
-    authorization_method: 'installation_id',
-    repository: 'acme/analytics',
-    branch: 'main',
-    project_sub_path: '/',
-} as const;
-const DBT_IN_GITHUB: Project['dbtConnection'] = GITHUB_REPO;
-const MODELS_IN_GITHUB: Project['dbtConnection'] = {
-    ...GITHUB_REPO,
-    semanticLayer: 'lightdash',
-};
 const validationError = (name: string, error: string): CreateValidation => ({
     name,
     error,
@@ -132,30 +102,10 @@ const validator = withAbility([
     { subject: 'Validation', action: 'manage' },
 ]);
 
-const TRY_OUT_EXPLORE: ExploreError = {
-    name: 'try_out',
-    label: 'Try out',
-    errors: [],
-};
-
-const BRANCH_EXPLORE: ExploreError = {
-    name: 'branch_compiled',
-    label: 'Branch compiled',
-    errors: [],
-};
-
 const setup = ({
     stored = [{ name: 'orders', content: orders }],
-    otherDrafters = [],
-    baseContents = [],
-    usedFields = [],
-    previewOf = PROJECT_UUID,
-    previewExplores = {},
-    previewCompile = null,
-    publishedSince = new Map(),
     enabled = true,
-    dbtConnection = { type: DbtProjectType.NONE },
-    appInstalled = true,
+    dbtType = DbtProjectType.NONE,
     exploreTypes = [],
     rejectSql = null,
     rejectMetric = null,
@@ -165,26 +115,8 @@ const setup = ({
     validationFor = () => [],
 }: {
     stored?: { name: string; content: string; version?: number }[];
-    otherDrafters?: {
-        name: string;
-        models: string[];
-        changes: ReturnType<typeof draftModel>[][];
-    }[];
-    baseContents?: [string, string | null][];
-    /** Field ids a saved chart reads. */
-    usedFields?: string[];
-    /** The project the preview project was built from. */
-    previewOf?: string;
-    previewExplores?: Record<string, Explore | ExploreError>;
-    previewCompile?: JobStatusType | null;
-    publishedSince?: Map<
-        string,
-        { by: string | null; at: Date; isYours: boolean }
-    >;
     enabled?: boolean;
-    /** A repository connection makes `stored` the models in that repository. */
-    dbtConnection?: Project['dbtConnection'];
-    appInstalled?: boolean;
+    dbtType?: DbtProjectType;
     exploreTypes?: ExploreType[];
     rejectSql?: string | null;
     rejectMetric?: string | null;
@@ -267,14 +199,11 @@ const setup = ({
             },
         }),
     );
-    const findModelHistory = vi.fn(
-        async (): Promise<Omit<SemanticLayerModelChange, 'replaced'>[]> => [],
-    );
+    const findModelHistory = vi.fn(async () => []);
     const deleteCachedExplores = vi.fn(
         async (_projectUuid: string, _names: string[]) => undefined,
     );
     const drafts: StoredDraftChange[] = [];
-    const requestedBases: [string, number][] = [];
     const settled: ('applied' | 'discarded')[] = [];
     const generateValidation = vi.fn(
         async (
@@ -286,360 +215,47 @@ const setup = ({
         ) => validationFor(explores ?? []),
     );
     let impactCheck: DraftImpactCheck | null = null;
-    const recordedPullRequests: string[] = [];
-    const analyzeFieldImpact = vi.fn(
-        async (projectUuid: string, fieldId: string) => ({
-            projectUuid,
-            fieldId,
-            fieldType: null,
-            severity: FieldImpactSeverity.Safe,
-            summary: {
-                charts: usedFields.includes(fieldId) ? 1 : 0,
-                dashboards: 0,
-                dashboardFilterTargets: 0,
-                metricTreeDependents: 0,
-                scheduledDeliveries: 0,
-            },
-            charts: usedFields.includes(fieldId)
-                ? [
-                      {
-                          uuid: 'chart-1',
-                          name: 'Saved chart',
-                          fieldType: DBFieldTypes.METRIC,
-                          viewsCount: 0,
-                          spaceUuid: 'space',
-                          spaceName: 'Space',
-                          dashboardUuid: null,
-                          dashboardName: null,
-                      },
-                  ]
-                : [],
-            dashboards: [],
-            dashboardFilterTargets: [],
-            metricTreeDependents: [],
-            scheduledDeliveries: [],
-        }),
-    );
-    const openPullRequest = vi.fn(
-        async (_args: {
-            writes: Map<string, string | null>;
-            title: string;
-            body: string;
-        }) => ({ url: PULL_REQUEST_URL }),
-    );
-    const updatePullRequest = vi.fn(
-        async ({
-            prUrl,
-        }: {
-            writes: Map<string, string | null>;
-            prUrl: string;
-        }): Promise<{ url: string } | null> => ({ url: prUrl }),
-    );
     const queueImpactCheck = vi.fn(async () => undefined);
-    const createPreviewForPullRequest = vi.fn(async () => null);
-    const compileExploresFromManifest = vi.fn(
-        async (): Promise<(Explore | ExploreError)[]> => [TRY_OUT_EXPLORE],
-    );
-    const files = new Map<string, string>();
-    const branchCompiles = new Map<string, DbSemanticStudioBranchCompile>();
-    let compileRequests = 0;
-    const queueBranchCompile = vi.fn(
-        async (_payload: CompileSemanticStudioBranchPayload) => undefined,
-    );
-    const compileExploresFromBranch = vi.fn(
-        async (): Promise<(Explore | ExploreError)[]> => [BRANCH_EXPLORE],
-    );
-    const findPullRequestBranch = vi.fn(async () => 'studio-branch');
-    const mergePullRequest = vi.fn(async () => ({
-        merged: true,
-        sha: 'merge-sha',
-        compileJobUuid: 'job-1',
-    }));
-    const scheduleCompileAfterMerge = vi.fn(async () => 'job-2');
-    let activeWorkspace: { threadUuid: string; prUrl: string | null } | null =
-        null;
-    const unused = async (): Promise<never> => {
-        throw new Error('not used in these tests');
-    };
-    const studioThreads = new Set<string>();
-    /** The workspace each draft change was made in; a change missing here is from before workspaces. */
-    const draftWorkspaces = new Map<string, string | null>();
-    const workspaceOf = (threadUuid: string) => `workspace-${threadUuid}`;
-    const startWorkspace = vi.fn(
-        async (_owner: unknown, thread: { threadUuid: string }) => {
-            activeWorkspace = { threadUuid: thread.threadUuid, prUrl: null };
-            return workspaceOf(thread.threadUuid);
-        },
-    );
-    const finishWorkspace = vi.fn(
-        async (_owner: unknown, _workspaceUuid: string | null) => 1,
-    );
-    const findActive = async () =>
-        activeWorkspace && {
-            workspaceUuid: workspaceOf(activeWorkspace.threadUuid),
-            projectUuid: PROJECT_UUID,
-            name: 'A change',
-            threadUuid: activeWorkspace.threadUuid,
-            agentUuid: null,
-            owner: { userUuid: USER_UUID, name: 'Someone' },
-            isMine: true,
-            isActive: true,
-            pullRequest: activeWorkspace.prUrl
-                ? { url: activeWorkspace.prUrl, state: null }
-                : null,
-            createdAt: new Date(),
-            updatedAt: new Date(),
-            finishedAt: null,
-            publishedLive: false,
-        };
-    const workspaces: SemanticStudioWorkspace[] = [];
-    const getPullRequestState = vi.fn(
-        async (): Promise<SemanticStudioWorkspacePullRequestState | null> =>
-            null,
-    );
-    const recordPullRequestState = vi.fn(
-        async (
-            _projectUuid: string,
-            url: string,
-            state: SemanticStudioWorkspacePullRequestState,
-            finishes: boolean,
-        ) => {
-            for (const workspace of workspaces) {
-                if (workspace.pullRequest?.url === url) {
-                    workspace.pullRequest.state = state;
-                    workspace.finishedAt = new Date();
-                    workspace.isActive = false;
-                }
-            }
-            if (
-                activeWorkspace?.prUrl === url &&
-                state !== 'open' &&
-                finishes
-            ) {
-                activeWorkspace = null;
-            }
-        },
-    );
     const args: SemanticStudioServiceArguments = {
-        aiWritebackService: {
-            openStudioCheckout: unused,
-            saveWithScript: unused,
-            findPullRequestBranch,
-            mergePullRequest,
-            scheduleCompileAfterMerge,
-        },
-        workspaceModel: {
-            listChanges: async () => [],
-            create: unused,
-            findActive,
-            findStudioThread: async (_owner, threadUuid) =>
-                studioThreads.has(threadUuid)
-                    ? {
-                          organizationUuid: ORGANIZATION_UUID,
-                          agentUuid: null,
-                          title: null,
-                      }
-                    : null,
-            findInProject: async () => {
-                const workspace = await findActive();
-                return [...workspaces, ...(workspace ? [workspace] : [])];
-            },
-            find: async (workspaceUuid, userUuid) =>
-                workspaceUuid.startsWith('workspace-')
-                    ? {
-                          workspaceUuid,
-                          projectUuid: PROJECT_UUID,
-                          name: 'A change',
-                          threadUuid: workspaceUuid.slice('workspace-'.length),
-                          agentUuid: null,
-                          owner: { userUuid: USER_UUID, name: 'Someone' },
-                          isMine: userUuid === USER_UUID,
-                          isActive: false,
-                          pullRequest:
-                              activeWorkspace?.prUrl &&
-                              workspaceOf(activeWorkspace.threadUuid) ===
-                                  workspaceUuid
-                                  ? { url: activeWorkspace.prUrl, state: null }
-                                  : null,
-                          createdAt: new Date(),
-                          updatedAt: new Date(),
-                          finishedAt: null,
-                          publishedLive: false,
-                      }
-                    : null,
-            start: startWorkspace,
-            activate: unused,
-            leave: unused,
-            rename: unused,
-            finish: finishWorkspace,
-            attachPullRequest: async (_owner, url) => {
-                if (activeWorkspace) activeWorkspace.prUrl = url;
-            },
-            attachThreadPullRequest: async () => undefined,
-            recordPullRequestState,
-            requestBranchCompile: async (workspaceUuid) => {
-                compileRequests += 1;
-                const compileRequestUuid = `request-${compileRequests}`;
-                const previous = branchCompiles.get(workspaceUuid);
-                branchCompiles.set(workspaceUuid, {
-                    semantic_studio_workspace_uuid: workspaceUuid,
-                    compile_request_uuid: compileRequestUuid,
-                    status: 'compiling',
-                    branch: previous?.branch ?? null,
-                    error: null,
-                    explores: previous?.explores ?? null,
-                    requested_at: new Date(),
-                    compiled_at: previous?.compiled_at ?? null,
-                });
-                return compileRequestUuid;
-            },
-            finishBranchCompile: async (
-                workspaceUuid,
-                compileRequestUuid,
-                outcome,
-            ) => {
-                const row = branchCompiles.get(workspaceUuid);
-                if (row?.compile_request_uuid !== compileRequestUuid)
-                    return false;
-                branchCompiles.set(
-                    workspaceUuid,
-                    outcome.status === 'ready'
-                        ? {
-                              ...row,
-                              ...outcome,
-                              error: null,
-                              compiled_at: new Date(),
-                          }
-                        : { ...row, ...outcome },
-                );
-                return true;
-            },
-            findBranchCompile: async (workspaceUuid) =>
-                branchCompiles.get(workspaceUuid) ?? null,
-            deleteFinishedBranchCompiles: async () => undefined,
-        },
         featureFlagModel: {
             get: async () => ({ id: 'semantic-studio-editing', enabled }),
         },
         projectModel: {
-            get: async (projectUuid) =>
-                projectUuid === PREVIEW_UUID
-                    ? {
-                          projectUuid: PREVIEW_UUID,
-                          organizationUuid: ORGANIZATION_UUID,
-                          upstreamProjectUuid: previewOf,
-                          type: ProjectType.PREVIEW,
-                          createdByUserUuid: USER_UUID,
-                          dbtConnection,
-                      }
-                    : {
-                          projectUuid: PROJECT_UUID,
-                          organizationUuid: ORGANIZATION_UUID,
-                          upstreamProjectUuid: undefined,
-                          type: ProjectType.DEFAULT,
-                          createdByUserUuid: USER_UUID,
-                          dbtConnection,
-                      },
+            get: async () => ({
+                projectUuid: PROJECT_UUID,
+                organizationUuid: ORGANIZATION_UUID,
+                upstreamProjectUuid: undefined,
+                type: ProjectType.DEFAULT,
+                createdByUserUuid: USER_UUID,
+                dbtConnection: { type: dbtType },
+            }),
             getAllExploreSummaries: async () =>
-                exploreTypes.map((type, index) => ({
-                    name: `explore_${index}`,
-                    type,
-                })),
-            findExploresFromCache: async () => previewExplores,
+                exploreTypes.map((type) => ({ type })),
             deleteCachedExplores,
         },
         projectModelDocumentModel: {
             findDocuments: async () =>
                 stored.map((doc) => ({ version: 1, ...doc })),
-            findDocumentsAt: async (_projectUuid, versions) => {
-                requestedBases.push(...versions);
-                return new Map(baseContents);
-            },
-            rebaseDraftChanges: async (_owner, model, version) => {
-                // Live is always at version 1 here.
-                if (version !== 1) return false;
-                drafts.forEach((change, index) => {
-                    drafts[index] = {
-                        ...change,
-                        baseVersions: {
-                            ...change.baseVersions,
-                            [model]: version,
-                        },
-                    };
-                });
-                return true;
-            },
             createChangeSet: commit,
             findChangeSets: async (_projectUuid, uuids) =>
                 changeSets.filter(({ changeSetUuid }) =>
                     uuids.includes(changeSetUuid),
                 ),
             findModelHistory,
-            findDraftChanges: async ({ workspaceUuid }) =>
-                drafts.filter((change) => {
-                    const madeIn =
-                        draftWorkspaces.get(change.draftChangeUuid) ?? null;
-                    return madeIn === workspaceUuid;
-                }),
-            findWorkspaceDraftChanges: async ({ workspaceUuid }) =>
-                drafts.filter(
-                    (change) =>
-                        draftWorkspaces.get(change.draftChangeUuid) ===
-                        workspaceUuid,
-                ),
-            findOtherDrafters: async () => otherDrafters,
-            withPublishLock: async (_owner, publish) => publish(),
-            findDraftState: async () => ({ versions: [], changes: [] }),
-            swapDraftChanges: async (_owner, [first, second]) => {
-                const a = drafts.findIndex(
-                    (change) => change.draftChangeUuid === first,
-                );
-                const b = drafts.findIndex(
-                    (change) => change.draftChangeUuid === second,
-                );
-                [drafts[a], drafts[b]] = [drafts[b], drafts[a]];
-            },
-            findPublishedSince: async () => publishedSince,
+            findDraftChanges: async () => drafts,
             findSettledDraftChanges: async () => [],
-            createCheckedOutDraftChange: async ({
-                workspaceUuid,
-                promptUuid,
-                changeName,
-                models,
-                baseVersions,
-            }) => {
+            createDraftChange: async ({ promptUuid, models }) => {
                 const draftChangeUuid = `draft-${drafts.length + 1}`;
-                const started = !activeWorkspace;
-                if (!activeWorkspace)
-                    activeWorkspace = { threadUuid: 'first', prUrl: null };
-                draftWorkspaces.set(
-                    draftChangeUuid,
-                    workspaceUuid ?? workspaceOf(activeWorkspace.threadUuid),
-                );
                 drafts.push({
                     draftChangeUuid,
                     promptUuid,
                     question: null,
                     createdAt: new Date(),
                     models,
-                    baseVersions,
                 });
-                const checkedOut =
-                    workspaceUuid ?? workspaceOf(activeWorkspace.threadUuid);
-                return {
-                    draftChangeUuid,
-                    workspaceUuid: checkedOut,
-                    startedChange: started
-                        ? { workspaceUuid: checkedOut, name: changeName }
-                        : null,
-                };
+                return draftChangeUuid;
             },
-            updateDraftChangeStatus: async ({
-                drafts: selection,
-                status,
-                pullRequestUrl,
-            }) => {
-                if (pullRequestUrl) recordedPullRequests.push(pullRequestUrl);
+            updateDraftChangeStatus: async ({ drafts: selection, status }) => {
                 const holds = (change: StoredDraftChange) =>
                     selection.changeUuids.includes(change.draftChangeUuid) &&
                     (selection.model === null ||
@@ -678,27 +294,8 @@ const setup = ({
                 };
             },
         },
-        schedulerClient: {
-            checkSemanticLayerDraftImpact: queueImpactCheck,
-            compileSemanticStudioBranch: queueBranchCompile,
-        },
+        schedulerClient: { checkSemanticLayerDraftImpact: queueImpactCheck },
         validationService: { generateValidation },
-        savedChartModel: { analyzeFieldImpact },
-        repoModels: {
-            getPullRequestState,
-            isInstalled: async () => appInstalled,
-            load: async (_organizationUuid, connection) => ({
-                connection,
-                baseSha: 'base-sha',
-                documents: stored,
-                paths: new Map(
-                    stored.map(({ name }) => [name, `models/${name}.yml`]),
-                ),
-                modelsDirectory: 'models',
-            }),
-            openPullRequest,
-            updatePullRequest,
-        },
         projectService: {
             getWarehouseSqlBuilderSettings: async () => ({
                 type: WarehouseTypes.POSTGRES,
@@ -713,57 +310,12 @@ const setup = ({
             compileQuery,
             runSqlQuery,
             setExplores,
-            compileExploresFromManifest,
-            compileExploresFromBranch,
-        },
-        jobModel: { findLatestCompileStatus: async () => previewCompile },
-        writebackPreviewService: { createPreviewForPullRequest },
-        fileStorageClient: {
-            isEnabled: () => true,
-            uploadTxt: async (txt, id) => {
-                files.set(`${id}.txt`, txt.toString());
-                return `${id}.txt`;
-            },
-            getFileStream: async (fileId) => {
-                const file = files.get(fileId);
-                if (file === undefined) throw new NotFoundError('No file');
-                return {
-                    stream: Readable.from([file]),
-                    contentDisposition: null,
-                };
-            },
-            deleteFile: async (fileId) => {
-                files.delete(fileId);
-            },
         },
     };
     const service = new SemanticStudioService(args);
     return {
         service,
-        workspaces,
-        getPullRequestState,
-        recordPullRequestState,
-        aiWritebackService: args.aiWritebackService,
-        workspaceModel: args.workspaceModel,
-        setActiveWorkspace: (next: typeof activeWorkspace) => {
-            activeWorkspace = next;
-        },
-        studioThreads,
-        draftWorkspaces,
-        startWorkspace,
-        finishWorkspace,
-        workspaceOf,
-        compileExploresFromManifest,
-        compileExploresFromBranch,
-        findPullRequestBranch,
-        mergePullRequest,
-        queueBranchCompile,
-        branchCompiles,
         upsert,
-        scheduleCompileAfterMerge,
-        openPullRequest,
-        updatePullRequest,
-        recordedPullRequests,
         commitCalls,
         setExplores,
         runSqlQuery,
@@ -771,7 +323,6 @@ const setup = ({
         deleteCachedExplores,
         findModelHistory,
         drafts,
-        requestedBases,
         settled,
         generateValidation,
         queueImpactCheck,
@@ -797,7 +348,6 @@ const draftAndApply = async (
         PROJECT_UUID,
         fragments.map(toDraftModel),
         null,
-        null,
     );
     const { exploreCount } = await context.service.applyDraft(
         deployer,
@@ -815,8 +365,7 @@ describe('SemanticStudioService', () => {
                 deployer,
                 PROJECT_UUID,
                 [draftModel(REVENUE_YAML)],
-                { promptUuid: 'prompt-1', threadUuid: 'thread-1' },
-                null,
+                'prompt-1',
             );
             expect(proposal.results[0].status).toBe('ready');
             expect(proposal.draftChangeUuid).toBe('draft-1');
@@ -826,40 +375,6 @@ describe('SemanticStudioService', () => {
             expect(context.upsert).not.toHaveBeenCalled();
         });
 
-        it('names the draft an edit on Published starts, and only that one', async () => {
-            const context = setup();
-            const first = await context.service.proposeDraftChange(
-                deployer,
-                PROJECT_UUID,
-                [draftModel(REVENUE_YAML)],
-                null,
-                '  Orders revenue  ',
-            );
-            expect(first.startedChange).toEqual({
-                workspaceUuid: 'workspace-first',
-                name: 'Orders revenue',
-            });
-            const second = await context.service.proposeDraftChange(
-                deployer,
-                PROJECT_UUID,
-                [draftModel('label: Orders\n')],
-                null,
-                'Ignored',
-            );
-            expect(second.startedChange).toBeNull();
-        });
-
-        it('calls a draft started without a name Untitled', async () => {
-            const { startedChange } = await setup().service.proposeDraftChange(
-                deployer,
-                PROJECT_UUID,
-                [draftModel(REVENUE_YAML)],
-                null,
-                ' ',
-            );
-            expect(startedChange?.name).toBe('Untitled');
-        });
-
         it('builds on what is already in the draft', async () => {
             const context = setup();
             await context.service.proposeDraftChange(
@@ -867,13 +382,11 @@ describe('SemanticStudioService', () => {
                 PROJECT_UUID,
                 [draftModel(REVENUE_YAML)],
                 null,
-                null,
             );
             const second = await context.service.proposeDraftChange(
                 deployer,
                 PROJECT_UUID,
                 [draftModel('label: Orders\n')],
-                null,
                 null,
             );
             expect(second.results).toHaveLength(1);
@@ -893,7 +406,6 @@ describe('SemanticStudioService', () => {
                     ),
                 ],
                 null,
-                null,
             );
             expect(results[0].changes).toEqual([
                 { path: 'dimensions.amount.sql', action: 'redefined' },
@@ -907,7 +419,6 @@ describe('SemanticStudioService', () => {
                 deployer,
                 PROJECT_UUID,
                 [draftModel(null, { remove: ['dimensions.customer_id'] })],
-                null,
                 null,
             );
             expect(results[0].changes).toEqual([
@@ -931,7 +442,6 @@ describe('SemanticStudioService', () => {
                 deployer,
                 PROJECT_UUID,
                 [draftModel(null, { name: 'customers', removeModel: true })],
-                null,
                 null,
             );
             expect(removal.diffs[0].contentAfter).toBeNull();
@@ -969,7 +479,6 @@ describe('SemanticStudioService', () => {
                         }),
                     ],
                     null,
-                    null,
                 );
             expect(results[0].status).toBe('failed');
             expect(results[0].error).toContain('This would break orders');
@@ -988,7 +497,6 @@ describe('SemanticStudioService', () => {
                         ),
                     ],
                     null,
-                    null,
                 );
             expect(results[0].refusals[0].reason).toBe('access');
             expect(draftChangeUuid).toBeNull();
@@ -1001,7 +509,6 @@ describe('SemanticStudioService', () => {
                     deployer,
                     PROJECT_UUID,
                     [draftModel(REVENUE_YAML)],
-                    null,
                     null,
                 );
             expect(results[0].status).toBe('failed');
@@ -1017,7 +524,6 @@ describe('SemanticStudioService', () => {
                 PROJECT_UUID,
                 [draftModel('- not a mapping')],
                 null,
-                null,
             );
             expect(results[0].status).toBe('failed');
             expect(context.drafts).toEqual([]);
@@ -1029,7 +535,6 @@ describe('SemanticStudioService', () => {
                     viewer,
                     PROJECT_UUID,
                     [draftModel(REVENUE_YAML)],
-                    null,
                     null,
                 ),
             ).rejects.toThrow();
@@ -1043,7 +548,6 @@ describe('SemanticStudioService', () => {
                 deployer,
                 PROJECT_UUID,
                 [draftModel(REVENUE_YAML)],
-                null,
                 null,
             );
             const draft = await context.service.getDraft(
@@ -1065,7 +569,6 @@ describe('SemanticStudioService', () => {
                 deployer,
                 PROJECT_UUID,
                 [draftModel(REVENUE_YAML)],
-                null,
                 null,
             );
             expect(
@@ -1115,7 +618,6 @@ describe('SemanticStudioService', () => {
                 PROJECT_UUID,
                 [dropCustomerId],
                 null,
-                null,
             );
             expect(context.queueImpactCheck).toHaveBeenCalledTimes(1);
             expect(await impact(context, null)).toEqual({
@@ -1137,7 +639,6 @@ describe('SemanticStudioService', () => {
                 PROJECT_UUID,
                 [draftModel(REVENUE_YAML)],
                 null,
-                null,
             );
             expect(context.queueImpactCheck).toHaveBeenCalledTimes(2);
             expect((await impact(context, null)).status).toBe('checking');
@@ -1149,7 +650,6 @@ describe('SemanticStudioService', () => {
                 deployer,
                 PROJECT_UUID,
                 [draftModel(REVENUE_YAML)],
-                null,
                 null,
             );
             expect(context.queueImpactCheck).not.toHaveBeenCalled();
@@ -1174,7 +674,6 @@ describe('SemanticStudioService', () => {
                 PROJECT_UUID,
                 [dropCustomerId, toDraftModel(customers)],
                 null,
-                null,
             );
             await context.runImpactCheck();
             expect((await impact(context, 'orders')).breaks).toEqual([
@@ -1195,7 +694,6 @@ describe('SemanticStudioService', () => {
                 PROJECT_UUID,
                 [draftModel(REVENUE_YAML)],
                 null,
-                null,
             );
             context.generateValidation.mockRejectedValueOnce(
                 new Error('validator down'),
@@ -1213,7 +711,6 @@ describe('SemanticStudioService', () => {
                 PROJECT_UUID,
                 [draftModel(REVENUE_YAML)],
                 null,
-                null,
             );
             expect(
                 await context.service.getDraftImpact(
@@ -1229,659 +726,6 @@ describe('SemanticStudioService', () => {
         });
     });
 
-    describe('the development view of a draft', () => {
-        it('compiles the drafted models for the person who drafted them', async () => {
-            const context = setup();
-            expect(
-                await context.service.findDevelopmentExplores(
-                    deployer,
-                    PROJECT_UUID,
-                ),
-            ).toBeNull();
-            await context.service.proposeDraftChange(
-                deployer,
-                PROJECT_UUID,
-                [draftModel(REVENUE_YAML)],
-                null,
-                null,
-            );
-            const explores = await context.service.findDevelopmentExplores(
-                deployer,
-                PROJECT_UUID,
-            );
-            const drafted = explores?.get('orders');
-            expect(
-                drafted && !isExploreError(drafted)
-                    ? Object.keys(drafted.tables.orders.metrics)
-                    : [],
-            ).toContain('revenue');
-            expect(context.setExplores).not.toHaveBeenCalled();
-        });
-
-        it('marks a model the draft removes, and is nothing to someone who cannot change the project', async () => {
-            const context = setup();
-            await context.service.proposeDraftChange(
-                deployer,
-                PROJECT_UUID,
-                [draftModel(null, { removeModel: true })],
-                null,
-                null,
-            );
-            expect(
-                (
-                    await context.service.findDevelopmentExplores(
-                        deployer,
-                        PROJECT_UUID,
-                    )
-                )?.get('orders'),
-            ).toBeNull();
-            expect(
-                await context.service.findDevelopmentExplores(
-                    viewer,
-                    PROJECT_UUID,
-                ),
-            ).toBeNull();
-        });
-    });
-
-    describe('the development view of a dbt project', () => {
-        const branch: ExploreError = {
-            name: 'payments',
-            label: 'Payments',
-            errors: [],
-        };
-        const dbt = (overrides: Parameters<typeof setup>[0] = {}) =>
-            setup({
-                dbtConnection: DBT_IN_GITHUB,
-                exploreTypes: [ExploreType.DEFAULT, ExploreType.VIRTUAL],
-                previewExplores: { payments: branch },
-                ...overrides,
-            });
-
-        it("reads the explores of the pull request's preview, and hides what the branch removes", async () => {
-            const explores = await dbt().service.findPreviewExplores(
-                repoWriter,
-                PROJECT_UUID,
-                PREVIEW_UUID,
-            );
-            expect(explores?.get('payments')).toBe(branch);
-            expect(explores?.get('explore_0')).toBeNull();
-            expect(explores?.has('explore_1')).toBe(false);
-        });
-
-        it('does not hide live models while the preview holds only explores copied into it', async () => {
-            const explores = await dbt({
-                previewExplores: {
-                    copied: { ...branch, type: ExploreType.VIRTUAL },
-                },
-            }).service.findPreviewExplores(
-                repoWriter,
-                PROJECT_UUID,
-                PREVIEW_UUID,
-            );
-            expect(explores?.get('explore_0')).not.toBeNull();
-        });
-
-        it('is nothing for a preview of another project, a person who cannot write, or a project that keeps a draft', async () => {
-            expect(
-                await dbt({
-                    previewOf: 'another-project',
-                }).service.findPreviewExplores(
-                    repoWriter,
-                    PROJECT_UUID,
-                    PREVIEW_UUID,
-                ),
-            ).toBeNull();
-            expect(
-                await dbt().service.findPreviewExplores(
-                    deployer,
-                    PROJECT_UUID,
-                    PREVIEW_UUID,
-                ),
-            ).toBeNull();
-            expect(
-                await setup().service.findPreviewExplores(
-                    deployer,
-                    PROJECT_UUID,
-                    PREVIEW_UUID,
-                ),
-            ).toBeNull();
-        });
-    });
-
-    describe('trying a dbt change before its preview', () => {
-        const project = {
-            prUrl: 'https://github.com/acme/shop/pull/1',
-            explores: [TRY_OUT_EXPLORE],
-        };
-        const dbt = (overrides: Parameters<typeof setup>[0] = {}) =>
-            setup({ dbtConnection: DBT_IN_GITHUB, ...overrides });
-
-        it('shows the person who made the change what it compiles to, and no one else', async () => {
-            const context = dbt();
-            expect(
-                await context.service.findDevelopmentExplores(
-                    repoWriter,
-                    PROJECT_UUID,
-                ),
-            ).toBeNull();
-            await context.service.saveDbtScriptTryOut(
-                repoWriter,
-                PROJECT_UUID,
-                null,
-                project,
-            );
-            expect(
-                (
-                    await context.service.findDevelopmentExplores(
-                        repoWriter,
-                        PROJECT_UUID,
-                    )
-                )?.get('try_out'),
-            ).toEqual(TRY_OUT_EXPLORE);
-            expect(
-                await context.service.findDevelopmentExplores(
-                    deployer,
-                    PROJECT_UUID,
-                ),
-            ).toBeNull();
-        });
-
-        it('is forgotten once its own pull request closes, not another one', async () => {
-            const context = dbt();
-            await context.service.saveDbtScriptTryOut(
-                repoWriter,
-                PROJECT_UUID,
-                null,
-                project,
-            );
-            await context.service.retireDbtTryOut(
-                repoWriter,
-                PROJECT_UUID,
-                'https://github.com/acme/shop/pull/2',
-            );
-            expect(
-                await context.service.findDevelopmentExplores(
-                    repoWriter,
-                    PROJECT_UUID,
-                ),
-            ).not.toBeNull();
-            await context.service.retireDbtTryOut(
-                repoWriter,
-                PROJECT_UUID,
-                project.prUrl,
-            );
-            expect(
-                await context.service.findDevelopmentExplores(
-                    repoWriter,
-                    PROJECT_UUID,
-                ),
-            ).toBeNull();
-        });
-
-        it("reads the active workspace's own change, not an older one for another pull request", async () => {
-            const context = dbt();
-            await context.service.saveDbtScriptTryOut(
-                repoWriter,
-                PROJECT_UUID,
-                null,
-                project,
-            );
-            context.setActiveWorkspace({
-                threadUuid: 'thread-2',
-                prUrl: 'https://github.com/acme/shop/pull/2',
-            });
-            expect(
-                await context.service.findDevelopmentExplores(
-                    repoWriter,
-                    PROJECT_UUID,
-                ),
-            ).toBeNull();
-            await context.service.saveDbtScriptTryOut(
-                repoWriter,
-                PROJECT_UUID,
-                'thread-2',
-                project,
-            );
-            expect(
-                (
-                    await context.service.findDevelopmentExplores(
-                        repoWriter,
-                        PROJECT_UUID,
-                    )
-                )?.get('try_out'),
-            ).toEqual(TRY_OUT_EXPLORE);
-            context.setActiveWorkspace({
-                threadUuid: 'thread-1',
-                prUrl: project.prUrl,
-            });
-            expect(
-                (
-                    await context.service.findDevelopmentExplores(
-                        repoWriter,
-                        PROJECT_UUID,
-                    )
-                )?.get('try_out'),
-            ).toEqual(TRY_OUT_EXPLORE);
-        });
-
-        it('stands in for a preview that has not compiled yet', async () => {
-            const context = dbt({ previewExplores: {} });
-            await context.service.saveDbtScriptTryOut(
-                repoWriter,
-                PROJECT_UUID,
-                null,
-                project,
-            );
-            expect(
-                (
-                    await context.service.findPreviewExplores(
-                        repoWriter,
-                        PROJECT_UUID,
-                        PREVIEW_UUID,
-                    )
-                )?.get('try_out'),
-            ).toEqual(TRY_OUT_EXPLORE);
-        });
-
-        it.each([
-            [JobStatusType.RUNNING, 'try_out'],
-            [JobStatusType.ERROR, 'try_out'],
-            [JobStatusType.DONE, 'payments'],
-        ])(
-            'reads a reused preview only once its compile is done (%s)',
-            async (previewCompile, shown) => {
-                const context = dbt({
-                    previewExplores: {
-                        payments: {
-                            name: 'payments',
-                            label: 'Payments',
-                            errors: [],
-                        },
-                    },
-                    previewCompile,
-                });
-                await context.service.saveDbtScriptTryOut(
-                    repoWriter,
-                    PROJECT_UUID,
-                    null,
-                    project,
-                );
-                const explores = await context.service.findPreviewExplores(
-                    repoWriter,
-                    PROJECT_UUID,
-                    PREVIEW_UUID,
-                );
-                expect(
-                    ['try_out', 'payments'].filter((name) =>
-                        explores?.has(name),
-                    ),
-                ).toEqual([shown]);
-            },
-        );
-    });
-
-    describe('the order of a draft', () => {
-        it('moves a change one place, and stays put at either end', async () => {
-            const context = setup();
-            await context.service.proposeDraftChange(
-                deployer,
-                PROJECT_UUID,
-                [draftModel(REVENUE_YAML)],
-                null,
-                null,
-            );
-            await context.service.proposeDraftChange(
-                deployer,
-                PROJECT_UUID,
-                [draftModel('label: Orders\n')],
-                null,
-                null,
-            );
-            const order = () =>
-                context.drafts.map((change) => change.draftChangeUuid);
-            expect(order()).toEqual(['draft-1', 'draft-2']);
-            await context.service.moveDraftChange(
-                deployer,
-                PROJECT_UUID,
-                'draft-2',
-                'earlier',
-            );
-            expect(order()).toEqual(['draft-2', 'draft-1']);
-            await context.service.moveDraftChange(
-                deployer,
-                PROJECT_UUID,
-                'draft-2',
-                'earlier',
-            );
-            expect(order()).toEqual(['draft-2', 'draft-1']);
-            await expect(
-                context.service.moveDraftChange(
-                    deployer,
-                    PROJECT_UUID,
-                    'missing',
-                    'later',
-                ),
-            ).rejects.toThrow(NotFoundError);
-            await expect(
-                context.service.moveDraftChange(
-                    viewer,
-                    PROJECT_UUID,
-                    'draft-1',
-                    'later',
-                ),
-            ).rejects.toThrow(ForbiddenError);
-        });
-    });
-
-    describe('what is happening around a draft', () => {
-        it('lists the saved content that reads a field the draft redefines, and nothing for a field it only adds', async () => {
-            const context = setup({ usedFields: ['orders_amount'] });
-            expect(
-                await context.service.getDraftUsage(deployer, PROJECT_UUID),
-            ).toEqual({ fields: [], checkedFields: 0 });
-            await context.service.proposeDraftChange(
-                deployer,
-                PROJECT_UUID,
-                [
-                    draftModel(
-                        `dimensions:
-  - name: amount
-    type: number
-    sql: \${TABLE}.amount * 100
-    metrics:
-      revenue:
-        type: sum
-`,
-                    ),
-                ],
-                null,
-                null,
-            );
-            const usage = await context.service.getDraftUsage(
-                deployer,
-                PROJECT_UUID,
-            );
-            expect(usage.fields).toEqual([
-                {
-                    model: 'orders',
-                    fieldId: 'orders_amount',
-                    label: expect.any(String),
-                    kind: 'changed',
-                    charts: [{ uuid: 'chart-1', name: 'Saved chart' }],
-                    dashboards: 0,
-                    scheduledDeliveries: 0,
-                },
-            ]);
-            expect(usage.checkedFields).toBe(1);
-            expect(
-                await context.service.getDraftUsage(viewer, PROJECT_UUID),
-            ).toEqual({ fields: [], checkedFields: 0 });
-        });
-
-        it('says who else is changing a drafted model and what was published under it', async () => {
-            const at = new Date('2026-01-02T00:00:00Z');
-            const context = setup({
-                otherDrafters: [
-                    {
-                        name: 'Ada Lovelace',
-                        models: ['orders'],
-                        changes: [[draftModel('label: Sales\n')]],
-                    },
-                    {
-                        name: 'Alan Turing',
-                        models: ['customers'],
-                        changes: [
-                            [
-                                draftModel('label: People\n', {
-                                    name: 'customers',
-                                }),
-                            ],
-                        ],
-                    },
-                ],
-                publishedSince: new Map([
-                    ['orders', { by: 'Grace Hopper', at, isYours: false }],
-                ]),
-            });
-            await context.service.proposeDraftChange(
-                deployer,
-                PROJECT_UUID,
-                [draftModel(REVENUE_YAML)],
-                null,
-                null,
-            );
-            const draft = await context.service.getDraft(
-                deployer,
-                PROJECT_UUID,
-            );
-            expect(draft.models).toEqual([
-                expect.objectContaining({
-                    model: 'orders',
-                    alsoChanging: [{ name: 'Ada Lovelace', paths: ['label'] }],
-                    publishedSince: { by: 'Grace Hopper', at, isYours: false },
-                }),
-            ]);
-        });
-    });
-
-    describe('reconciling the draft with live', () => {
-        const drafted = async (context: ReturnType<typeof setup>) => {
-            await context.service.proposeDraftChange(
-                deployer,
-                PROJECT_UUID,
-                [draftModel(REVENUE_YAML)],
-                null,
-                null,
-            );
-            return context;
-        };
-        const reconciliationOf = async (context: ReturnType<typeof setup>) =>
-            (await context.service.getDraft(deployer, PROJECT_UUID)).models[0]
-                .reconciliation;
-
-        it('records the version a change was made on and is current while live stays there', async () => {
-            const context = await drafted(setup());
-            expect(context.drafts[0].baseVersions).toEqual({ orders: 1 });
-            expect(await reconciliationOf(context)).toEqual({
-                state: 'current',
-                liveVersion: 1,
-                merged: [],
-                conflicts: [],
-            });
-        });
-
-        it('merges what was published to other parts of the model', async () => {
-            const context = await drafted(
-                setup({
-                    baseContents: [
-                        [
-                            'orders',
-                            orders.replace(
-                                'type: model',
-                                'type: model\nlabel: Old',
-                            ),
-                        ],
-                    ],
-                }),
-            );
-            context.drafts[0].baseVersions = { orders: 0 };
-            expect(await reconciliationOf(context)).toEqual({
-                state: 'merged',
-                liveVersion: 1,
-                merged: ['label'],
-                conflicts: [],
-            });
-        });
-
-        it('reports a part both sides changed, until the person keeps theirs', async () => {
-            const context = await drafted(
-                setup({
-                    baseContents: [
-                        [
-                            'orders',
-                            orders.replace(
-                                '    sql: ${TABLE}.amount\n',
-                                '    sql: ${TABLE}.amount\n    metrics:\n      revenue:\n        type: count\n',
-                            ),
-                        ],
-                    ],
-                }),
-            );
-            context.drafts[0].baseVersions = { orders: 0 };
-            const reconciliation = await reconciliationOf(context);
-            expect(reconciliation?.state).toBe('conflict');
-            expect(reconciliation?.conflicts).toEqual([
-                {
-                    path: 'dimensions.amount.metrics.revenue',
-                    base: 'type: count',
-                    live: null,
-                    mine: 'type: sum',
-                },
-            ]);
-            const refused = await context.service.applyDraft(
-                deployer,
-                PROJECT_UUID,
-                null,
-            );
-            expect(refused.failures.map(({ model }) => model)).toEqual([
-                'orders',
-            ]);
-            expect(context.commitCalls).toEqual([]);
-            await expect(
-                context.service.keepDraftModel(
-                    deployer,
-                    PROJECT_UUID,
-                    'orders',
-                    7,
-                ),
-            ).rejects.toThrow('published again');
-            await context.service.keepDraftModel(
-                deployer,
-                PROJECT_UUID,
-                'orders',
-                1,
-            );
-            expect((await reconciliationOf(context))?.state).toBe('current');
-        });
-
-        it('takes the live version of one contested part and leaves the rest of the draft', async () => {
-            const context = await drafted(
-                setup({
-                    baseContents: [
-                        [
-                            'orders',
-                            orders.replace(
-                                '    sql: ${TABLE}.amount\n',
-                                '    sql: ${TABLE}.amount\n    metrics:\n      revenue:\n        type: count\n',
-                            ),
-                        ],
-                    ],
-                }),
-            );
-            await context.service.proposeDraftChange(
-                deployer,
-                PROJECT_UUID,
-                [draftModel('label: Sales\n')],
-                null,
-                null,
-            );
-            context.drafts[0].baseVersions = { orders: 0 };
-            expect((await reconciliationOf(context))?.state).toBe('conflict');
-            await context.service.takeLiveDraftPart(
-                deployer,
-                PROJECT_UUID,
-                'orders',
-                'dimensions.amount.metrics.revenue',
-            );
-            const draft = await context.service.getDraft(
-                deployer,
-                PROJECT_UUID,
-            );
-            expect(draft.models[0].reconciliation?.conflicts).toEqual([]);
-            // Live exactly, plus the one change the draft kept.
-            expect(draft.models[0].contentAfter).toBe(
-                `${orders}label: Sales\n`,
-            );
-            expect(context.drafts.at(-1)?.models).toEqual([
-                expect.objectContaining({
-                    restore: ['dimensions.amount.metrics.revenue'],
-                }),
-            ]);
-        });
-
-        it('still sees a conflict after the changes are reordered', async () => {
-            const context = await drafted(
-                setup({
-                    baseContents: [
-                        [
-                            'orders',
-                            orders.replace(
-                                '    sql: ${TABLE}.amount\n',
-                                '    sql: ${TABLE}.amount\n    metrics:\n      revenue:\n        type: count\n',
-                            ),
-                        ],
-                    ],
-                }),
-            );
-            await context.service.proposeDraftChange(
-                deployer,
-                PROJECT_UUID,
-                [draftModel('label: Sales\n')],
-                null,
-                null,
-            );
-            context.drafts[0].baseVersions = { orders: 0 };
-            context.drafts.reverse();
-            expect((await reconciliationOf(context))?.state).toBe('conflict');
-            // The oldest base is the one read, whichever change comes first.
-            expect(context.requestedBases.at(-1)).toEqual(['orders', 0]);
-        });
-
-        it('runs one publish for requests that arrive together', async () => {
-            const context = await drafted(setup());
-            const [first, second] = await Promise.all([
-                context.service.applyDraft(deployer, PROJECT_UUID, null),
-                context.service.applyDraft(deployer, PROJECT_UUID, null),
-            ]);
-            expect(second).toBe(first);
-            expect(context.commitCalls).toHaveLength(1);
-        });
-
-        it('blocks publishing a change to a model that was removed live', async () => {
-            const stored = [{ name: 'orders', content: orders }];
-            const context = await drafted(
-                setup({ stored, baseContents: [['orders', orders]] }),
-            );
-            stored.splice(0);
-            const draft = await context.service.getDraft(
-                deployer,
-                PROJECT_UUID,
-            );
-            expect(draft.models.map(({ model }) => model)).toEqual(['orders']);
-            expect(
-                draft.models[0].reconciliation?.conflicts.map(
-                    ({ path, live }) => [path, live],
-                ),
-            ).toEqual([['', null]]);
-            const refused = await context.service.applyDraft(
-                deployer,
-                PROJECT_UUID,
-                null,
-            );
-            expect(refused.failures.map(({ model }) => model)).toEqual([
-                'orders',
-            ]);
-            expect(context.commitCalls).toEqual([]);
-        });
-
-        it('says nothing when the base was never recorded', async () => {
-            const context = await drafted(setup());
-            context.drafts[0].baseVersions = null;
-            expect(await reconciliationOf(context)).toBeNull();
-        });
-    });
-
     describe('settling the draft', () => {
         it('applies every change as one change set that names the latest question', async () => {
             const context = setup();
@@ -1889,15 +733,13 @@ describe('SemanticStudioService', () => {
                 deployer,
                 PROJECT_UUID,
                 [draftModel(REVENUE_YAML)],
-                { promptUuid: 'prompt-1', threadUuid: 'thread-1' },
-                null,
+                'prompt-1',
             );
             await context.service.proposeDraftChange(
                 deployer,
                 PROJECT_UUID,
                 [draftModel('label: Orders\n')],
-                { promptUuid: 'prompt-2', threadUuid: 'thread-1' },
-                null,
+                'prompt-2',
             );
             const outcome = await context.service.applyDraft(
                 deployer,
@@ -1924,15 +766,9 @@ describe('SemanticStudioService', () => {
                 PROJECT_UUID,
                 [draftModel(REVENUE_YAML)],
                 null,
-                null,
-            );
-            context.draftWorkspaces.set(
-                'draft-2',
-                context.workspaceOf('first'),
             );
             context.drafts.push({
                 draftChangeUuid: 'draft-2',
-                baseVersions: null,
                 promptUuid: null,
                 question: null,
                 createdAt: new Date(),
@@ -1953,7 +789,6 @@ describe('SemanticStudioService', () => {
             const context = setup();
             context.drafts.push({
                 draftChangeUuid: 'draft-1',
-                baseVersions: null,
                 promptUuid: null,
                 question: null,
                 createdAt: new Date(),
@@ -1983,7 +818,6 @@ describe('SemanticStudioService', () => {
             const context = setup();
             context.drafts.push({
                 draftChangeUuid: 'draft-1',
-                baseVersions: null,
                 promptUuid: null,
                 question: null,
                 createdAt: new Date(),
@@ -2013,7 +847,6 @@ describe('SemanticStudioService', () => {
             const context = setup();
             context.drafts.push({
                 draftChangeUuid: 'draft-1',
-                baseVersions: null,
                 promptUuid: null,
                 question: null,
                 createdAt: new Date(),
@@ -2024,12 +857,7 @@ describe('SemanticStudioService', () => {
                 PROJECT_UUID,
                 null,
             );
-            expect(outcome).toEqual({
-                exploreCount: null,
-                failures: [],
-                pullRequestUrl: null,
-                merge: null,
-            });
+            expect(outcome).toEqual({ exploreCount: null, failures: [] });
             expect(context.commitCalls).toEqual([]);
             expect(context.settled).toEqual(['applied']);
         });
@@ -2050,7 +878,6 @@ describe('SemanticStudioService', () => {
                 deployer,
                 PROJECT_UUID,
                 [draftModel(REVENUE_YAML)],
-                null,
                 null,
             );
             await context.service.discardDraft(deployer, PROJECT_UUID, {
@@ -2241,183 +1068,6 @@ describe('SemanticStudioService', () => {
         expect(deployed.tables.orders.metrics).toEqual({});
     });
 
-    describe('one draft per workspace', () => {
-        const proposeIn = (
-            context: ReturnType<typeof setup>,
-            threadUuid: string,
-            yaml: string,
-        ) => {
-            context.studioThreads.add(threadUuid);
-            return context.service.proposeDraftChange(
-                deployer,
-                PROJECT_UUID,
-                [draftModel(yaml)],
-                { promptUuid: `prompt-${threadUuid}`, threadUuid },
-                null,
-            );
-        };
-        const draftedQuestions = async (context: ReturnType<typeof setup>) =>
-            (
-                await context.service.getDraft(deployer, PROJECT_UUID)
-            ).changes.map(({ draftChangeUuid }) => draftChangeUuid);
-
-        it('keeps edits from different conversations in the same checkout', async () => {
-            const context = setup();
-            await proposeIn(context, 'thread-1', REVENUE_YAML);
-            await proposeIn(context, 'thread-2', 'label: Orders\n');
-            expect(await draftedQuestions(context)).toEqual([
-                'draft-1',
-                'draft-2',
-            ]);
-            expect(context.startWorkspace).not.toHaveBeenCalled();
-        });
-
-        it("reads one workspace's changes alone, whichever is active, without changes from before workspaces", async () => {
-            const context = setup();
-            context.drafts.push({
-                draftChangeUuid: 'legacy',
-                baseVersions: null,
-                promptUuid: null,
-                question: null,
-                createdAt: new Date(),
-                models: [draftModel('label: Legacy\n')],
-            });
-            context.setActiveWorkspace({ threadUuid: 'thread-1', prUrl: null });
-            await proposeIn(context, 'thread-1', REVENUE_YAML);
-            context.setActiveWorkspace({ threadUuid: 'thread-2', prUrl: null });
-            await proposeIn(context, 'thread-1', 'label: Orders\n');
-            const first = await context.service.getWorkspaceDraft(
-                deployer,
-                PROJECT_UUID,
-                context.workspaceOf('thread-1'),
-            );
-            expect(
-                first.changes.map(({ draftChangeUuid }) => draftChangeUuid),
-            ).toEqual(['draft-2']);
-            expect(first.models[0].contentAfter).toContain('revenue');
-            const second = await context.service.getWorkspaceDraft(
-                deployer,
-                PROJECT_UUID,
-                context.workspaceOf('thread-2'),
-            );
-            expect(
-                second.changes.map(({ draftChangeUuid }) => draftChangeUuid),
-            ).toEqual(['draft-3']);
-            expect(second.models[0].contentAfter).not.toContain('revenue');
-        });
-
-        it("refuses to read someone else's workspace", async () => {
-            const context = setup();
-            context.setActiveWorkspace({ threadUuid: 'thread-1', prUrl: null });
-            await proposeIn(context, 'thread-1', REVENUE_YAML);
-            await expect(
-                context.service.getWorkspaceDraft(
-                    { ...deployer, userUuid: 'someone-else' },
-                    PROJECT_UUID,
-                    context.workspaceOf('thread-1'),
-                ),
-            ).rejects.toThrow("This change is someone else's");
-        });
-
-        it('publishes only the active workspace and finishes that workspace', async () => {
-            const context = setup();
-            context.setActiveWorkspace({ threadUuid: 'thread-1', prUrl: null });
-            await proposeIn(context, 'thread-1', REVENUE_YAML);
-            context.setActiveWorkspace({ threadUuid: 'thread-2', prUrl: null });
-            await proposeIn(context, 'thread-1', 'label: Orders\n');
-            await context.service.applyDraft(deployer, PROJECT_UUID, null);
-            expect(context.commitCalls[0].source).toMatchObject({
-                drafts: { changeUuids: ['draft-2'] },
-            });
-            expect(context.commitCalls[0].workspaceUuid).toBe(
-                context.workspaceOf('thread-2'),
-            );
-            expect(context.finishWorkspace).toHaveBeenCalledWith(
-                expect.anything(),
-                context.workspaceOf('thread-2'),
-            );
-        });
-
-        it('finishes the workspace when its whole draft is discarded, not when one change is', async () => {
-            const context = setup();
-            context.setActiveWorkspace({ threadUuid: 'thread-1', prUrl: null });
-            await proposeIn(context, 'thread-1', REVENUE_YAML);
-            await proposeIn(context, 'thread-1', 'label: Orders\n');
-            await context.service.discardDraft(deployer, PROJECT_UUID, {
-                kind: 'change',
-                changeUuid: 'draft-1',
-            });
-            expect(context.finishWorkspace).not.toHaveBeenCalled();
-            await context.service.discardDraft(deployer, PROJECT_UUID, {
-                kind: 'all',
-            });
-            expect(context.finishWorkspace).toHaveBeenCalledWith(
-                {
-                    projectUuid: PROJECT_UUID,
-                    userUuid: USER_UUID,
-                    workspaceUuid: context.workspaceOf('thread-1'),
-                },
-                context.workspaceOf('thread-1'),
-            );
-            expect(context.drafts).toEqual([]);
-        });
-
-        it('finishes the threadless workspace started by a manual edit', async () => {
-            const context = setup();
-            await context.service.proposeDraftChange(
-                deployer,
-                PROJECT_UUID,
-                [draftModel(REVENUE_YAML)],
-                null,
-                null,
-            );
-            await context.service.discardDraft(deployer, PROJECT_UUID, {
-                kind: 'all',
-            });
-            expect(context.finishWorkspace).toHaveBeenCalledWith(
-                expect.anything(),
-                context.workspaceOf('first'),
-            );
-        });
-
-        it("refuses to publish a workspace's change to a model another workspace published to the same part since", async () => {
-            const stored = [{ name: 'orders', content: orders, version: 1 }];
-            const context = setup({
-                stored,
-                baseContents: [['orders', orders]],
-            });
-            context.setActiveWorkspace({ threadUuid: 'thread-1', prUrl: null });
-            await proposeIn(context, 'thread-1', REVENUE_YAML);
-            context.setActiveWorkspace({ threadUuid: 'thread-2', prUrl: null });
-            await proposeIn(
-                context,
-                'thread-1',
-                REVENUE_YAML.replace('sum', 'count'),
-            );
-            const published = await context.service.applyDraft(
-                deployer,
-                PROJECT_UUID,
-                null,
-            );
-            expect(published.failures).toEqual([]);
-            stored.splice(0, 1, {
-                name: 'orders',
-                content: context.commitCalls[0].documents[0].content ?? '',
-                version: 2,
-            });
-            context.setActiveWorkspace({ threadUuid: 'thread-1', prUrl: null });
-            const refused = await context.service.applyDraft(
-                deployer,
-                PROJECT_UUID,
-                null,
-            );
-            expect(refused.failures).toEqual([
-                expect.objectContaining({ model: 'orders' }),
-            ]);
-            expect(context.commitCalls).toHaveLength(1);
-        });
-    });
-
     describe('derived models', () => {
         const latest: LightdashModelFragment = {
             name: 'latest_orders',
@@ -2556,14 +1206,13 @@ describe('SemanticStudioService', () => {
                 PROJECT_UUID,
                 [toDraftModel(customers)],
                 null,
-                null,
             );
         await expect(propose(setup(), viewer)).rejects.toThrow(ForbiddenError);
         await expect(
             propose(setup({ enabled: false }), deployer),
         ).rejects.toThrow(ForbiddenError);
         await expect(
-            propose(setup({ dbtConnection: DBT_IN_GITHUB }), deployer),
+            propose(setup({ dbtType: DbtProjectType.GITHUB }), deployer),
         ).rejects.toThrow(ParameterError);
         expect(await setup().service.canEditModels(viewer, PROJECT_UUID)).toBe(
             false,
@@ -2586,32 +1235,6 @@ describe('SemanticStudioService', () => {
             [customers],
         );
         expect(outcome.exploreCount).toBe(1);
-    });
-
-    it('says so up front when the models were deployed from elsewhere', async () => {
-        expect(
-            await setup({
-                stored: [],
-                exploreTypes: [ExploreType.DEFAULT],
-            }).service.getPageStatus(deployer, PROJECT_UUID),
-        ).toEqual({
-            enabled: false,
-            blocker: 'models_from_outside',
-            appliesAs: 'live',
-        });
-        expect(
-            await setup({
-                stored: [],
-                exploreTypes: [ExploreType.VIRTUAL],
-            }).service.getPageStatus(deployer, PROJECT_UUID),
-        ).toMatchObject({ enabled: true, blocker: null });
-        // What the rest of the app polls stays as cheap as it was.
-        expect(
-            await setup({
-                stored: [],
-                exploreTypes: [ExploreType.DEFAULT],
-            }).service.getStatus(deployer, PROJECT_UUID),
-        ).toMatchObject({ enabled: true, blocker: null });
     });
 
     describe('concurrent writes', () => {
@@ -2661,67 +1284,6 @@ describe('SemanticStudioService', () => {
             );
         });
 
-        it('names whose change a later change wrote over', async () => {
-            const { service, findModelHistory } = setup();
-            const change = (
-                by: string,
-                before: string,
-                after: string,
-                byUserUuid: string | null = `user-${by}`,
-            ) => ({
-                changeSetUuid: `set-${by}`,
-                source: 'draft' as const,
-                question: null,
-                reverted: false,
-                createdAt: new Date(),
-                contentBefore: before,
-                contentAfter: after,
-                otherModels: [],
-                by,
-                byUserUuid,
-            });
-            const labelled = orders.replace(
-                'name: orders',
-                'name: orders\nlabel: A',
-            );
-            findModelHistory.mockResolvedValueOnce([
-                change(
-                    'Grace',
-                    labelled,
-                    labelled.replace('label: A', 'label: B'),
-                ),
-                change('Ada', orders, labelled),
-            ]);
-            const model = await service.getModel(
-                deployer,
-                PROJECT_UUID,
-                'orders',
-            );
-            expect(model?.history.map(({ replaced }) => replaced)).toEqual([
-                { by: 'Ada', paths: ['label'] },
-                null,
-            ]);
-            findModelHistory.mockResolvedValueOnce([
-                change(
-                    'Sam',
-                    labelled,
-                    labelled.replace('label: A', 'label: B'),
-                    'user-sam-2',
-                ),
-                change('Sam', orders, labelled, 'user-sam-1'),
-            ]);
-            const sameName = await service.getModel(
-                deployer,
-                PROJECT_UUID,
-                'orders',
-            );
-            // Two people who share a name are still two people.
-            expect(sameName?.history[0].replaced).toEqual({
-                by: 'Sam',
-                paths: ['label'],
-            });
-        });
-
         it('returns null for a model the project does not keep', async () => {
             expect(
                 await setup().service.getModel(
@@ -2741,301 +1303,9 @@ describe('SemanticStudioService', () => {
         it('shows nothing on a project with a dbt connection', async () => {
             expect(
                 await setup({
-                    dbtConnection: DBT_IN_GITHUB,
+                    dbtType: DbtProjectType.GITHUB,
                 }).service.getModel(deployer, PROJECT_UUID, 'orders'),
             ).toBeNull();
-        });
-    });
-
-    describe('a project whose models live in a repository', () => {
-        const repo = (overrides: Parameters<typeof setup>[0] = {}) =>
-            setup({ dbtConnection: MODELS_IN_GITHUB, ...overrides });
-
-        it('applies a draft as a pull request and takes nothing live', async () => {
-            const context = repo();
-            await context.service.proposeDraftChange(
-                repoWriter,
-                PROJECT_UUID,
-                [draftModel(REVENUE_YAML)],
-                null,
-                null,
-            );
-            const outcome = await context.service.applyDraft(
-                repoWriter,
-                PROJECT_UUID,
-                null,
-            );
-            expect(outcome).toEqual({
-                exploreCount: null,
-                failures: [],
-                pullRequestUrl: PULL_REQUEST_URL,
-                merge: null,
-            });
-            expect(context.mergePullRequest).not.toHaveBeenCalled();
-            const [{ writes, title }] = context.openPullRequest.mock.calls[0];
-            expect(writes.get('orders')).toContain('revenue');
-            expect(title).toBe('Update semantic layer: orders');
-            expect(context.commitCalls).toHaveLength(0);
-            expect(context.setExplores).not.toHaveBeenCalled();
-            // The draft stays while its pull request is open, so it can still be read, tried and added to.
-            expect(context.drafts).toHaveLength(1);
-            expect(context.recordedPullRequests).toEqual([]);
-        });
-
-        it('merges the pull request when publishing asks to', async () => {
-            const context = repo();
-            await context.service.proposeDraftChange(
-                repoWriter,
-                PROJECT_UUID,
-                [draftModel(REVENUE_YAML)],
-                null,
-                null,
-            );
-            const outcome = await context.service.applyDraft(
-                repoWriter,
-                PROJECT_UUID,
-                null,
-                true,
-            );
-            expect(outcome.merge).toEqual({ merged: true });
-            expect(context.mergePullRequest).toHaveBeenCalledWith({
-                user: repoWriter,
-                projectUuid: PROJECT_UUID,
-                prUrl: PULL_REQUEST_URL,
-            });
-            // The merge is what settles the draft.
-            expect(context.drafts).toHaveLength(0);
-            expect(context.recordedPullRequests).toEqual([PULL_REQUEST_URL]);
-        });
-
-        it('leaves the pull request open and says why when the repository refuses the merge', async () => {
-            const context = repo();
-            context.mergePullRequest.mockRejectedValueOnce(
-                new Error('Required status check "ci" is expected.'),
-            );
-            await context.service.proposeDraftChange(
-                repoWriter,
-                PROJECT_UUID,
-                [draftModel(REVENUE_YAML)],
-                null,
-                null,
-            );
-            const outcome = await context.service.applyDraft(
-                repoWriter,
-                PROJECT_UUID,
-                null,
-                true,
-            );
-            expect(outcome).toMatchObject({
-                failures: [],
-                pullRequestUrl: PULL_REQUEST_URL,
-                merge: {
-                    merged: false,
-                    reason: 'Required status check "ci" is expected.',
-                },
-            });
-            expect(context.drafts).toHaveLength(1);
-        });
-
-        it('keeps the draft and its workspace when the pull request closes, and settles it when it merges elsewhere', async () => {
-            const context = repo();
-            await context.service.proposeDraftChange(
-                repoWriter,
-                PROJECT_UUID,
-                [draftModel(REVENUE_YAML)],
-                null,
-                null,
-            );
-            await context.service.applyDraft(repoWriter, PROJECT_UUID, null);
-            await context.service.recordPullRequestState(
-                PROJECT_UUID,
-                PULL_REQUEST_URL,
-                'closed',
-            );
-            expect(context.recordPullRequestState).toHaveBeenLastCalledWith(
-                PROJECT_UUID,
-                PULL_REQUEST_URL,
-                'closed',
-                false,
-            );
-            expect(context.drafts).toHaveLength(1);
-            await context.service.recordPullRequestState(
-                PROJECT_UUID,
-                PULL_REQUEST_URL,
-                'merged',
-            );
-            expect(context.recordPullRequestState).toHaveBeenLastCalledWith(
-                PROJECT_UUID,
-                PULL_REQUEST_URL,
-                'merged',
-                true,
-            );
-            expect(context.drafts).toHaveLength(0);
-        });
-
-        it('sends a draft whole, never one model of it', async () => {
-            const context = repo();
-            await context.service.proposeDraftChange(
-                repoWriter,
-                PROJECT_UUID,
-                [draftModel(REVENUE_YAML)],
-                null,
-                null,
-            );
-            await expect(
-                context.service.applyDraft(repoWriter, PROJECT_UUID, 'orders'),
-            ).rejects.toThrow(/sent whole/);
-            expect(context.openPullRequest).not.toHaveBeenCalled();
-        });
-
-        it('opens one pull request when the same draft is applied twice', async () => {
-            const context = repo();
-            await context.service.proposeDraftChange(
-                repoWriter,
-                PROJECT_UUID,
-                [draftModel(REVENUE_YAML)],
-                null,
-                null,
-            );
-            await context.service.applyDraft(repoWriter, PROJECT_UUID, null);
-            const second = await context.service.applyDraft(
-                repoWriter,
-                PROJECT_UUID,
-                null,
-            );
-            // The second send goes to the pull request the first one opened.
-            expect(second.pullRequestUrl).toBe(PULL_REQUEST_URL);
-            expect(context.openPullRequest).toHaveBeenCalledTimes(1);
-            expect(context.updatePullRequest).toHaveBeenCalledTimes(1);
-            expect(context.updatePullRequest.mock.calls[0][0].prUrl).toBe(
-                PULL_REQUEST_URL,
-            );
-        });
-
-        it('is off for a repository the GitHub App cannot reach', async () => {
-            expect(
-                await setup({
-                    dbtConnection: {
-                        ...GITHUB_REPO,
-                        semanticLayer: 'lightdash',
-                        authorization_method: 'personal_access_token',
-                    },
-                }).service.getStatus(repoWriter, PROJECT_UUID),
-            ).toEqual({
-                enabled: false,
-                blocker: 'unsupported_connection',
-                appliesAs: 'pull_request',
-            });
-        });
-
-        it('opens no pull request for a draft that stopped passing', async () => {
-            const context = repo();
-            context.drafts.push({
-                draftChangeUuid: 'draft-1',
-                baseVersions: null,
-                promptUuid: null,
-                question: null,
-                createdAt: new Date(),
-                models: [draftModel('- not a mapping')],
-            });
-            const outcome = await context.service.applyDraft(
-                repoWriter,
-                PROJECT_UUID,
-                null,
-            );
-            expect(outcome.failures).not.toEqual([]);
-            expect(context.openPullRequest).not.toHaveBeenCalled();
-        });
-
-        it('says how a draft applies', async () => {
-            expect(
-                await repo().service.getStatus(repoWriter, PROJECT_UUID),
-            ).toEqual({
-                enabled: true,
-                blocker: null,
-                appliesAs: 'pull_request',
-            });
-            expect(
-                await setup().service.getStatus(deployer, PROJECT_UUID),
-            ).toEqual({ enabled: true, blocker: null, appliesAs: 'live' });
-        });
-
-        it('shows changes only to those who can make them', async () => {
-            const dbt = setup({ dbtConnection: DBT_IN_GITHUB }).service;
-            await expect(
-                dbt.listWorkspaces(viewer, PROJECT_UUID),
-            ).rejects.toThrow(/cannot change/);
-            await expect(
-                dbt.listWorkspaces(deployer, PROJECT_UUID),
-            ).rejects.toThrow(/cannot change/);
-            await expect(
-                dbt.getWorkspace(viewer, PROJECT_UUID, 'workspace-uuid'),
-            ).rejects.toThrow(/cannot change/);
-            await expect(
-                dbt.finishWorkspace(viewer, PROJECT_UUID, 'workspace-uuid'),
-            ).rejects.toThrow(/cannot change/);
-        });
-
-        it('keeps no draft on a dbt project, where the agent edits the repository', async () => {
-            const dbt = () => setup({ dbtConnection: DBT_IN_GITHUB });
-            expect(
-                await dbt().service.getStatus(repoWriter, PROJECT_UUID),
-            ).toEqual({
-                enabled: true,
-                blocker: null,
-                appliesAs: 'dbt_pull_request',
-            });
-            expect(
-                await dbt().service.getStatus(deployer, PROJECT_UUID),
-            ).toEqual({
-                enabled: false,
-                blocker: 'no_repository_access',
-                appliesAs: 'dbt_pull_request',
-            });
-            expect(
-                await setup({
-                    dbtConnection: DBT_IN_GITHUB,
-                    enabled: false,
-                }).service.getStatus(repoWriter, PROJECT_UUID),
-            ).toEqual({
-                enabled: false,
-                blocker: 'no_access',
-                appliesAs: 'dbt_pull_request',
-            });
-            expect(
-                await dbt().service.canEditModels(repoWriter, PROJECT_UUID),
-            ).toBe(false);
-            expect(
-                await dbt().service.getDraft(repoWriter, PROJECT_UUID),
-            ).toEqual(expect.objectContaining({ changes: [] }));
-        });
-
-        it('needs permission to write to the repository, and the GitHub App', async () => {
-            expect(
-                await repo().service.canEditModels(deployer, PROJECT_UUID),
-            ).toBe(false);
-            expect(
-                await repo({ appInstalled: false }).service.canEditModels(
-                    repoWriter,
-                    PROJECT_UUID,
-                ),
-            ).toBe(false);
-        });
-
-        it('keeps no history of its own and undoes nothing', async () => {
-            const context = repo();
-            expect(
-                await context.service.getModel(
-                    repoWriter,
-                    PROJECT_UUID,
-                    'orders',
-                ),
-            ).toEqual(expect.objectContaining({ history: [] }));
-            expect(context.findModelHistory).not.toHaveBeenCalled();
-            await expect(
-                context.service.undo(repoWriter, PROJECT_UUID, ['change-set']),
-            ).rejects.toThrow();
-            expect(context.commitCalls).toHaveLength(0);
         });
     });
 
@@ -3195,464 +1465,6 @@ dimensions:
             await expect(
                 service.undo(viewer, PROJECT_UUID, ['patched-orders']),
             ).rejects.toThrow(ForbiddenError);
-        });
-    });
-});
-
-describe('saving a hand edit', () => {
-    const edit = (prUrl: string | null) => ({
-        revision: null,
-        path: 'models/orders.yml',
-        content: 'version: 2',
-        prUrl,
-        threadUuid: null,
-    });
-
-    it('passes the loaded revision to both save attempts and permits continuation', async () => {
-        const context = setup();
-        const save = vi
-            .spyOn(context.aiWritebackService, 'saveWithScript')
-            .mockResolvedValueOnce({ status: 'checked' })
-            .mockResolvedValueOnce({
-                status: 'script_failed',
-                error: 'changed',
-                logs: [],
-            });
-        await expect(
-            context.service.saveSource(deployer, PROJECT_UUID, {
-                ...edit(null),
-                revision: 'original',
-            }),
-        ).resolves.toEqual({ status: 'failed', error: 'changed' });
-        expect(save).toHaveBeenCalledTimes(2);
-        for (const [args, , options] of save.mock.calls) {
-            expect(args.startNewPullRequest).toBe(false);
-            expect(options.expectedSource).toEqual({
-                path: 'models/orders.yml',
-                revision: 'original',
-            });
-        }
-    });
-
-    it('refuses to continue a thread owned by someone else', async () => {
-        const context = setup();
-        vi.spyOn(context.workspaceModel, 'findStudioThread').mockResolvedValue(
-            null,
-        );
-        const save = vi.spyOn(context.aiWritebackService, 'saveWithScript');
-        await expect(
-            context.service.saveSource(deployer, PROJECT_UUID, {
-                ...edit(null),
-                threadUuid: 'other-thread',
-            }),
-        ).rejects.toThrow(ForbiddenError);
-        expect(save).not.toHaveBeenCalled();
-    });
-
-    it('returns a null revision for a missing file and a content hash for an existing file', async () => {
-        const context = setup();
-        const readFile = vi
-            .fn()
-            .mockResolvedValueOnce(null)
-            .mockResolvedValueOnce('select 1');
-        vi.spyOn(
-            context.aiWritebackService,
-            'openStudioCheckout',
-        ).mockResolvedValue({
-            root: 'dbt/',
-            checkout: {
-                prUrl: null,
-                branch: 'main',
-                baseBranch: 'main',
-                headSha: 'head',
-                listFiles: async () => [],
-                readFile,
-                readFileAt: async () => null,
-                listFilesChangedSince: async () => [],
-            },
-        });
-        await expect(
-            context.service.readSource(
-                deployer,
-                PROJECT_UUID,
-                null,
-                'models/orders.sql',
-            ),
-        ).resolves.toEqual({
-            path: 'models/orders.sql',
-            content: null,
-            revision: null,
-        });
-        const file = await context.service.readSource(
-            deployer,
-            PROJECT_UUID,
-            null,
-            'models/orders.sql',
-        );
-        expect(file.revision).toMatch(/^[a-f0-9]{64}$/);
-        expect(file.content).toBe('select 1');
-        expect(readFile).toHaveBeenCalledWith('dbt/models/orders.sql');
-    });
-
-    it('refuses a pull request that is not your own change', async () => {
-        const context = setup();
-        await expect(
-            context.service.saveSource(
-                deployer,
-                PROJECT_UUID,
-                edit(PULL_REQUEST_URL),
-            ),
-        ).rejects.toThrow(ForbiddenError);
-        context.setActiveWorkspace({
-            threadUuid: 'thread',
-            prUrl: PULL_REQUEST_URL,
-        });
-        await expect(
-            context.service.saveSource(
-                deployer,
-                PROJECT_UUID,
-                edit(PULL_REQUEST_URL),
-            ),
-        ).rejects.toThrow('not used in these tests');
-    });
-
-    it('refuses a path outside the project files', async () => {
-        const context = setup();
-        await expect(
-            context.service.saveSource(deployer, PROJECT_UUID, {
-                ...edit(null),
-                path: 'models/../profiles.yml',
-            }),
-        ).rejects.toThrow(ParameterError);
-    });
-});
-
-describe('isSourcePath', () => {
-    it('takes model and project files, and nothing that steps outside them', () => {
-        expect(isSourcePath('models/orders.yml')).toBe(true);
-        expect(isSourcePath('dbt_project.yml')).toBe(true);
-        expect(isSourcePath('macros/cents.sql')).toBe(true);
-        expect(isSourcePath('models/../profiles.yml')).toBe(false);
-        expect(isSourcePath('models/./x/../../.env.yml')).toBe(false);
-        expect(isSourcePath('models//orders.yml')).toBe(false);
-        expect(isSourcePath('profiles.yml')).toBe(false);
-        expect(isSourcePath('/etc/models/x.yml')).toBe(false);
-    });
-});
-
-describe('workspace pull request reconciliation', () => {
-    const workspace = (index: number): SemanticStudioWorkspace => ({
-        workspaceUuid: String(index),
-        projectUuid: PROJECT_UUID,
-        name: 'Update orders',
-        threadUuid: String(index),
-        agentUuid: null,
-        owner: { userUuid: USER_UUID, name: 'Owner' },
-        isMine: true,
-        isActive: false,
-        pullRequest: {
-            url: `https://github.com/acme/orders/pull/${index}`,
-            state: 'open',
-        },
-        createdAt: new Date(),
-        updatedAt: new Date(),
-        finishedAt: null,
-        publishedLive: false,
-    });
-
-    it.each(['merged', 'closed'] as const)(
-        'returns externally %s changes as finished',
-        async (state) => {
-            const context = setup();
-            context.workspaces.push(workspace(1));
-            context.getPullRequestState.mockResolvedValue(state);
-            const result = await context.service.listWorkspaces(
-                deployer,
-                PROJECT_UUID,
-            );
-            expect(result.mine).toEqual([]);
-            expect(result.recent[0].pullRequest?.state).toBe(state);
-            expect(result.recent[0].isActive).toBe(false);
-            expect(context.recordPullRequestState).toHaveBeenCalledWith(
-                PROJECT_UUID,
-                workspace(1).pullRequest?.url,
-                state,
-                // A dbt draft has nothing kept on the server, so a closed pull request ends it too.
-                true,
-            );
-            // Only a merge brings new models, so only a merge refreshes the project.
-            expect(context.scheduleCompileAfterMerge).toHaveBeenCalledTimes(
-                state === 'merged' ? 1 : 0,
-            );
-        },
-    );
-
-    it('only checks five own unfinished pull requests, active first', async () => {
-        const context = setup();
-        context.workspaces.push(
-            { ...workspace(0), isMine: false },
-            { ...workspace(1), finishedAt: new Date() },
-            { ...workspace(2), pullRequest: null },
-            ...Array.from({ length: 7 }, (_, i) => workspace(i + 3)),
-            { ...workspace(10), isActive: true },
-        );
-        await context.service.listWorkspaces(deployer, PROJECT_UUID);
-        expect(context.getPullRequestState).toHaveBeenCalledTimes(5);
-        expect(context.getPullRequestState.mock.calls[0]).toEqual([
-            ORGANIZATION_UUID,
-            { type: DbtProjectType.NONE },
-            workspace(10).pullRequest?.url,
-        ]);
-    });
-
-    it('keeps stored state on provider failure or unavailable state', async () => {
-        const context = setup();
-        context.workspaces.push(workspace(1), workspace(2));
-        context.getPullRequestState.mockRejectedValueOnce(
-            new Error('Unavailable'),
-        );
-        const result = await context.service.listWorkspaces(
-            deployer,
-            PROJECT_UUID,
-        );
-        expect(result.mine).toHaveLength(2);
-        expect(context.recordPullRequestState).not.toHaveBeenCalled();
-    });
-
-    it('does not write an unchanged open state', async () => {
-        const context = setup();
-        context.workspaces.push(workspace(1));
-        context.getPullRequestState.mockResolvedValue('open');
-        await context.service.listWorkspaces(deployer, PROJECT_UUID);
-        expect(context.recordPullRequestState).not.toHaveBeenCalled();
-    });
-});
-
-describe('compiling a dbt change on its branch', () => {
-    const OWN_PULL_REQUEST = 'https://github.com/acme/shop/pull/7';
-    const onChange = (overrides: Parameters<typeof setup>[0] = {}) => {
-        const context = setup({ dbtConnection: DBT_IN_GITHUB, ...overrides });
-        context.setActiveWorkspace({
-            threadUuid: 'thread',
-            prUrl: OWN_PULL_REQUEST,
-        });
-        return context;
-    };
-    /** Stands in for the worker picking the queued compile up. */
-    const runQueued = (context: ReturnType<typeof setup>, index = 0) =>
-        context.service.compileBranch(
-            context.queueBranchCompile.mock.calls[index][0],
-        );
-
-    it('queues a compile of the change on the saved pull request, and shows the person what its branch compiles to', async () => {
-        const context = onChange();
-        await context.service.queueBranchCompile(
-            repoWriter,
-            PROJECT_UUID,
-            OWN_PULL_REQUEST,
-        );
-        expect(context.queueBranchCompile).toHaveBeenCalledWith(
-            expect.objectContaining({
-                projectUuid: PROJECT_UUID,
-                userUuid: repoWriter.userUuid,
-                workspaceUuid: 'workspace-thread',
-            }),
-        );
-        await runQueued(context);
-        expect(context.findPullRequestBranch).toHaveBeenCalledWith(
-            ORGANIZATION_UUID,
-            PROJECT_UUID,
-            OWN_PULL_REQUEST,
-        );
-        expect(context.compileExploresFromBranch).toHaveBeenCalledWith(
-            {
-                userUuid: repoWriter.userUuid,
-                organizationUuid: ORGANIZATION_UUID,
-            },
-            PROJECT_UUID,
-            'studio-branch',
-        );
-        const explores = await context.service.findDevelopmentExplores(
-            repoWriter,
-            PROJECT_UUID,
-        );
-        expect(explores?.get(BRANCH_EXPLORE.name)).toEqual(BRANCH_EXPLORE);
-    });
-
-    it('queues nothing for a pull request that is not one of your changes, or on a project kept on the server', async () => {
-        const other = onChange();
-        await other.service.queueBranchCompile(
-            repoWriter,
-            PROJECT_UUID,
-            'https://github.com/acme/shop/pull/8',
-        );
-        expect(other.queueBranchCompile).not.toHaveBeenCalled();
-        const native = onChange({
-            dbtConnection: { type: DbtProjectType.NONE },
-        });
-        await native.service.queueBranchCompile(
-            deployer,
-            PROJECT_UUID,
-            OWN_PULL_REQUEST,
-        );
-        expect(native.queueBranchCompile).not.toHaveBeenCalled();
-    });
-
-    it('drops a compile asked for before a newer one', async () => {
-        const context = onChange();
-        await context.service.queueBranchCompile(
-            repoWriter,
-            PROJECT_UUID,
-            OWN_PULL_REQUEST,
-        );
-        await context.service.queueBranchCompile(
-            repoWriter,
-            PROJECT_UUID,
-            OWN_PULL_REQUEST,
-        );
-        await runQueued(context, 0);
-        expect(context.branchCompiles.get('workspace-thread')).toMatchObject({
-            status: 'compiling',
-            explores: null,
-        });
-        await runQueued(context, 1);
-        expect(context.branchCompiles.get('workspace-thread')).toMatchObject({
-            status: 'ready',
-            branch: 'studio-branch',
-        });
-    });
-
-    it('keeps the last good compile through a failed one, with what failed', async () => {
-        const context = onChange();
-        await context.service.queueBranchCompile(
-            repoWriter,
-            PROJECT_UUID,
-            OWN_PULL_REQUEST,
-        );
-        await runQueued(context, 0);
-        context.compileExploresFromBranch.mockRejectedValueOnce(
-            new Error('Compilation Error in model orders'),
-        );
-        await context.service.queueBranchCompile(
-            repoWriter,
-            PROJECT_UUID,
-            OWN_PULL_REQUEST,
-        );
-        await runQueued(context, 1);
-        expect(context.branchCompiles.get('workspace-thread')).toMatchObject({
-            status: 'failed',
-            error: 'Compilation Error in model orders',
-        });
-        expect(
-            (
-                await context.service.findDevelopmentExplores(
-                    repoWriter,
-                    PROJECT_UUID,
-                )
-            )?.get(BRANCH_EXPLORE.name),
-        ).toEqual(BRANCH_EXPLORE);
-    });
-
-    it('tells the person which change they are on and where its compile stands', async () => {
-        const context = onChange();
-        expect(
-            await context.service.getCheckout(repoWriter, PROJECT_UUID),
-        ).toMatchObject({
-            workspaceUuid: 'workspace-thread',
-            appliesAs: 'dbt_pull_request',
-            // A draft with a pull request that was never compiled starts compiling when it is read.
-            branchCompile: { status: 'compiling', hasExplores: false },
-        });
-        expect(context.queueBranchCompile).toHaveBeenCalledTimes(1);
-        await context.service.getCheckout(repoWriter, PROJECT_UUID);
-        expect(context.queueBranchCompile).toHaveBeenCalledTimes(1);
-        await context.service.compileCheckout(repoWriter, PROJECT_UUID);
-        expect(
-            (await context.service.getCheckout(repoWriter, PROJECT_UUID))
-                ?.branchCompile,
-        ).toMatchObject({ status: 'compiling', hasExplores: false });
-        // The compile asked for last is the one that is kept.
-        await runQueued(context, 1);
-        expect(
-            (await context.service.getCheckout(repoWriter, PROJECT_UUID))
-                ?.branchCompile,
-        ).toMatchObject({
-            status: 'ready',
-            branch: 'studio-branch',
-            hasExplores: true,
-        });
-        expect(
-            await context.service.getCheckout(viewer, PROJECT_UUID),
-        ).toBeNull();
-        await expect(
-            context.service.compileCheckout(viewer, PROJECT_UUID),
-        ).rejects.toBeInstanceOf(ForbiddenError);
-        context.setActiveWorkspace(null);
-        expect(
-            await context.service.getCheckout(repoWriter, PROJECT_UUID),
-        ).toBeNull();
-    });
-
-    it('publishes the checked-out draft only once its latest edit compiled', async () => {
-        const context = onChange();
-        const publish = () =>
-            context.service.publishCheckout(
-                repoWriter,
-                PROJECT_UUID,
-                OWN_PULL_REQUEST,
-            );
-        await expect(publish()).rejects.toThrow(
-            'This draft can be published once its latest edit compiles',
-        );
-        await context.service.compileCheckout(repoWriter, PROJECT_UUID);
-        await expect(publish()).rejects.toBeInstanceOf(ParameterError);
-        await runQueued(context);
-        await expect(
-            context.service.publishCheckout(
-                repoWriter,
-                PROJECT_UUID,
-                'https://github.com/acme/shop/pull/8',
-            ),
-        ).rejects.toThrow(
-            'This pull request is not the draft you have checked out',
-        );
-        await expect(
-            context.service.publishCheckout(
-                viewer,
-                PROJECT_UUID,
-                OWN_PULL_REQUEST,
-            ),
-        ).rejects.toBeInstanceOf(ForbiddenError);
-        expect(context.mergePullRequest).not.toHaveBeenCalled();
-        expect(await publish()).toMatchObject({ merged: true });
-        expect(context.mergePullRequest).toHaveBeenCalledWith({
-            user: repoWriter,
-            projectUuid: PROJECT_UUID,
-            prUrl: OWN_PULL_REQUEST,
-        });
-        expect(context.recordPullRequestState).toHaveBeenCalledWith(
-            PROJECT_UUID,
-            OWN_PULL_REQUEST,
-            'merged',
-            true,
-        );
-    });
-
-    it("says plainly when the pull request's branch cannot be read", async () => {
-        const context = onChange();
-        context.findPullRequestBranch.mockRejectedValueOnce(
-            new ParameterError('Pull request #7 is already merged'),
-        );
-        await context.service.queueBranchCompile(
-            repoWriter,
-            PROJECT_UUID,
-            OWN_PULL_REQUEST,
-        );
-        await runQueued(context);
-        expect(context.compileExploresFromBranch).not.toHaveBeenCalled();
-        expect(context.branchCompiles.get('workspace-thread')).toMatchObject({
-            status: 'failed',
-            error: "Could not read this draft's branch. Its pull request may be merged, closed or in another repository.",
         });
     });
 });

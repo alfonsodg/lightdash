@@ -10,7 +10,6 @@ import {
     type LightdashModelMetric,
     type LightdashModelWithSource,
 } from '../types/lightdashModel';
-import { stringifyKeepingFormat } from './keepYamlFormat';
 import { validateModelDocument } from './LightdashModelEditor';
 
 type MetricFragments = Record<string, Partial<LightdashModelMetric>>;
@@ -275,7 +274,7 @@ export const setModelJoinRelationships = ({
             }
         },
     );
-    return stringifyKeepingFormat(contents, doc);
+    return doc.toString();
 };
 
 const findPartPath = (model: LightdashModel, path: string): YamlPath | null => {
@@ -340,11 +339,7 @@ export const removeModelParts = ({
     });
     if (changes.length === 0) return { contents, changes, refusals };
     validateModelDocument(doc, filename);
-    return {
-        contents: stringifyKeepingFormat(contents, doc),
-        changes,
-        refusals,
-    };
+    return { contents: doc.toString(), changes, refusals };
 };
 
 /** Why a definition cannot be written as given, or null when it can. */
@@ -595,9 +590,6 @@ export const applyModelFragment = ({
     if (changes.length === 0) return { contents, changes, refusals };
 
     validateModelDocument(doc, filename);
-    return {
-        contents: stringifyKeepingFormat(contents, doc),
-        changes,
-        refusals,
-    };
+    // ponytail: whole-document toString reflows hand-written YAML; use node-range edits for files people format.
+    return { contents: doc.toString(), changes, refusals };
 };

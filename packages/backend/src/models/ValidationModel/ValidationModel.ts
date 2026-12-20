@@ -42,7 +42,6 @@ import {
     ValidationTableName,
 } from '../../database/entities/validation';
 import Logger from '../../logging/logger';
-import { leftJoinLatestDashboardVersion } from '../DashboardModel/latestDashboardVersion';
 
 type NormalizedValidationRow = {
     validation_uuid: string;
@@ -509,7 +508,11 @@ export class ValidationModel {
                 `${DashboardsTableName}.space_id`,
                 `${SpaceTableName}.space_id`,
             )
-            .modify(leftJoinLatestDashboardVersion)
+            .leftJoin(
+                `${DashboardVersionsTableName}`,
+                `${DashboardsTableName}.dashboard_id`,
+                `${DashboardVersionsTableName}.dashboard_id`,
+            )
             .leftJoin(
                 UserTableName,
                 `${UserTableName}.user_uuid`,
@@ -902,7 +905,11 @@ export class ValidationModel {
                 `${DashboardsTableName}.space_id`,
                 `${SpaceTableName}.space_id`,
             )
-            .modify(leftJoinLatestDashboardVersion)
+            .leftJoin(
+                DashboardVersionsTableName,
+                `${DashboardsTableName}.dashboard_id`,
+                `${DashboardVersionsTableName}.dashboard_id`,
+            )
             .leftJoin(
                 UserTableName,
                 `${UserTableName}.user_uuid`,
@@ -1141,7 +1148,11 @@ export class ValidationModel {
                 `${DashboardsTableName}.space_id`,
                 `${SpaceTableName}.space_id`,
             )
-            .modify(leftJoinLatestDashboardVersion)
+            .leftJoin(
+                DashboardVersionsTableName,
+                `${DashboardsTableName}.dashboard_id`,
+                `${DashboardVersionsTableName}.dashboard_id`,
+            )
             .leftJoin(
                 UserTableName,
                 `${UserTableName}.user_uuid`,

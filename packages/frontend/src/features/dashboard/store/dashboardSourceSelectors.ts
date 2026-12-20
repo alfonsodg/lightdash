@@ -6,7 +6,7 @@ import {
     type DashboardFilters,
     type FilterableDimension,
     type Metric,
-    type DashboardAvailableFiltersTile,
+    type SavedChartsInfoForDashboardAvailableFilters,
 } from '@lightdash/common';
 import { createSelector } from '@reduxjs/toolkit';
 import { type DashboardStoreState } from '.';
@@ -52,7 +52,9 @@ export const selectAllFilterableMetrics = (state: DashboardStoreState) =>
 export const getFilterableFieldsByTileUuid = (
     dashboard: Dashboard | undefined,
     embedToken: string | undefined,
-    savedChartUuidsAndTileUuids: DashboardAvailableFiltersTile[] | undefined,
+    savedChartUuidsAndTileUuids:
+        | SavedChartsInfoForDashboardAvailableFilters
+        | undefined,
     availableFilters: DashboardAvailableFilters | undefined,
 ) => {
     // Embeds have no query dashboard, so they skip the dashboard check

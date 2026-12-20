@@ -4,9 +4,7 @@ import {
     describeModelChange,
     findPeekStart,
     changeTitle,
-    findFieldBlock,
     findFieldLine,
-    listFieldChanges,
     summarizeModelChanges,
 } from './modelCode';
 
@@ -35,43 +33,17 @@ describe('findFieldLine', () => {
     });
 });
 
-describe('findFieldBlock', () => {
-    it.each([
-        ['a field with nested lines', 'amount', { start: 4, end: 8 }],
-        ['a nested field', 'p90_amount', { start: 7, end: 8 }],
-        ['nothing for an unknown field', 'missing', null],
-    ])('covers %s', (_case, field, block) => {
-        expect(findFieldBlock(YAML, field)).toEqual(block);
-    });
-});
-
 describe('change copy', () => {
     it('names the question, or the source when there is none', () => {
-        const contents = {
-            contentBefore: 'name: a\nlabel: A\nmetrics:\n  m:\n    sql: x\n',
-            contentAfter: 'name: a\nlabel: B\nmetrics:\n  m:\n    sql: y\n',
-        };
         expect(
-            changeTitle({
-                source: 'draft',
-                question: 'Approval rate?',
-                ...contents,
-            }),
+            changeTitle({ source: 'draft', question: 'Approval rate?' }),
         ).toBe('Approval rate?');
-        expect(
-            changeTitle({ source: 'draft', question: null, ...contents }),
-        ).toBe('Changed label and sql of m');
-        expect(
-            changeTitle({
-                source: 'draft',
-                question: null,
-                contentBefore: null,
-                contentAfter: contents.contentAfter,
-            }),
-        ).toBe('Published a new model');
-        expect(
-            changeTitle({ source: 'undo', question: null, ...contents }),
-        ).toBe('Undid an earlier change');
+        expect(changeTitle({ source: 'draft', question: null })).toBe(
+            'Applied a draft',
+        );
+        expect(changeTitle({ source: 'undo', question: null })).toBe(
+            'Undid an earlier change',
+        );
     });
 
     it('tells a creation and a removal from an edit', () => {
@@ -197,122 +169,5 @@ describe('findPeekStart', () => {
 
     it('starts at the top of a model with no metrics', () => {
         expect(findPeekStart(['name: a', 'dimensions:'])).toBe(0);
-    });
-});
-
-describe('listFieldChanges', () => {
-    const before = [
-        'type: model',
-        'name: rounds',
-        'dimensions:',
-        '  - name: points',
-        '    label: Points',
-        '    type: number',
-        '    metrics:',
-        '      old_points:',
-        '        label: Old points',
-        '        type: sum',
-    ].join('\n');
-    const after = [
-        'type: model',
-        'name: rounds',
-        'label: Rounds',
-        'dimensions:',
-        '  - name: points',
-        '    label: Round points',
-        '    type: number',
-        '    metrics:',
-        '      avg_points:',
-        '        label: Average points',
-        '        type: average',
-        'metrics:',
-        '  total:',
-        '    type: sum',
-        '    sql: ${points}',
-        'joins:',
-        '  - join: drivers',
-    ].join('\n');
-
-    it('names each field once, labelled from the side that still has it', () => {
-        expect(
-            listFieldChanges(
-                'rounds',
-                [
-                    { path: 'dimensions.points.label', action: 'patched' },
-                    {
-                        path: 'dimensions.points.metrics.avg_points',
-                        action: 'added',
-                    },
-                    {
-                        path: 'dimensions.points.metrics.avg_points.label',
-                        action: 'patched',
-                    },
-                    {
-                        path: 'dimensions.points.metrics.old_points',
-                        action: 'removed',
-                    },
-                    { path: 'metrics.total', action: 'added' },
-                    { path: 'joins.drivers', action: 'added' },
-                    { path: 'label', action: 'patched' },
-                ],
-                { contentBefore: before, contentAfter: after },
-            ),
-        ).toEqual([
-            {
-                kind: 'dimension',
-                name: 'points',
-                change: 'changed',
-                label: 'Round points',
-                detail: 'label',
-            },
-            {
-                kind: 'metric',
-                name: 'avg_points',
-                change: 'new',
-                label: 'Average points',
-                detail: 'average of points',
-            },
-            {
-                kind: 'metric',
-                name: 'old_points',
-                change: 'removed',
-                label: 'Old points',
-                detail: null,
-            },
-            {
-                kind: 'metric',
-                name: 'total',
-                change: 'new',
-                label: 'total',
-                detail: 'sum of points',
-            },
-            {
-                kind: 'join',
-                name: 'drivers',
-                change: 'new',
-                label: 'drivers',
-                detail: null,
-            },
-            {
-                kind: 'model',
-                name: 'rounds',
-                change: 'changed',
-                label: 'Rounds',
-                detail: 'label',
-            },
-        ]);
-    });
-
-    it('leaves a whole new model to its header', () => {
-        expect(
-            listFieldChanges(
-                'rounds',
-                [{ path: 'rounds', action: 'created' }],
-                {
-                    contentBefore: null,
-                    contentAfter: after,
-                },
-            ),
-        ).toEqual([]);
     });
 });

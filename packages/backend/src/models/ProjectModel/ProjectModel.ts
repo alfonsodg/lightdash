@@ -60,6 +60,7 @@ import {
     SnowflakeAuthenticationType,
     SpaceMemberRole,
     SpaceSummary,
+    stripDucklakeNestedSensitive,
     SupportedDbtVersions,
     TablesConfiguration,
     UnexpectedDatabaseError,
@@ -104,7 +105,6 @@ import {
     MetricsTreesTableName,
 } from '../../database/entities/catalog';
 import { DashboardTileCommentsTableName } from '../../database/entities/comments';
-import { DashboardTileComposerChartsTableName } from '../../database/entities/composerCharts';
 import {
     DashboardsTableName,
     DashboardTabsTableName,
@@ -268,7 +268,6 @@ import {
     type CachedExploreSource,
     type CachedSourceCatalog,
 } from './cachedExploreSource';
-import { copyComposerChartsToPreview } from './copyComposerChartsToPreview';
 import {
     allocateStagedExploreNames,
     getLegacyPrimaryExploreNames,
@@ -823,10 +822,8 @@ export class ProjectModel {
         // CLI credential refreshes omit project-only settings. Preserve the
         // opt-in unless the update explicitly enables or disables it.
         const warehouseConnection =
-            (incomingWarehouse.type === WarehouseTypes.BIGQUERY &&
-                savedWarehouse?.type === WarehouseTypes.BIGQUERY) ||
-            (incomingWarehouse.type === WarehouseTypes.SNOWFLAKE &&
-                savedWarehouse?.type === WarehouseTypes.SNOWFLAKE)
+            incomingWarehouse.type === WarehouseTypes.BIGQUERY &&
+            savedWarehouse?.type === WarehouseTypes.BIGQUERY
                 ? {
                       ...incomingWarehouse,
                       allowUserCredentials:
@@ -2295,7 +2292,6 @@ export class ProjectModel {
                 DashboardTileLoomsTableName,
                 DashboardTileHeadingsTableName,
                 DashboardTileDataAppsTableName,
-                DashboardTileComposerChartsTableName,
             ];
             // Child rows reference the tile by (version, uuid) without ON
             // UPDATE, so the tile is re-inserted under the new uuid, the
@@ -2915,13 +2911,31 @@ export class ProjectModel {
         ) as DbtProjectConfig;
 
         const nonSensitiveCredentials = sensitiveCredentials
-            ? stripSensitiveWarehouseCredentials(sensitiveCredentials)
+            ? (Object.fromEntries(
+                  Object.entries(sensitiveCredentials).filter(
+                      ([key]) =>
+                          !sensitiveCredentialsFieldNames.includes(
+                              key as AnyType,
+                          ),
+                  ),
+              ) as WarehouseCredentials)
             : undefined;
+
+        const scrubbedCredentials =
+            nonSensitiveCredentials &&
+            sensitiveCredentials &&
+            sensitiveCredentials.type === WarehouseTypes.DUCKDB &&
+            sensitiveCredentials.connectionType ===
+                DuckdbConnectionType.DUCKLAKE
+                ? (stripDucklakeNestedSensitive(
+                      sensitiveCredentials,
+                  ) as WarehouseCredentials)
+                : nonSensitiveCredentials;
 
         const nonSensitiveCredentialsWithDefaults =
             ProjectModel.getConnectionWithDefaults(
                 sensitiveCredentials,
-                nonSensitiveCredentials,
+                scrubbedCredentials,
             );
 
         return {
@@ -8175,12 +8189,6 @@ export class ProjectModel {
             // source project's app — the preview project gets no `apps` row of
             // its own. See `docs/data-apps.md` Limitations.
             await copyDashboardTileContent('dashboard_tile_data_apps');
-            await copyComposerChartsToPreview(
-                trx,
-                previewProjectUuid,
-                previewDashboardUuidBySource,
-                previewDashboardVersionIdBySource,
-            );
 
             // Get AI Agents from the source project
             // Note: AI agents are an Enterprise Edition feature. The table may not exist
@@ -8889,7 +8897,7 @@ export class ProjectModel {
     /** Which of these explore names belong to something other than this live source. */
     async findExploreNamesTakenByOthers(
         projectUuid: string,
-        connectionUuid: string | null,
+        connectionUuid: string,
         names: string[],
     ): Promise<string[]> {
         if (names.length === 0) {
@@ -8903,47 +8911,6 @@ export class ProjectModel {
                 [ExploreType.API_SOURCE, connectionUuid],
             )
             .pluck('name');
-    }
-
-    /** The stored definition hash of every live data source explore in these projects. */
-    async listApiSourceExploreHashes(
-        projectUuids: string[],
-    ): Promise<{ connectionUuid: string; definitionHash: string | null }[]> {
-        if (projectUuids.length === 0) {
-            return [];
-        }
-        const rows = await this.database(CachedExploreTableName)
-            .whereIn('project_uuid', projectUuids)
-            .whereRaw("explore->>'type' = ?", [ExploreType.API_SOURCE])
-            .select<{ connection_uuid: string; hash: string | null }[]>(
-                this.database.raw(
-                    "explore->'apiSource'->>'connectionUuid' as connection_uuid",
-                ),
-                this.database.raw(
-                    "explore->'apiSource'->>'definitionHash' as hash",
-                ),
-            );
-        return rows.map(({ connection_uuid: connectionUuid, hash }) => ({
-            connectionUuid,
-            definitionHash: hash,
-        }));
-    }
-
-    /** Every field id stored on one live data source's explores. */
-    async getApiSourceFieldIds(
-        projectUuid: string,
-        connectionUuid: string,
-    ): Promise<string[]> {
-        const rows = await this.database(CachedExploreTableName)
-            .where('project_uuid', projectUuid)
-            .whereRaw("explore->>'type' = ?", [ExploreType.API_SOURCE])
-            .whereRaw("explore->'apiSource'->>'connectionUuid' = ?", [
-                connectionUuid,
-            ])
-            .select<{ fields: Record<string, unknown> | null }[]>(
-                this.database.raw("explore->'apiSource'->'fields' as fields"),
-            );
-        return rows.flatMap(({ fields }) => Object.keys(fields ?? {}));
     }
 
     async hasApiSourceExplores(

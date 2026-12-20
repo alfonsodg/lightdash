@@ -9,8 +9,6 @@ const executeEditDbtProject = async (
         prompt: string;
         prUrl: string | null;
         startNewPullRequest: boolean | null;
-        requestedBy: 'user_asked' | 'offer_accepted' | 'agent_initiated';
-        script: string | null;
     }> = {},
 ) => {
     if (!tool.execute) throw new Error('tool has no execute');
@@ -19,7 +17,6 @@ const executeEditDbtProject = async (
             prompt: 'fix the descriptions',
             prUrl: null,
             startNewPullRequest: false,
-            requestedBy: 'user_asked',
             ...args,
         },
         {
@@ -35,55 +32,14 @@ const executeEditDbtProject = async (
 };
 
 describe('getEditDbtProject', () => {
-    it('refuses an agent-initiated change without starting a run', async () => {
-        const editDbtProject = vi.fn();
-
-        const output = await executeEditDbtProject(
-            getEditDbtProject({ editDbtProject, acceptsScript: false }),
-            { requestedBy: 'agent_initiated' },
-        );
-
-        expect(editDbtProject).not.toHaveBeenCalled();
-        expect(output.metadata).toEqual({
-            status: 'error',
-            errorCode: 'unknown',
-        });
-        expect(output.result).toContain('No pull request was opened');
-        expect(output.result).toContain('offer_accepted');
-    });
-
-    it.each(['user_asked', 'offer_accepted'] as const)(
-        'starts a run when the change is %s',
-        async (requestedBy) => {
-            const editDbtProject = vi.fn().mockResolvedValue({
-                status: 'started',
-                inSandbox: false,
-                aiWritebackRunUuid: 'run-1',
-            });
-
-            const output = await executeEditDbtProject(
-                getEditDbtProject({ editDbtProject, acceptsScript: false }),
-                { requestedBy },
-            );
-
-            expect(editDbtProject).toHaveBeenCalledTimes(1);
-            expect(output.metadata.status).toBe('pending');
-        },
-    );
-
     it('forwards startNewPullRequest: true to the editDbtProject dependency', async () => {
-        const editDbtProject = vi.fn().mockResolvedValue({
-            status: 'started',
-            inSandbox: true,
-            aiWritebackRunUuid: 'run-1',
-        });
+        const editDbtProject = vi
+            .fn()
+            .mockResolvedValue({ aiWritebackRunUuid: 'run-1' });
 
-        await executeEditDbtProject(
-            getEditDbtProject({ editDbtProject, acceptsScript: false }),
-            {
-                startNewPullRequest: true,
-            },
-        );
+        await executeEditDbtProject(getEditDbtProject({ editDbtProject }), {
+            startNewPullRequest: true,
+        });
 
         expect(editDbtProject).toHaveBeenCalledWith(
             expect.objectContaining({ startNewPullRequest: true }),
@@ -91,18 +47,13 @@ describe('getEditDbtProject', () => {
     });
 
     it('forwards a null startNewPullRequest unchanged (default follow-up)', async () => {
-        const editDbtProject = vi.fn().mockResolvedValue({
-            status: 'started',
-            inSandbox: true,
-            aiWritebackRunUuid: 'run-1',
-        });
+        const editDbtProject = vi
+            .fn()
+            .mockResolvedValue({ aiWritebackRunUuid: 'run-1' });
 
-        await executeEditDbtProject(
-            getEditDbtProject({ editDbtProject, acceptsScript: false }),
-            {
-                startNewPullRequest: null,
-            },
-        );
+        await executeEditDbtProject(getEditDbtProject({ editDbtProject }), {
+            startNewPullRequest: null,
+        });
 
         expect(editDbtProject).toHaveBeenCalledWith(
             expect.objectContaining({ startNewPullRequest: null }),
@@ -110,15 +61,11 @@ describe('getEditDbtProject', () => {
     });
 
     it('forwards the AI SDK tool call id as progressId', async () => {
-        const editDbtProject = vi.fn().mockResolvedValue({
-            status: 'started',
-            inSandbox: true,
-            aiWritebackRunUuid: 'run-1',
-        });
+        const editDbtProject = vi
+            .fn()
+            .mockResolvedValue({ aiWritebackRunUuid: 'run-1' });
 
-        await executeEditDbtProject(
-            getEditDbtProject({ editDbtProject, acceptsScript: false }),
-        );
+        await executeEditDbtProject(getEditDbtProject({ editDbtProject }));
 
         expect(editDbtProject).toHaveBeenCalledWith(
             expect.objectContaining({ progressId: 'tool-call-1' }),
@@ -126,14 +73,12 @@ describe('getEditDbtProject', () => {
     });
 
     it('returns a pending status with the run uuid, without waiting for the run', async () => {
-        const editDbtProject = vi.fn().mockResolvedValue({
-            status: 'started',
-            inSandbox: true,
-            aiWritebackRunUuid: 'run-1',
-        });
+        const editDbtProject = vi
+            .fn()
+            .mockResolvedValue({ aiWritebackRunUuid: 'run-1' });
 
         const output = await executeEditDbtProject(
-            getEditDbtProject({ editDbtProject, acceptsScript: false }),
+            getEditDbtProject({ editDbtProject }),
         );
 
         expect(output.metadata).toEqual({
@@ -141,20 +86,18 @@ describe('getEditDbtProject', () => {
             aiWritebackRunUuid: 'run-1',
         });
         expect(output.result).toBe(
-            'Started the change; the pull request opens in the background. Acknowledge it briefly. Until it opens, listWorkstreams shows it as a change still being opened.',
+            'Started the change; the pull request opens in the background. Acknowledge it briefly.',
         );
         expect(output.result).not.toContain('run-1');
     });
 
     it('mirrors the started run as structured content that matches the output schema', async () => {
-        const editDbtProject = vi.fn().mockResolvedValue({
-            status: 'started',
-            inSandbox: true,
-            aiWritebackRunUuid: 'run-1',
-        });
+        const editDbtProject = vi
+            .fn()
+            .mockResolvedValue({ aiWritebackRunUuid: 'run-1' });
 
         const output = await executeEditDbtProject(
-            getEditDbtProject({ editDbtProject, acceptsScript: false }),
+            getEditDbtProject({ editDbtProject }),
         );
 
         expect(toolEditDbtProjectOutputSchema.safeParse(output).success).toBe(
@@ -170,7 +113,7 @@ describe('getEditDbtProject', () => {
             .mockRejectedValue(new Error('Unable to enqueue writeback'));
 
         const output = await executeEditDbtProject(
-            getEditDbtProject({ editDbtProject, acceptsScript: false }),
+            getEditDbtProject({ editDbtProject }),
         );
 
         expect(output.metadata).toEqual({
@@ -187,68 +130,5 @@ describe('getEditDbtProject', () => {
         expect(toolEditDbtProjectOutputSchema.safeParse(output).success).toBe(
             true,
         );
-    });
-
-    it('saves with a script only when code mode is on', async () => {
-        const editDbtProject = vi.fn().mockResolvedValue({
-            status: 'started',
-            inSandbox: true,
-            aiWritebackRunUuid: 'run-1',
-        });
-
-        await executeEditDbtProject(
-            getEditDbtProject({ editDbtProject, acceptsScript: true }),
-            { script: 'yaml.set()' },
-        );
-        await executeEditDbtProject(
-            getEditDbtProject({ editDbtProject, acceptsScript: false }),
-            { script: 'yaml.set()' },
-        );
-
-        expect(editDbtProject.mock.calls.map(([args]) => args.script)).toEqual([
-            'yaml.set()',
-            null,
-        ]);
-    });
-
-    it('hands a failed script back to the model with its logs', async () => {
-        const editDbtProject = vi.fn().mockResolvedValue({
-            status: 'script_failed',
-            error: 'models.[name=nope] does not exist',
-            logs: ['orders'],
-        });
-
-        const output = await executeEditDbtProject(
-            getEditDbtProject({ editDbtProject, acceptsScript: true }),
-            { script: 'yaml.remove()' },
-        );
-
-        expect(output.metadata).toEqual({
-            status: 'error',
-            errorCode: 'unknown',
-        });
-        expect(output.result).toContain('models.[name=nope] does not exist');
-        expect(output.result).toContain('console.log:\norders');
-        expect(toolEditDbtProjectOutputSchema.safeParse(output).success).toBe(
-            true,
-        );
-    });
-
-    it('says a save that falls back to the sandbox takes minutes', async () => {
-        const started = (inSandbox: boolean) =>
-            executeEditDbtProject(
-                getEditDbtProject({
-                    editDbtProject: vi.fn().mockResolvedValue({
-                        status: 'started',
-                        inSandbox,
-                        aiWritebackRunUuid: 'run-1',
-                    }),
-                    acceptsScript: true,
-                }),
-                { script: 'yaml.set()' },
-            );
-
-        expect((await started(true)).result).toContain('a few minutes');
-        expect((await started(false)).result).not.toContain('a few minutes');
     });
 });

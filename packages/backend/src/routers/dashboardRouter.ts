@@ -128,17 +128,9 @@ dashboardRouter.post(
     isAuthenticated,
     async (req, res, next) => {
         try {
-            const account = req.account!;
-            const composerSources = await req.services
-                .getComposerChartService()
-                .getAvailableFilterSources(account, req.body);
             const results = await req.services
                 .getProjectService()
-                .getAvailableFiltersForSavedQueries(
-                    account,
-                    req.body,
-                    composerSources,
-                );
+                .getAvailableFiltersForSavedQueries(req.account!, req.body);
 
             res.json({
                 status: 'ok',

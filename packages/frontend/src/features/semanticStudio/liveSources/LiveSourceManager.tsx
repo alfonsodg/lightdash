@@ -7,11 +7,10 @@
 import { ApiConnectorType, assertUnreachable } from '@lightdash/common';
 import { useQueryClient } from '@tanstack/react-query';
 import { useEffect, useMemo, useState, type FC, type ReactNode } from 'react';
-import { useNavigate, useSearchParams } from 'react-router';
+import { useSearchParams } from 'react-router';
 import MantineModal from '../../../components/common/MantineModal';
 import useHealth from '../../../hooks/health/useHealth';
 import { useDeleteExternalConnection } from '../../externalConnections/hooks/useDeleteExternalConnection';
-import { useLiveSourceFields } from '../../externalConnections/hooks/useLiveSourceFields';
 import { AddLiveSourceModal } from '../../externalConnections/liveSources/AddLiveSourceModal';
 import {
     getGoogleSignInUrl,
@@ -21,27 +20,19 @@ import { GoogleConnectionModal } from '../../externalConnections/liveSources/Goo
 import { GoogleSourcePickerModal } from '../../externalConnections/liveSources/GoogleSourcePickerModal';
 import { getLinkedInAdsSignInUrl } from '../../externalConnections/liveSources/linkedInAdsConnection';
 import { LinkedInAdsConnectionModal } from '../../externalConnections/liveSources/LinkedInAdsConnectionModal';
-import {
-    formatChartCount,
-    getLiveSource,
-} from '../../externalConnections/liveSources/liveSourceCatalog';
+import { getLiveSource } from '../../externalConnections/liveSources/liveSourceCatalog';
 import {
     getPostHogSignInUrl,
     toPostHogFormValues,
 } from '../../externalConnections/liveSources/postHogConnection';
 import { PostHogConnectionModal } from '../../externalConnections/liveSources/PostHogConnectionModal';
-import { ReattachLiveSourceModal } from '../../externalConnections/liveSources/ReattachLiveSourceModal';
+import { SourceConnectedModal } from '../../externalConnections/liveSources/SourceConnectedModal';
 import { TokenLiveSourceModal } from '../../externalConnections/liveSources/TokenLiveSourceModal';
 import { useLiveSourceSignInResult } from '../../externalConnections/liveSources/useLiveSourceSignInResult';
-import { getSemanticStudioSourceUrl } from '../urls';
 import {
     LiveSourceActionsContext,
     type LiveSourceActions,
 } from './liveSourceActions';
-import {
-    LiveSourceCacheSettingsModal,
-    PurgeLiveSourceCacheModal,
-} from './LiveSourceCacheModals';
 import { type LiveSourceConnection } from './liveSourceRows';
 
 type Dialog =
@@ -50,9 +41,7 @@ type Dialog =
     | { kind: 'create'; connector: ApiConnectorType }
     | { kind: 'edit'; connection: LiveSourceConnection }
     | { kind: 'remove'; connection: LiveSourceConnection }
-    | { kind: 'cacheSettings'; connection: LiveSourceConnection }
-    | { kind: 'purgeCache'; connection: LiveSourceConnection }
-    | { kind: 'reattach'; connectionUuid: string };
+    | { kind: 'connected'; connectionUuid: string };
 
 const RemoveLiveSourceModal: FC<{
     projectUuid: string;
@@ -65,26 +54,13 @@ const RemoveLiveSourceModal: FC<{
         deleted: 'Live data source deleted',
         failed: 'Failed to delete live data source',
     });
-    const { data: fields } = useLiveSourceFields({
-        projectUuid,
-        connectionUuid: connection.externalConnectionUuid,
-    });
-    const chartCount = fields?.usedByChartCount;
-    const chartsNote =
-        chartCount === 0
-            ? ''
-            : ` ${
-                  chartCount === undefined
-                      ? 'Charts on it'
-                      : `${formatChartCount(chartCount)} ${chartCount === 1 ? 'uses it. It' : 'use it. They'}`
-              } will stop working until you reattach a source.`;
     return (
         <MantineModal
             opened
             onClose={onClose}
             title="Delete live data source"
             variant="delete"
-            description={`"${connection.name}" will be disconnected and its explores removed.${chartsNote}`}
+            description={`"${connection.name}" will be disconnected and its explores removed. Charts built on it stop working.`}
             cancelDisabled={isLoading}
             confirmLoading={isLoading}
             onConfirm={() =>
@@ -129,10 +105,6 @@ export const LiveSourceManager: FC<{
             add: () => setDialog({ kind: 'pick' }),
             edit: (connection) => setDialog({ kind: 'edit', connection }),
             remove: (connection) => setDialog({ kind: 'remove', connection }),
-            cacheSettings: (connection) =>
-                setDialog({ kind: 'cacheSettings', connection }),
-            purgeCache: (connection) =>
-                setDialog({ kind: 'purgeCache', connection }),
             getReconnect: (connection) => {
                 const { connector } = connection.apiSource;
                 const { setup } = getLiveSource(connector);
@@ -296,14 +268,11 @@ const LiveSourceDialogs: FC<{
     canUseLinkedInAds,
     onRemoved,
 }) => {
-    const navigate = useNavigate();
-    // A new source opens on its own page, offering to reattach a deleted one
-    const openConnected = (connectionUuid: string) => {
-        void navigate(getSemanticStudioSourceUrl(projectUuid, connectionUuid));
-        setDialog({ kind: 'reattach', connectionUuid });
-    };
     const { isPickingGoogleSource, closeGoogleSourcePicker } =
-        useLiveSourceSignInResult({ onConnected: openConnected });
+        useLiveSourceSignInResult({
+            onConnected: (connectionUuid) =>
+                setDialog({ kind: 'connected', connectionUuid }),
+        });
     // ?add=true, from older links, opens the add flow.
     const [searchParams, setSearchParams] = useSearchParams();
     useEffect(() => {
@@ -343,7 +312,9 @@ const LiveSourceDialogs: FC<{
                     connection={connection}
                     canSignIn={canSignIn}
                     onClose={close}
-                    onCreated={openConnected}
+                    onCreated={(connectionUuid) =>
+                        setDialog({ kind: 'connected', connectionUuid })
+                    }
                 />
             )}
             {isPickingGoogleSource && (
@@ -352,28 +323,14 @@ const LiveSourceDialogs: FC<{
                     onClose={closeGoogleSourcePicker}
                     onConnected={(connectionUuid) => {
                         closeGoogleSourcePicker();
-                        openConnected(connectionUuid);
+                        setDialog({ kind: 'connected', connectionUuid });
                     }}
                 />
             )}
-            {dialog.kind === 'reattach' && (
-                <ReattachLiveSourceModal
+            {dialog.kind === 'connected' && (
+                <SourceConnectedModal
                     projectUuid={projectUuid}
                     connectionUuid={dialog.connectionUuid}
-                    onClose={close}
-                />
-            )}
-            {dialog.kind === 'cacheSettings' && (
-                <LiveSourceCacheSettingsModal
-                    projectUuid={projectUuid}
-                    connection={dialog.connection}
-                    onClose={close}
-                />
-            )}
-            {dialog.kind === 'purgeCache' && (
-                <PurgeLiveSourceCacheModal
-                    projectUuid={projectUuid}
-                    connection={dialog.connection}
                     onClose={close}
                 />
             )}

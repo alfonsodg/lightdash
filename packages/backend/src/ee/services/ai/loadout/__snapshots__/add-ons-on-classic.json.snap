@@ -138,14 +138,6 @@
         "addsSections": [],
         "addsSkills": []
     },
-    "readPinnedThread": {
-        "description": "Read conversations pinned as context on the thread",
-        "addsTools": [
-            "readPinnedThread"
-        ],
-        "addsSections": [],
-        "addsSkills": []
-    },
     "intentRouting": {
         "description": "Start each turn with the tools its intent needs",
         "addsTools": [
@@ -216,14 +208,6 @@
         "addsSections": [
             "requestingUser"
         ],
-        "addsSkills": []
-    },
-    "askUser": {
-        "description": "Ask the user clarifying questions with clickable options",
-        "addsTools": [
-            "askUser"
-        ],
-        "addsSections": [],
         "addsSkills": []
     }
 }

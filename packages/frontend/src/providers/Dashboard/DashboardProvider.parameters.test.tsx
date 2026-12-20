@@ -1,23 +1,22 @@
 import { act, cleanup, renderHook } from '@testing-library/react';
 import { type ReactNode } from 'react';
-import { MemoryRouter, Route, Routes } from 'react-router';
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { LightdashEventType } from '../../ee/features/embed/events/types';
 import {
-    dashboardParametersActions,
-    useDashboardDispatch,
+    selectAppliedParameterValues,
+    selectDashboardParameters,
+    selectMissingRequiredParameters,
+    selectParameterValues,
+    useDashboardSelector,
 } from '../../features/dashboard/store';
 import DashboardProvider from './DashboardProvider';
 import useDashboardContext from './useDashboardContext';
 
 const mocks = vi.hoisted(() => ({
-    dispatchEmbedEvent: vi.fn(),
+    embedMode: undefined as string | undefined,
 }));
 vi.mock('../../ee/providers/Embed/useEmbed', () => ({
-    default: () => ({
-        mode: undefined,
-        dispatchEmbedEvent: mocks.dispatchEmbedEvent,
-    }),
+    default: () => ({ mode: mocks.embedMode, dispatchEmbedEvent: vi.fn() }),
 }));
 vi.mock('../../hooks/dashboard/useDashboardTileParameterReferences', () => ({
     useDashboardTileParameterReferences: () => undefined,
@@ -54,14 +53,21 @@ const savedParameters = {
     status: { parameterName: 'status', value: 'Shipped' },
 };
 
-const renderParameters = (
-    path = '/dashboard/dashboard-uuid',
-    isEditModeExternal = false,
-) =>
+const renderParameters = (path = '/dashboard/dashboard-uuid') =>
     renderHook(
         () => ({
             ...useDashboardContext((context) => context),
-            dispatch: useDashboardDispatch(),
+            dashboardParameters: useDashboardSelector(
+                selectDashboardParameters,
+            ),
+            parameterValues: useDashboardSelector(selectParameterValues),
+            appliedParameterValues: useDashboardSelector(
+                selectAppliedParameterValues,
+            ),
+            missingRequiredParameters: useDashboardSelector(
+                selectMissingRequiredParameters,
+            ),
+            search: useLocation().search,
         }),
         {
             wrapper: ({ children }: { children: ReactNode }) => (
@@ -70,9 +76,7 @@ const renderParameters = (
                         <Route
                             path="/dashboard/:dashboardUuid/:mode?"
                             element={
-                                <DashboardProvider
-                                    isEditModeExternal={isEditModeExternal}
-                                >
+                                <DashboardProvider>
                                     {children}
                                 </DashboardProvider>
                             }
@@ -85,59 +89,82 @@ const renderParameters = (
 
 afterEach(() => {
     cleanup();
-    mocks.dispatchEmbedEvent.mockClear();
+    mocks.embedMode = undefined;
 });
 
-describe('ParameterChanged embed event', () => {
-    const parameterChangedCalls = () =>
-        mocks.dispatchEmbedEvent.mock.calls.filter(
-            ([type]) => type === LightdashEventType.ParameterChanged,
-        );
+describe('dashboard effective parameter values', () => {
+    it.each([undefined, 'direct'])(
+        'resets viewer overrides to saved values in %s mode',
+        (embedMode) => {
+            mocks.embedMode = embedMode;
+            const { result } = renderParameters();
+            act(() => result.current.setSavedParameters(savedParameters));
+            act(() => {
+                result.current.setParameter('status', 'Cancelled');
+                result.current.setParameter('region', 'EU');
+            });
+            act(() => result.current.clearAllParameters());
+            expect(result.current.dashboardParameters).toEqual(savedParameters);
+            expect(result.current.parameterValues).toEqual({
+                status: 'Shipped',
+            });
+            expect(result.current.appliedParameterValues).toEqual({
+                status: 'Shipped',
+            });
+            expect(
+                new URLSearchParams(result.current.search).has('parameters'),
+            ).toBe(false);
+        },
+    );
 
-    it('sends the values when the viewer changes a parameter, not on load', () => {
-        const { result } = renderParameters();
-        act(() => result.current.setSavedParameters(savedParameters));
-        expect(parameterChangedCalls()).toEqual([]);
-
-        act(() => result.current.setParameter('status', 'Cancelled'));
-        expect(parameterChangedCalls()).toEqual([
-            [
-                LightdashEventType.ParameterChanged,
-                { parameters: { status: 'Cancelled' } },
-            ],
-        ]);
-    });
-
-    it('sends the first change on a dashboard with no saved parameters', () => {
-        const { result } = renderParameters();
-        act(() => result.current.setSavedParameters({}));
-        act(() => result.current.setParameter('status', 'Cancelled'));
-        expect(parameterChangedCalls()).toEqual([
-            [
-                LightdashEventType.ParameterChanged,
-                { parameters: { status: 'Cancelled' } },
-            ],
-        ]);
-    });
-
-    it('stays quiet in edit mode', () => {
+    it('clears staged values in edit mode while queries still use saved values', () => {
         const { result } = renderParameters('/dashboard/dashboard-uuid/edit');
         act(() => result.current.setSavedParameters(savedParameters));
         act(() => result.current.setParameter('status', 'Cancelled'));
-        expect(parameterChangedCalls()).toEqual([]);
+        act(() => result.current.clearAllParameters());
+        expect(result.current.dashboardParameters).toEqual({});
+        expect(result.current.parameterValues).toEqual({});
+        expect(result.current.appliedParameterValues).toEqual({
+            status: 'Shipped',
+        });
     });
 
-    it('stays quiet when an embed editor enters edit mode', () => {
-        const { result } = renderParameters(undefined, true);
-        act(() => result.current.setSavedParameters(savedParameters));
+    it('clears all runtime values when the dashboard has no saved parameters', () => {
+        const { result } = renderParameters();
         act(() => result.current.setParameter('status', 'Cancelled'));
-        mocks.dispatchEmbedEvent.mockClear();
+        act(() => result.current.clearAllParameters());
+        expect(result.current.dashboardParameters).toEqual({});
+        expect(result.current.appliedParameterValues).toEqual({});
+    });
 
+    it('does not count an empty URL value as supplying a required parameter', () => {
+        const { result } = renderParameters(
+            '/dashboard/dashboard-uuid?parameters=%7B%22status%22%3A%22%22%7D',
+        );
         act(() => {
-            result.current.dispatch(
-                dashboardParametersActions.setIsEditMode(true),
-            );
+            result.current.addParameterDefinitions({
+                status: { label: 'Status' },
+            });
+            result.current.addParameterReferences('tile', ['status']);
         });
-        expect(parameterChangedCalls()).toEqual([]);
+        expect(result.current.parameterValues).toEqual({});
+        expect(result.current.missingRequiredParameters).toEqual(['status']);
+    });
+
+    it('resolves an empty URL override using the saved dashboard value', () => {
+        const { result } = renderParameters(
+            '/dashboard/dashboard-uuid?parameters=%7B%22status%22%3A%22%22%7D',
+        );
+        act(() => {
+            result.current.setSavedParameters(savedParameters);
+            result.current.addParameterDefinitions({
+                status: { label: 'Status' },
+            });
+            result.current.addParameterReferences('tile', ['status']);
+        });
+        expect(result.current.appliedParameterValues).toEqual({
+            status: 'Shipped',
+        });
+        expect(result.current.missingRequiredParameters).toEqual([]);
     });
 });

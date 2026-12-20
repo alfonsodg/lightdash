@@ -27,7 +27,7 @@ type PortalTargetsModule = typeof PortalTargets;
 
 const tileStatus = { current: { sqlChartTilesMetadata: {} } };
 
-const mockEditor = vi.hoisted(() => ({
+const mockSidebar = vi.hoisted(() => ({
     current: {} as Record<string, unknown>,
 }));
 const mockDashboardContext = vi.hoisted(() => ({
@@ -44,11 +44,11 @@ const mockPortal = vi.hoisted(() => ({
     },
 }));
 
-vi.mock('./useControlsEditor', () => ({
-    useControlsEditor: () => mockEditor.current,
-    useControlsEditorSelector: (
+vi.mock('./useControlsSidebar', () => ({
+    useControlsSidebar: () => mockSidebar.current,
+    useControlsSidebarSelector: (
         selector: (value: Record<string, unknown>) => unknown,
-    ) => selector(mockEditor.current),
+    ) => selector(mockSidebar.current),
 }));
 vi.mock('../../providers/Dashboard/useDashboardContext', () => ({
     default: vi.fn((selector) => selector(mockDashboardContext.current)),
@@ -113,8 +113,8 @@ const rule = (
     ...overrides,
 });
 
-const setEditor = (overrides: Record<string, unknown> = {}) => {
-    mockEditor.current = {
+const setSidebar = (overrides: Record<string, unknown> = {}) => {
+    mockSidebar.current = {
         editingRule: rule(),
         isPlaceholder: false,
         isViewer: false,
@@ -215,7 +215,7 @@ describe('TabCounts', () => {
                 'tile-region': [region],
             },
         };
-        setEditor();
+        setSidebar();
     });
 
     it('counts the filtered tiles out of the tiles on each tab that can take the filter', async () => {
@@ -242,7 +242,7 @@ describe('TabCounts', () => {
     });
 
     it("keeps the whole filter's count whichever chip is hovered or selected", () => {
-        setEditor({
+        setSidebar({
             editingRule: rule({
                 tileTargets: {
                     'tile-region': {
@@ -290,7 +290,7 @@ describe('TabCounts', () => {
         expect(badgeText('tab-2')).toBe('1/2');
         unmount();
 
-        setEditor({
+        setSidebar({
             editingRule: rule({ tileTargets: { 'tile-app': false } }),
         });
         renderWithProviders(<TabCounts />);
@@ -298,7 +298,7 @@ describe('TabCounts', () => {
     });
 
     it('shows no count for a placeholder, but keeps its width', () => {
-        setEditor({
+        setSidebar({
             editingRule: rule({ target: { fieldId: '', tableName: '' } }),
             isPlaceholder: true,
         });
@@ -309,7 +309,7 @@ describe('TabCounts', () => {
     });
 
     it('shows a full reach as a whole fraction', () => {
-        setEditor({
+        setSidebar({
             editingRule: rule({
                 target: { fieldId: 'orders_region', tableName: 'orders' },
             }),
@@ -326,14 +326,14 @@ describe('TabCounts', () => {
         expect(badge('tab-2')).toHaveAttribute('data-reserve', '1/1');
         expect(badge('tab-empty')).toHaveAttribute('data-reserve', '0/0');
 
-        setEditor({ activeFieldId: 'orders_region' });
+        setSidebar({ activeFieldId: 'orders_region' });
         rerender(<TabCounts />);
         expect(badgeText('tab-1')).toBe('2/2');
         expect(badge('tab-1')).toHaveAttribute('data-reserve', '3/3');
     });
 
     it('holds no width on any tab in edit mode while no filter is open', async () => {
-        setEditor({ editingRule: null });
+        setSidebar({ editingRule: null });
         renderWithProviders(<TabCounts />);
 
         TAB_UUIDS.forEach((tabUuid) => {
@@ -348,7 +348,7 @@ describe('TabCounts', () => {
     });
 
     it("renders nothing on a viewer's dashboard while no filter is open", () => {
-        setEditor({ editingRule: null, isViewer: true });
+        setSidebar({ editingRule: null, isViewer: true });
         renderWithProviders(<TabCounts />);
 
         TAB_UUIDS.forEach((tabUuid) =>
@@ -357,7 +357,7 @@ describe('TabCounts', () => {
     });
 
     it("adds no slot for a viewer's new filter until a field is picked", () => {
-        setEditor({
+        setSidebar({
             editingRule: rule({ target: { fieldId: '', tableName: '' } }),
             isPlaceholder: true,
             isViewer: true,
@@ -376,7 +376,7 @@ describe('TabCounts', () => {
     });
 
     it("never counts a viewer's tabs: a viewer never chooses tiles", () => {
-        setEditor({ isViewer: true, isMapping: false });
+        setSidebar({ isViewer: true, isMapping: false });
         renderWithProviders(<TabCounts />);
 
         TAB_UUIDS.forEach((tabUuid) =>
@@ -385,11 +385,11 @@ describe('TabCounts', () => {
     });
 
     it('counts only while tiles are chosen: an open filter keeps its slots empty', () => {
-        setEditor({ isMapping: false });
+        setSidebar({ isMapping: false });
         const { rerender } = renderWithProviders(<TabCounts />);
         TAB_UUIDS.forEach((tabUuid) => expect(badgeText(tabUuid)).toBe(''));
 
-        setEditor();
+        setSidebar();
         rerender(<TabCounts />);
         expect(badgeText('tab-1')).not.toBe('');
     });
@@ -402,7 +402,7 @@ describe('TabCounts', () => {
             );
             expect(badge('tab-1')).toHaveAttribute('data-controls-overlay');
 
-            setEditor({ isViewer: true });
+            setSidebar({ isViewer: true });
             renderWithProviders(<TabCounts hasTabSlots />);
             expect(mockPortal.last?.getSelector('tab-1')).not.toContain(
                 'data-position',
@@ -414,13 +414,13 @@ describe('TabCounts', () => {
             const { rerender } = renderWithProviders(<TabCounts hasTabSlots />);
             expect(mockPortal.last?.lockSiblings).toBe(true);
 
-            setEditor({ editingRule: null });
+            setSidebar({ editingRule: null });
             rerender(<TabCounts hasTabSlots />);
             expect(mockPortal.last?.lockSiblings).toBe(false);
         });
 
         it('takes the menu out for a new filter too', () => {
-            setEditor({
+            setSidebar({
                 editingRule: rule({ target: { fieldId: '', tableName: '' } }),
                 isPlaceholder: true,
             });
@@ -429,7 +429,7 @@ describe('TabCounts', () => {
         });
 
         it("never locks a viewer's tabs", () => {
-            setEditor({ isViewer: true });
+            setSidebar({ isViewer: true });
             renderWithProviders(<TabCounts hasTabSlots />);
             expect(mockPortal.last?.lockSiblings).toBe(false);
         });
@@ -549,7 +549,7 @@ describe('TabCounts', () => {
 
         it('scrolls to the active tab at rest in edit mode', () => {
             const { list } = clipTab();
-            setEditor({ editingRule: null });
+            setSidebar({ editingRule: null });
             renderWithProviders(<TabCounts />);
 
             expect(list.scrollLeft).toBe(100);
@@ -559,7 +559,7 @@ describe('TabCounts', () => {
             const { list } = clipTab();
             const { rerender } = renderWithProviders(<TabCounts />);
             list.scrollLeft = 0;
-            setEditor({ editingRule: rule({ id: 'other' }) });
+            setSidebar({ editingRule: rule({ id: 'other' }) });
             rerender(<TabCounts />);
 
             expect(list.scrollLeft).toBe(0);
@@ -569,7 +569,7 @@ describe('TabCounts', () => {
             const { list } = clipTab();
             const { rerender } = renderWithProviders(<TabCounts />);
             list.scrollLeft = 0;
-            setEditor();
+            setSidebar();
             rerender(<TabCounts />);
             rerender(<TabCounts />);
 

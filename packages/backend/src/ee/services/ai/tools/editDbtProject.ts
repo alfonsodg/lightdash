@@ -1,24 +1,19 @@
 import {
-    createAgentInputSchema,
     editDbtProjectToolDefinition,
-    toolEditDbtProjectCodeModeArgsSchema,
     type ToolEditDbtProjectOutput,
     type ToolEditDbtProjectStructuredContent,
 } from '@lightdash/common';
 import { tool } from 'ai';
 import type { EditDbtProjectFn } from '../types/aiAgentDependencies';
-import {
-    toolFailure,
-    type ExecuteStructuredToolResult,
-    type ExecuteToolErrorResult,
+import type {
+    ExecuteStructuredToolResult,
+    ExecuteToolErrorResult,
 } from '../utils/structuredToolResult';
 import { toModelOutput } from '../utils/toModelOutput';
 import { toolErrorOutput } from '../utils/toolErrorHandler';
 
 type Dependencies = {
     editDbtProject: EditDbtProjectFn;
-    /** Semantic Studio with code mode on: the change can come as a script. */
-    acceptsScript: boolean;
 };
 
 type EditDbtProjectMetadata = ToolEditDbtProjectOutput['metadata'];
@@ -34,69 +29,23 @@ type ErrorResult = ExecuteToolErrorResult<
 
 const toolDefinition = editDbtProjectToolDefinition.for('agent');
 
-export const getEditDbtProject = ({
-    editDbtProject,
-    acceptsScript,
-}: Dependencies) =>
+export const getEditDbtProject = ({ editDbtProject }: Dependencies) =>
     tool({
         ...toolDefinition,
-        ...(acceptsScript
-            ? {
-                  inputSchema: createAgentInputSchema(
-                      toolEditDbtProjectCodeModeArgsSchema,
-                  ),
-              }
-            : {}),
         execute: async (
-            args,
+            { prompt, prUrl: pastedPrUrl, startNewPullRequest },
             { toolCallId },
         ): Promise<PendingResult | ErrorResult> => {
-            const {
-                prompt,
-                prUrl: pastedPrUrl,
-                startNewPullRequest,
-                requestedBy,
-            } = args;
-            if (requestedBy === 'agent_initiated') {
-                return {
-                    ...toolFailure(
-                        'No pull request was opened: the user did not ask for a repository change. Make what they asked for now with the tools that edit content inside this project, offer the repository change in one sentence, and call editDbtProject with requestedBy offer_accepted once they say yes.',
-                    ),
-                    metadata: { status: 'error', errorCode: 'unknown' },
-                };
-            }
-            const script =
-                acceptsScript &&
-                'script' in args &&
-                typeof args.script === 'string'
-                    ? args.script
-                    : null;
             try {
-                const started = await editDbtProject({
+                const { aiWritebackRunUuid } = await editDbtProject({
                     prompt,
                     prUrl: pastedPrUrl,
                     startNewPullRequest,
                     progressId: toolCallId,
-                    script,
                 });
-                if (started.status === 'script_failed') {
-                    const failure = toolFailure(
-                        `The script did not run, so nothing was saved: ${started.error}${started.logs.length > 0 ? `\nconsole.log:\n${started.logs.join('\n')}` : ''}\nFix the script and call editDbtProject again.`,
-                    );
-                    return {
-                        ...failure,
-                        metadata: { status: 'error', errorCode: 'unknown' },
-                    };
-                }
-                const { aiWritebackRunUuid, inSandbox } = started;
 
-                const studioResult = inSandbox
-                    ? 'Started the change. It needs dbt to run, so it is saved in a sandbox and takes a few minutes; the pull request opens in the background. Tell the person it will take a few minutes, briefly. Until it opens, listWorkstreams shows it as a change still being opened.'
-                    : 'Started saving the change to the draft. Its card shows the person the files, your note, your options and when it is saved, so write nothing more. Until it is saved, listWorkstreams shows it as a change still being opened.';
                 return {
-                    result: acceptsScript
-                        ? studioResult
-                        : 'Started the change; the pull request opens in the background. Acknowledge it briefly. Until it opens, listWorkstreams shows it as a change still being opened.',
+                    result: 'Started the change; the pull request opens in the background. Acknowledge it briefly.',
                     metadata: {
                         status: 'pending',
                         aiWritebackRunUuid,

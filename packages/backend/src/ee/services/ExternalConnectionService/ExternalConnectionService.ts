@@ -1,26 +1,16 @@
 import { subject } from '@casl/ability';
 import {
-    AlreadyExistsError,
     ApiConnectorType,
     assertRegisteredAccount,
     assertUnreachable,
     DATA_APP_VIZ_TEMPLATE,
-    EXPLORE_PREFIX_MAX_LENGTH,
     EXTERNAL_CONNECTION_DEFAULTS,
     EXTERNAL_CONNECTION_IDENTITY_HEADERS,
     FeatureFlags,
     ForbiddenError,
-    getDefaultExplorePrefix,
     getErrorMessage,
-    getExplorePrefixError,
     getItemId,
-    getLiveSourceCacheTtlSeconds,
-    getLiveSourceErrorOrigin,
     isJwtUser,
-    isValidLiveSourceCacheTtlSeconds,
-    LIVE_SOURCE_AI_HINT_MAX_LENGTH,
-    LIVE_SOURCE_CACHE_TTL_MAX_SECONDS,
-    LIVE_SOURCE_CACHE_TTL_MIN_SECONDS,
     MissingConfigError,
     NotFoundError,
     ParameterError,
@@ -32,9 +22,7 @@ import {
     type Account,
     type ApiSaveExternalConnectionSampleRequest,
     type ApiSourceSchemaScan,
-    type ApiUpdateLiveSourceCacheRequest,
     type CreateExternalConnection,
-    type ExplorePrefixCheck,
     type ExternalConnection,
     type ExternalConnectionApiSource,
     type ExternalConnectionApiUsage,
@@ -45,7 +33,6 @@ import {
     type ExternalConnectionMethod,
     type ExternalConnectionSample,
     type ExternalConnectionSampleRequest,
-    type ExternalConnectionTestResponse,
     type ExternalFetchRequest,
     type ExternalFetchResponse,
     type GoogleLiveSourceChoice,
@@ -54,11 +41,10 @@ import {
     type LiveSourceFieldEditor,
     type LiveSourceFields,
     type QuerySourceSchemaTable,
-    type ReattachableLiveSource,
     type RegisteredAccount,
     type UpdateExternalConnection,
 } from '@lightdash/common';
-import { groupBy, isEqual, sortBy, uniqBy } from 'es-toolkit/compat';
+import { isEqual } from 'es-toolkit/compat';
 import { createHash, randomBytes } from 'node:crypto';
 import { performance } from 'node:perf_hooks';
 import { LightdashAnalytics } from '../../../analytics/LightdashAnalytics';
@@ -69,48 +55,43 @@ import type { FeatureFlagModel } from '../../../models/FeatureFlagModel/FeatureF
 import type { ProjectModel } from '../../../models/ProjectModel/ProjectModel';
 import type { SavedChartModel } from '../../../models/SavedChartModel';
 import { BaseService } from '../../../services/BaseService';
+import type {
+    ApiConnector,
+    ApiConnectorTransport,
+    ApiConnectorUsage,
+    MeteredApiConnector,
+} from '../../../services/QuerySourceService/api/ApiConnector';
 import {
-    createLiveCalls,
-    type LiveCallUsage,
-    type LiveTransport,
-    type MeteredLiveSource,
-} from '../../../services/QuerySourceService/live/calls';
-import {
-    buildLiveExplores,
-    describeLiveTarget,
+    buildApiSourceExplores,
+    getApiSourceExploreName,
+    getApiSourceExploreNames,
+    getApiSourceReservedExploreNames,
+    getApiSourceWideDefinition,
     getLegacyLiveSourceName,
-    getLiveDefinitionHashes,
-    getLiveExploreName,
-    getLiveExploreNames,
-    getLiveReservedExploreNames,
-    getLiveWideDefinition,
-    getLostLiveFieldIds,
+    getLiveSourceNameBase,
     toScannedLiveSourceFields,
-} from '../../../services/QuerySourceService/live/explores/build';
-import {
-    applyLiveSourceFieldChanges,
-    getInitialLiveSourceFieldEdits,
-    getRequiredFieldNames,
-    listLiveSourceFields,
-} from '../../../services/QuerySourceService/live/explores/fields';
-import { GOOGLE_TOKEN_URL } from '../../../services/QuerySourceService/live/integrations/google/signIn';
+} from '../../../services/QuerySourceService/api/apiSourceExplores';
+import { type ApiSourceScan } from '../../../services/QuerySourceService/api/ApiSourceIntegration';
+import { getApiSourceIntegration } from '../../../services/QuerySourceService/api/apiSourceIntegrations';
+import { GOOGLE_TOKEN_URL } from '../../../services/QuerySourceService/api/google/googleSignIn';
 import {
     getLinkedInAdsAccountPath,
     LINKEDIN_ADS_ORIGIN,
     LINKEDIN_ADS_REQUEST_HEADERS,
     LINKEDIN_ADS_TOKEN_URL,
-} from '../../../services/QuerySourceService/live/integrations/linkedInAds/run';
-import { getPostHogOAuthEndpoints } from '../../../services/QuerySourceService/live/integrations/postHog/run';
+} from '../../../services/QuerySourceService/api/linkedin/LinkedInAdsConnector';
+import {
+    applyLiveSourceFieldChanges,
+    getInitialLiveSourceFieldEdits,
+    getRequiredFieldNames,
+    listLiveSourceFields,
+} from '../../../services/QuerySourceService/api/liveSourceFields';
+import { getPostHogOAuthEndpoints } from '../../../services/QuerySourceService/api/posthog/PostHogConnector';
 import {
     scanPostHogSchema,
     toFailedScan,
     toPostHogSchemaTable,
-} from '../../../services/QuerySourceService/live/integrations/postHog/scan';
-import { getLiveSourceQueryErrorCode } from '../../../services/QuerySourceService/live/query/outcome';
-import { runLiveRequest } from '../../../services/QuerySourceService/live/query/run';
-import { getLiveIntegration } from '../../../services/QuerySourceService/live/registry';
-import { getLiveSourceTestCheck } from '../../../services/QuerySourceService/live/testCheck';
-import { type LiveScanResult } from '../../../services/QuerySourceService/live/types';
+} from '../../../services/QuerySourceService/api/posthog/postHogSchemaScan';
 import type { SpacePermissionService } from '../../../services/SpaceService/SpacePermissionService';
 import {
     normalizeCredentialUrlHref,
@@ -203,18 +184,13 @@ type ExternalConnectionServiceArguments = {
     orgAiCopilotConfigResolver: OrgAiCopilotConfigResolver;
     featureFlagModel: FeatureFlagModel;
     schedulerClient: Pick<CommercialSchedulerClient, 'scanApiSourceSchema'>;
-    savedChartModel: Pick<
-        SavedChartModel,
-        'getChartCountPerField' | 'getChartCountForExplores'
-    >;
+    savedChartModel: Pick<SavedChartModel, 'getChartCountPerField'>;
     projectModel: Pick<
         ProjectModel,
         | 'replaceApiSourceExplores'
         | 'deleteApiSourceExplores'
         | 'findExploreNamesTakenByOthers'
         | 'hasApiSourceExplores'
-        | 'listApiSourceExploreHashes'
-        | 'getApiSourceFieldIds'
     >;
     encryptionUtil: Pick<EncryptionUtil, 'encrypt' | 'decrypt'>;
     lightdashConfig: Pick<LightdashConfig, 'siteUrl' | 'liveSources' | 'auth'>;
@@ -228,8 +204,8 @@ export type LiveSourceReturnTo = 'settings' | 'onboarding';
 export const parseLiveSourceReturnTo = (
     value: string | undefined,
 ): LiveSourceReturnTo => (value === 'onboarding' ? 'onboarding' : 'settings');
-// How many numbered alternatives to try when suggesting a free explore prefix.
-const MAX_EXPLORE_PREFIX_SUGGESTIONS = 20;
+// A new source tries `posthog`, `posthog_2` … `posthog_20` before falling back to its id.
+const MAX_LIVE_SOURCE_NAME_SUFFIX = 20;
 const LINKEDIN_AD_ACCOUNT_ID = /^\d{1,20}$/;
 
 /** What the sign-in callback needs from the request that started it. */
@@ -237,7 +213,6 @@ export type PostHogOAuthSession = {
     projectUuid: string;
     region: PostHogRegion;
     name: string;
-    explorePrefix?: string;
     connectionUuid: string | null;
     clientId: string;
     redirectUri: string;
@@ -259,7 +234,6 @@ export type GoogleOAuthSession = {
     projectUuid: string;
     connector: GoogleConnectorType;
     name: string;
-    explorePrefix?: string;
     connectionUuid: string | null;
     redirectUri: string;
     codeVerifier: string;
@@ -270,7 +244,6 @@ export type PendingGoogleLiveSource = {
     projectUuid: string;
     connector: GoogleConnectorType;
     name: string;
-    explorePrefix?: string;
     /** The granted tokens, encrypted while they wait in the session. */
     encryptedTokens: string;
     choices: GoogleLiveSourceChoice[];
@@ -513,19 +486,12 @@ export class ExternalConnectionService extends BaseService {
         if (config.type === 'google_service_account' && config.secret) {
             validateServiceAccountKeyfile(config.secret);
         }
-        const explorePrefix = await this.resolveNewExplorePrefix(
+        const connection = await this.externalConnectionModel.create(
             projectUuid,
+            organizationUuid,
+            account.user.id,
             config,
-        );
-        const connection = await this.holdExplorePrefix(
-            await this.externalConnectionModel.create(
-                projectUuid,
-                organizationUuid,
-                account.user.id,
-                config,
-                options,
-            ),
-            explorePrefix,
+            options,
         );
         this.analytics.track({
             event: 'external_connection.created',
@@ -667,7 +633,7 @@ export class ExternalConnectionService extends BaseService {
     ) {
         return {
             connectionKind: connection.kind ?? 'data_app',
-            integration: connection.apiSource?.connector ?? null,
+            connector: connection.apiSource?.connector ?? null,
         };
     }
 
@@ -841,17 +807,6 @@ export class ExternalConnectionService extends BaseService {
                 'A live data source cannot drop its integration settings',
             );
         }
-        if (data.aiHint !== undefined && !isLiveSource) {
-            throw new ParameterError('Only live data sources have an AI hint');
-        }
-        const aiHint =
-            data.aiHint?.trim() ||
-            (data.aiHint === undefined ? undefined : null);
-        if ((aiHint?.length ?? 0) > LIVE_SOURCE_AI_HINT_MAX_LENGTH) {
-            throw new ParameterError(
-                `The AI hint can be at most ${LIVE_SOURCE_AI_HINT_MAX_LENGTH} characters`,
-            );
-        }
         if (data.type !== undefined && data.type !== existing.type) {
             ExternalConnectionService.assertNotSignInType(data.type);
         }
@@ -881,7 +836,6 @@ export class ExternalConnectionService extends BaseService {
             account.user.id,
             {
                 ...data,
-                aiHint,
                 apiKeyName: resolved.apiKeyName,
                 apiKeyLocation: resolved.apiKeyLocation,
                 oauthScopes: resolved.oauthScopes,
@@ -899,15 +853,6 @@ export class ExternalConnectionService extends BaseService {
                     : {}),
             },
         );
-        if (
-            isLiveSource &&
-            (data.secret !== undefined ||
-                updated.type !== existing.type ||
-                updated.origin !== existing.origin ||
-                !isEqual(updated.apiSource, existing.apiSource))
-        ) {
-            await this.purgeAfterCredentialChange(connectionUuid);
-        }
         this.analytics.track({
             event: 'external_connection.updated',
             userId: account.user.id,
@@ -924,47 +869,8 @@ export class ExternalConnectionService extends BaseService {
         ) {
             await this.scheduleApiSourceSchemaScan(account, updated);
         }
-        const { aiHint: _aiHint, ...settings } = data;
-        const changesOnlyHint =
-            data.aiHint !== undefined &&
-            Object.entries(settings).every(
-                ([key, value]) =>
-                    value === undefined ||
-                    isEqual(value, existing[key as keyof ExternalConnection]),
-            );
-        if (changesOnlyHint && updated.apiSource) {
-            await this.rebuildAfterHintChange(updated, updated.apiSource);
-            return updated;
-        }
-        // Same target and a saved scan: a failing scan can't hold back a rename
-        const hasSavedScan =
-            isLiveSource &&
-            isEqual(updated.apiSource, existing.apiSource) &&
-            (
-                await this.externalConnectionModel.getLiveSourceFieldState(
-                    connectionUuid,
-                )
-            ).lastScan !== null;
-        await this.syncApiSourceExploresAfterChange(
-            account,
-            updated,
-            hasSavedScan ? 'useBaseLayer' : 'throw',
-        );
+        await this.syncApiSourceExploresAfterChange(account, updated, 'throw');
         return updated;
-    }
-
-    /** A hint needs no scan. It reaches the prompt either way, so a failed rebuild only logs. */
-    private async rebuildAfterHintChange(
-        connection: ExternalConnection,
-        apiSource: ExternalConnectionApiSource,
-    ): Promise<void> {
-        try {
-            await this.rebuildApiSourceExplores(connection, apiSource);
-        } catch (error) {
-            this.logger.error(
-                `Failed to rebuild live data source ${connection.externalConnectionUuid} after a hint change: ${getErrorMessage(error)}`,
-            );
-        }
     }
 
     async delete(
@@ -1009,9 +915,6 @@ export class ExternalConnectionService extends BaseService {
         );
         ExternalConnectionService.assertNotSignInType(existing.type);
         await this.externalConnectionModel.rotateSecret(connectionUuid, secret);
-        if (existing.kind === 'live_source') {
-            await this.purgeAfterCredentialChange(connectionUuid);
-        }
         this.analytics.track({
             event: 'external_connection.secret_rotated',
             userId: account.user.id,
@@ -1229,135 +1132,37 @@ export class ExternalConnectionService extends BaseService {
     }
 
     /**
-     * A source for one live api query. The stored secret never leaves this
+     * A connector for a live api query. The stored secret never leaves this
      * service: requests go through the same guarded fetch as the app proxy.
      */
-    async getLiveSource(
+    async getApiConnector(
         account: RegisteredAccount,
         projectUuid: string,
         connectionUuid: string,
-    ): Promise<MeteredLiveSource> {
+    ): Promise<MeteredApiConnector> {
         const connection = await this.getViewableConnection(
             account,
             projectUuid,
             connectionUuid,
         );
-        return this.getMeteredLiveSource(account, projectUuid, connection);
+        return this.getMeteredApiConnector(account, projectUuid, connection);
     }
 
     /**
-     * A source for one metric query on a live data source's explores.
+     * A connector for metric queries on a live data source's explores.
      * Explore access grants them, as it does for warehouse explores, so
      * callers MUST authorize the account for the explore first.
      */
-    async getLiveSourceForExplore(
+    async getApiSourceConnector(
         account: RegisteredAccount,
         projectUuid: string,
         connectionUuid: string,
-    ): Promise<MeteredLiveSource> {
+    ): Promise<MeteredApiConnector> {
         const connection = await this.loadConnection(
             projectUuid,
             connectionUuid,
         );
-        return this.getMeteredLiveSource(account, projectUuid, connection);
-    }
-
-    /** Sets how long a live source's results answer the same query; null uses the integration's default. */
-    async updateLiveSourceCache(
-        account: RegisteredAccount,
-        projectUuid: string,
-        connectionUuid: string,
-        { ttlSeconds }: ApiUpdateLiveSourceCacheRequest,
-    ): Promise<ExternalConnection> {
-        const connection = await this.getOwnedLiveSource(
-            account,
-            projectUuid,
-            connectionUuid,
-        );
-        if (
-            ttlSeconds !== null &&
-            !isValidLiveSourceCacheTtlSeconds(ttlSeconds)
-        ) {
-            throw new ParameterError(
-                `The freshness window must be a whole number of seconds from ${LIVE_SOURCE_CACHE_TTL_MIN_SECONDS} to ${LIVE_SOURCE_CACHE_TTL_MAX_SECONDS}`,
-            );
-        }
-        await this.externalConnectionModel.setLiveSourceCacheTtl(
-            connectionUuid,
-            ttlSeconds,
-        );
-        this.analytics.track({
-            event: 'live_source.cache_updated',
-            userId: account.user.id,
-            properties: {
-                organizationId: connection.organizationUuid,
-                projectId: projectUuid,
-                externalConnectionUuid: connectionUuid,
-                ...ExternalConnectionService.kindProperties(connection),
-                ttlSeconds,
-            },
-        });
-        return this.loadConnection(projectUuid, connectionUuid);
-    }
-
-    /**
-     * Results fetched with the old credential or target may not be what the
-     * new one reads, so nobody reuses them.
-     */
-    private async purgeAfterCredentialChange(
-        connectionUuid: string,
-    ): Promise<void> {
-        await this.externalConnectionModel.purgeLiveSourceCache(
-            connectionUuid,
-            new Date(),
-        );
-    }
-
-    /** Makes the next query on a live source call its integration, for everyone. */
-    async purgeLiveSourceCache(
-        account: RegisteredAccount,
-        projectUuid: string,
-        connectionUuid: string,
-    ): Promise<ExternalConnection> {
-        const connection = await this.getOwnedLiveSource(
-            account,
-            projectUuid,
-            connectionUuid,
-        );
-        await this.externalConnectionModel.purgeLiveSourceCache(
-            connectionUuid,
-            new Date(),
-        );
-        this.analytics.track({
-            event: 'live_source.cache_purged',
-            userId: account.user.id,
-            properties: {
-                organizationId: connection.organizationUuid,
-                projectId: projectUuid,
-                externalConnectionUuid: connectionUuid,
-                ...ExternalConnectionService.kindProperties(connection),
-            },
-        });
-        return this.loadConnection(projectUuid, connectionUuid);
-    }
-
-    private async getOwnedLiveSource(
-        account: RegisteredAccount,
-        projectUuid: string,
-        connectionUuid: string,
-    ): Promise<ExternalConnection> {
-        const connection = await this.getOwnedConnection(
-            account,
-            projectUuid,
-            connectionUuid,
-        );
-        await this.assertLiveSourcesEnabled(account);
-        if (connection.kind !== 'live_source' || !connection.apiSource) {
-            throw new ParameterError(
-                `"${connection.name}" is not a live data source`,
-            );
-        }
-        return connection;
+        return this.getMeteredApiConnector(account, projectUuid, connection);
     }
 
     /** Rebuilds the explores a live data source answers metric queries with. */
@@ -1395,16 +1200,11 @@ export class ExternalConnectionService extends BaseService {
         if (connection.kind !== 'live_source' || !apiSource) {
             return;
         }
-        const getScan = async (): Promise<LiveScanResult | null> => {
+        const getScan = async (): Promise<ApiSourceScan | null> => {
             try {
-                const { integration, settings, calls } = this.createLiveSource(
-                    account,
-                    connection,
-                    { isPerQuery: false },
-                );
-                return (
-                    (await integration.scan?.read({ settings, calls })) ?? {}
-                );
+                return await this.createApiConnector(account, connection, {
+                    isPerQuery: false,
+                }).scan();
             } catch (error) {
                 if (onScanError === 'throw') {
                     throw error;
@@ -1415,7 +1215,7 @@ export class ExternalConnectionService extends BaseService {
                 return null;
             }
         };
-        const sourceName = await this.resolveLiveSourceName(
+        const { sourceName, deletedTwin } = await this.claimLiveSourceName(
             connection,
             apiSource,
         );
@@ -1435,10 +1235,11 @@ export class ExternalConnectionService extends BaseService {
                 getInitialLiveSourceFieldEdits({
                     scannedFields,
                     isExistingSource:
-                        await this.projectModel.hasApiSourceExplores(
+                        deletedTwin !== null ||
+                        (await this.projectModel.hasApiSourceExplores(
                             projectUuid,
                             externalConnectionUuid,
-                        ),
+                        )),
                 }),
             );
         }
@@ -1448,129 +1249,37 @@ export class ExternalConnectionService extends BaseService {
         );
     }
 
-    /**
-     * Rebuilds the source's explores from its stored scan and field edits,
-     * without calling the integration. `keepFields` fails instead of removing
-     * a field the source has today, leaving its explores as they are.
-     */
+    /** Rebuilds the source's explores from its stored scan and field edits, without calling the integration. */
     private async rebuildApiSourceExplores(
         connection: ExternalConnection,
         apiSource: ExternalConnectionApiSource,
-        { keepFields }: { keepFields: boolean } = { keepFields: false },
     ): Promise<void> {
         const { externalConnectionUuid, projectUuid } = connection;
-        await this.externalConnectionModel.withLiveSourceBuildLock(
-            externalConnectionUuid,
-            async () => {
-                const [sourceName, state] = await Promise.all([
-                    this.resolveLiveSourceName(connection, apiSource),
-                    this.externalConnectionModel.getLiveSourceFieldState(
-                        externalConnectionUuid,
-                    ),
-                ]);
-                const scannedFields = state.lastScan?.fields ?? [];
-                const edits =
-                    state.fields ??
-                    getInitialLiveSourceFieldEdits({
-                        scannedFields,
-                        isExistingSource: true,
-                    });
-                const explores = buildLiveExplores({
-                    connectionUuid: externalConnectionUuid,
-                    sourceName,
-                    name: connection.name,
-                    apiSource,
+        const [sourceName, state] = await Promise.all([
+            this.resolveLiveSourceName(connection, apiSource),
+            this.externalConnectionModel.getLiveSourceFieldState(
+                externalConnectionUuid,
+            ),
+        ]);
+        const scannedFields = state.lastScan?.fields ?? [];
+        const explores = buildApiSourceExplores({
+            connectionUuid: externalConnectionUuid,
+            sourceName,
+            name: connection.name,
+            apiSource,
+            scannedFields,
+            edits:
+                state.fields ??
+                getInitialLiveSourceFieldEdits({
                     scannedFields,
-                    edits,
-                    aiHint: [
-                        describeLiveTarget(
-                            apiSource,
-                            connection.origin,
-                            state.targetLabel,
-                        ),
-                        ...(state.aiHint ? [state.aiHint] : []),
-                    ],
-                });
-                if (keepFields) {
-                    const lost = getLostLiveFieldIds({
-                        storedFieldIds:
-                            await this.projectModel.getApiSourceFieldIds(
-                                projectUuid,
-                                externalConnectionUuid,
-                            ),
-                        rebuilt: explores,
-                        edits,
-                    });
-                    if (lost.length > 0) {
-                        throw new UnexpectedServerError(
-                            `Rebuilding would remove fields that charts can use: ${lost.join(', ')}`,
-                        );
-                    }
-                }
-                await this.projectModel.replaceApiSourceExplores(
-                    projectUuid,
-                    externalConnectionUuid,
-                    explores,
-                );
-            },
+                    isExistingSource: true,
+                }),
+        });
+        await this.projectModel.replaceApiSourceExplores(
+            projectUuid,
+            externalConnectionUuid,
+            explores,
         );
-    }
-
-    /**
-     * Rebuilds every source whose explores no longer match the integration's
-     * code. Safe to repeat or overlap: a rebuilt source matches and is
-     * skipped, and each source is rebuilt on its own, so a failure only
-     * leaves that source's explores as they were until the next run.
-     */
-    async rebuildOutdatedApiSourceExplores(): Promise<{
-        rebuilt: number;
-        failed: number;
-    }> {
-        const sources = await this.externalConnectionModel.listLiveSourceRefs();
-        const stored = groupBy(
-            await this.projectModel.listApiSourceExploreHashes([
-                ...new Set(sources.map(({ projectUuid }) => projectUuid)),
-            ]),
-            'connectionUuid',
-        );
-        const counts = { rebuilt: 0, failed: 0 };
-        /* eslint-disable no-await-in-loop -- one at a time keeps a deploy's rebuilds off the connection pool */
-        for (const source of sources) {
-            const { externalConnectionUuid } = source;
-            try {
-                const hashes = (stored[externalConnectionUuid] ?? []).map(
-                    ({ definitionHash }) => definitionHash,
-                );
-                const isCurrent = isEqual(
-                    [...hashes].sort(),
-                    Object.values(
-                        getLiveDefinitionHashes(source.connector),
-                    ).sort(),
-                );
-                // A source with no explores was never built, so leave it to its own flow
-                if (hashes.length > 0 && !isCurrent) {
-                    const connection =
-                        await this.externalConnectionModel.findByUuid(
-                            externalConnectionUuid,
-                        );
-                    if (connection?.apiSource) {
-                        await this.rebuildApiSourceExplores(
-                            connection,
-                            connection.apiSource,
-                            { keepFields: true },
-                        );
-                        counts.rebuilt += 1;
-                    }
-                }
-            } catch (error) {
-                counts.failed += 1;
-                this.logger.error(
-                    `Could not rebuild live data source ${externalConnectionUuid}; its explores are unchanged: ${getErrorMessage(error)}`,
-                );
-            }
-        }
-        /* eslint-enable no-await-in-loop */
-        return counts;
     }
 
     /**
@@ -1615,7 +1324,7 @@ export class ExternalConnectionService extends BaseService {
         if (changes.length === 0) {
             return this.readLiveSourceFields(connection, apiSource);
         }
-        const definition = getLiveWideDefinition(apiSource.connector);
+        const definition = getApiSourceWideDefinition(apiSource.connector);
         const state =
             await this.externalConnectionModel.getLiveSourceFieldState(
                 connectionUuid,
@@ -1675,19 +1384,17 @@ export class ExternalConnectionService extends BaseService {
         apiSource: ExternalConnectionApiSource,
     ): Promise<LiveSourceFields> {
         const { externalConnectionUuid, projectUuid } = connection;
-        const definition = getLiveWideDefinition(apiSource.connector);
+        const definition = getApiSourceWideDefinition(apiSource.connector);
         const [sourceName, state] = await Promise.all([
             this.resolveLiveSourceName(connection, apiSource),
             this.externalConnectionModel.getLiveSourceFieldState(
                 externalConnectionUuid,
             ),
         ]);
-        const usedByChartCount =
-            await this.savedChartModel.getChartCountForExplores(
-                projectUuid,
-                getLiveExploreNames(apiSource.connector, sourceName),
-            );
-        const exploreName = getLiveExploreName(sourceName, definition.name);
+        const exploreName = getApiSourceExploreName(
+            sourceName,
+            definition.name,
+        );
         const scannedFields = state.lastScan?.fields ?? [];
         const fieldNames = [
             ...definition.dimensions.map(({ name }) => name),
@@ -1706,7 +1413,6 @@ export class ExternalConnectionService extends BaseService {
         );
         return {
             exploreName,
-            usedByChartCount,
             scannedAt: state.lastScan?.scannedAt ?? null,
             fields: listLiveSourceFields({
                 base: definition,
@@ -1722,16 +1428,33 @@ export class ExternalConnectionService extends BaseService {
         };
     }
 
-    /**
-     * The explore prefix a source already holds. Sources built before prefixes
-     * were stored keep their id-based one.
-     */
     private async resolveLiveSourceName(
         connection: ExternalConnection,
         apiSource: ExternalConnectionApiSource,
     ): Promise<string> {
+        const { sourceName } = await this.claimLiveSourceName(
+            connection,
+            apiSource,
+        );
+        return sourceName;
+    }
+
+    /**
+     * The source's stable explore-name prefix, stored on first build. Sources
+     * built before names were stored keep their id-based name. A new source
+     * for the same target as a deleted one takes the deleted one's name and
+     * field edits, so its charts work again; anything else gets a free name
+     * from its own. Returns the deleted source it took over, if any.
+     */
+    private async claimLiveSourceName(
+        connection: ExternalConnection,
+        apiSource: ExternalConnectionApiSource,
+    ): Promise<{
+        sourceName: string;
+        deletedTwin: DeletedLiveSource | null;
+    }> {
         if (connection.liveSourceName) {
-            return connection.liveSourceName;
+            return { sourceName: connection.liveSourceName, deletedTwin: null };
         }
         const { projectUuid, externalConnectionUuid } = connection;
         const legacyName = getLegacyLiveSourceName(
@@ -1744,388 +1467,137 @@ export class ExternalConnectionService extends BaseService {
                 externalConnectionUuid,
                 candidates,
             )) ?? legacyName;
+
         if (
             await this.projectModel.hasApiSourceExplores(
                 projectUuid,
                 externalConnectionUuid,
             )
         ) {
-            return claim([legacyName]);
+            return { sourceName: await claim([legacyName]), deletedTwin: null };
         }
-        const prefix = getDefaultExplorePrefix(
+        const deletedTwin =
+            (
+                await this.externalConnectionModel.listDeletedLiveSources(
+                    projectUuid,
+                )
+            ).find(
+                (deleted) =>
+                    deleted.origin === connection.origin &&
+                    isEqual(deleted.apiSource, apiSource),
+            ) ?? null;
+        const deletedTwinName =
+            deletedTwin &&
+            (deletedTwin.sourceName ??
+                getLegacyLiveSourceName(
+                    deletedTwin.apiSource.connector,
+                    deletedTwin.externalConnectionUuid,
+                ));
+        const base = getLiveSourceNameBase(
             apiSource.connector,
             connection.name,
         );
-        const unavailable = await this.findUnavailableExplorePrefixes(
-            projectUuid,
-            apiSource.connector,
-            [prefix],
-            externalConnectionUuid,
-        );
-        return claim(
-            unavailable.has(prefix) ? [legacyName] : [prefix, legacyName],
-        );
-    }
-
-    /**
-     * The prefixes another source holds, or whose explore names, built or
-     * kept free for planned models, belong to something else.
-     */
-    private async findUnavailableExplorePrefixes(
-        projectUuid: string,
-        connector: ApiConnectorType,
-        prefixes: string[],
-        connectionUuid: string | null,
-    ): Promise<Set<string>> {
-        const getNames = (prefix: string) => [
-            ...getLiveExploreNames(connector, prefix),
-            ...getLiveReservedExploreNames(connector, prefix),
-        ];
-        const [held, taken] = await Promise.all([
-            this.externalConnectionModel.listHeldLiveSourceNames(
-                projectUuid,
-                connectionUuid,
-            ),
-            this.projectModel.findExploreNamesTakenByOthers(
-                projectUuid,
-                connectionUuid,
-                prefixes.flatMap(getNames),
-            ),
-        ]);
-        const takenNames = new Set(taken);
-        return new Set(
-            prefixes.filter(
-                (prefix) =>
-                    held.has(prefix) ||
-                    getNames(prefix).some((name) => takenNames.has(name)),
-            ),
-        );
-    }
-
-    private async getExplorePrefixCheck(
-        projectUuid: string,
-        connector: ApiConnectorType,
-        prefix: string,
-    ): Promise<ExplorePrefixCheck> {
-        const error = getExplorePrefixError(prefix);
-        if (error) {
-            return {
-                prefix,
-                exploreNames: [],
-                error,
-                suggestion: null,
-                suggestionExploreNames: [],
-            };
-        }
         const candidates = [
-            prefix,
+            ...(deletedTwinName ? [deletedTwinName] : []),
+            base,
             ...Array.from(
-                { length: MAX_EXPLORE_PREFIX_SUGGESTIONS - 1 },
-                (_, index) => {
-                    const suffix = `_${index + 2}`;
-                    return `${prefix.slice(0, EXPLORE_PREFIX_MAX_LENGTH - suffix.length)}${suffix}`;
-                },
+                { length: MAX_LIVE_SOURCE_NAME_SUFFIX - 1 },
+                (_, index) => `${base}_${index + 2}`,
             ),
         ];
-        const unavailable = await this.findUnavailableExplorePrefixes(
-            projectUuid,
-            connector,
-            candidates,
-            null,
-        );
-        const exploreNames = getLiveExploreNames(connector, prefix);
-        const suggestion =
-            candidates.find((candidate) => !unavailable.has(candidate)) ?? null;
-        return unavailable.has(prefix)
-            ? {
-                  prefix,
-                  exploreNames,
-                  error: `"${prefix}" is already used by another source or explore in this project`,
-                  suggestion,
-                  suggestionExploreNames: suggestion
-                      ? getLiveExploreNames(connector, suggestion)
-                      : [],
-              }
-            : {
-                  prefix,
-                  exploreNames,
-                  error: null,
-                  suggestion: null,
-                  suggestionExploreNames: [],
-              };
-    }
-
-    /** Whether a new source of this integration can use an explore prefix. */
-    async checkExplorePrefix(
-        account: RegisteredAccount,
-        projectUuid: string,
-        connector: ApiConnectorType,
-        prefix: string,
-    ): Promise<ExplorePrefixCheck> {
-        await this.assertCanManageLiveSources(account, projectUuid);
-        await this.assertLiveSourcesEnabled(account);
-        return this.getExplorePrefixCheck(projectUuid, connector, prefix);
-    }
-
-    /** The prefix a new live source will get; refuses one it can't use. */
-    private async resolveNewExplorePrefix(
-        projectUuid: string,
-        config: CreateExternalConnection,
-    ): Promise<string | null> {
-        if (!config.apiSource) {
-            return null;
-        }
-        const { connector } = config.apiSource;
-        const prefix =
-            config.explorePrefix ??
-            getDefaultExplorePrefix(connector, config.name);
-        const { error, suggestion } = await this.getExplorePrefixCheck(
-            projectUuid,
-            connector,
-            prefix,
-        );
-        if (!error) {
-            return prefix;
-        }
-        // Without a form to show a clash on, like onboarding, take the free one
-        if (config.explorePrefix === undefined && suggestion) {
-            return suggestion;
-        }
-        if (getExplorePrefixError(prefix)) {
-            throw new ParameterError(`Invalid explore prefix: ${error}`);
-        }
-        throw new AlreadyExistsError(
-            suggestion ? `${error}. Try "${suggestion}".` : `${error}.`,
-        );
-    }
-
-    /** A create that lost the prefix to another one started at the same time is undone. */
-    private async holdExplorePrefix(
-        connection: ExternalConnection,
-        explorePrefix: string | null,
-    ): Promise<ExternalConnection> {
-        if (!explorePrefix) {
-            return connection;
-        }
-        const { projectUuid, externalConnectionUuid } = connection;
-        const liveSourceName =
-            await this.externalConnectionModel.claimLiveSourceName(
-                projectUuid,
-                externalConnectionUuid,
-                [explorePrefix],
-            );
-        if (liveSourceName !== explorePrefix) {
-            await this.externalConnectionModel.softDelete(
-                externalConnectionUuid,
-            );
-            throw new AlreadyExistsError(
-                `"${explorePrefix}" was just taken by another source`,
-            );
-        }
-        return { ...connection, liveSourceName };
-    }
-
-    private static isSameLiveSourceTarget(
-        source: Pick<DeletedLiveSource, 'origin' | 'apiSource'>,
-        connection: ExternalConnection,
-        apiSource: ExternalConnectionApiSource,
-    ): boolean {
-        return (
-            source.origin === connection.origin &&
-            isEqual(source.apiSource, apiSource)
-        );
-    }
-
-    /** One deleted source per prefix that no active source has taken back. */
-    private async listDeletedSourcesToReattach(
-        connection: ExternalConnection,
-        connector: ApiConnectorType,
-    ): Promise<(DeletedLiveSource & { explorePrefix: string })[]> {
-        const { projectUuid, organizationUuid } = connection;
-        const [deleted, active] = await Promise.all([
-            this.externalConnectionModel.listDeletedLiveSources(projectUuid),
-            this.externalConnectionModel.list(projectUuid, organizationUuid, {
-                kind: 'live_source',
-            }),
-        ]);
-        const activeNames = new Set(
-            active.flatMap(({ liveSourceName }) =>
-                liveSourceName ? [liveSourceName] : [],
-            ),
-        );
-        const withPrefixes = deleted
-            .filter((source) => source.apiSource.connector === connector)
-            .map((source) => ({
-                ...source,
-                explorePrefix:
-                    source.sourceName ??
-                    getLegacyLiveSourceName(
-                        connector,
-                        source.externalConnectionUuid,
-                    ),
-            }))
-            .filter(({ explorePrefix }) => !activeNames.has(explorePrefix));
-        return uniqBy(withPrefixes, 'explorePrefix');
-    }
-
-    /** Deleted sources a new source can reattach to, matching targets first. */
-    async listReattachableLiveSources(
-        account: RegisteredAccount,
-        projectUuid: string,
-        connectionUuid: string,
-    ): Promise<ReattachableLiveSource[]> {
-        const connection = await this.getOwnedConnection(
-            account,
-            projectUuid,
-            connectionUuid,
-        );
-        await this.assertLiveSourcesEnabled(account);
-        const apiSource =
-            ExternalConnectionService.getLiveSourceSettings(connection);
-        const deleted = await this.listDeletedSourcesToReattach(
-            connection,
-            apiSource.connector,
-        );
-        const sources = await Promise.all(
-            deleted.map(async (source): Promise<ReattachableLiveSource[]> => {
-                const exploreNames = getLiveExploreNames(
-                    apiSource.connector,
-                    source.explorePrefix,
-                );
-                const usedByChartCount =
-                    await this.savedChartModel.getChartCountForExplores(
-                        projectUuid,
-                        exploreNames,
-                    );
-                // Never named or charted: there is nothing to reattach to
-                if (source.sourceName === null && usedByChartCount === 0) {
-                    return [];
-                }
-                return [
-                    {
-                        externalConnectionUuid: source.externalConnectionUuid,
-                        name: source.name,
-                        explorePrefix: source.explorePrefix,
-                        exploreNames,
-                        apiSource: source.apiSource,
-                        deletedAt: source.deletedAt,
-                        usedByChartCount,
-                        isSameTarget:
-                            ExternalConnectionService.isSameLiveSourceTarget(
-                                source,
-                                connection,
-                                apiSource,
-                            ),
-                    },
-                ];
-            }),
-        );
-        return sortBy(sources.flat(), ({ isSameTarget }) => !isSameTarget);
-    }
-
-    /**
-     * Gives a new source a deleted source's explore prefix and field edits,
-     * so the deleted source's charts work again.
-     */
-    async reattachLiveSource(
-        account: RegisteredAccount,
-        projectUuid: string,
-        connectionUuid: string,
-        deletedConnectionUuid: string,
-    ): Promise<ExternalConnection> {
-        const connection = await this.getOwnedConnection(
-            account,
-            projectUuid,
-            connectionUuid,
-        );
-        await this.assertLiveSourcesEnabled(account);
-        const apiSource =
-            ExternalConnectionService.getLiveSourceSettings(connection);
-        const { connector } = apiSource;
-        const deleted = (
-            await this.listDeletedSourcesToReattach(connection, connector)
-        ).find(
-            (source) => source.externalConnectionUuid === deletedConnectionUuid,
-        );
-        if (!deleted) {
-            throw new NotFoundError(
-                'That deleted live data source cannot be reattached',
-            );
-        }
-        const currentPrefix = await this.resolveLiveSourceName(
+        const freeCandidates = await this.getFreeLiveSourceNames(
             connection,
             apiSource,
+            candidates,
         );
-        const chartCount = await this.savedChartModel.getChartCountForExplores(
-            projectUuid,
-            getLiveExploreNames(connector, currentPrefix),
-        );
-        if (chartCount > 0) {
-            throw new ParameterError(
-                `"${connection.name}" can't be reattached because saved charts already use it`,
+        const sourceName = await claim([...freeCandidates, legacyName]);
+        const tookOverTwin =
+            deletedTwin !== null && sourceName === deletedTwinName;
+        if (tookOverTwin && deletedTwin.fieldEdits) {
+            await this.externalConnectionModel.initLiveSourceFieldEdits(
+                externalConnectionUuid,
+                deletedTwin.fieldEdits,
             );
         }
-        const { explorePrefix } = deleted;
-        const [clash] = await this.projectModel.findExploreNamesTakenByOthers(
+        return { sourceName, deletedTwin: tookOverTwin ? deletedTwin : null };
+    }
+
+    /**
+     * The candidates whose explore names no other explore of the project has
+     * and that no source built before names were stored holds. Names stored
+     * by other sources are checked when the name is claimed. A clash on a
+     * built model's name moves on to the next candidate; a clash on a planned
+     * model's name fails instead, since a suffix taken for a model that
+     * doesn't exist yet would surprise the admin.
+     */
+    private async getFreeLiveSourceNames(
+        connection: ExternalConnection,
+        apiSource: ExternalConnectionApiSource,
+        candidates: string[],
+    ): Promise<string[]> {
+        const { projectUuid, externalConnectionUuid } = connection;
+        const activeSources = await this.externalConnectionModel.list(
             projectUuid,
-            connectionUuid,
-            getLiveExploreNames(connector, explorePrefix),
+            connection.organizationUuid,
+            { kind: 'live_source' },
         );
-        if (clash) {
-            throw new AlreadyExistsError(`Explore "${clash}" already exists`);
-        }
-        const { lastScan } =
-            await this.externalConnectionModel.getLiveSourceFieldState(
-                connectionUuid,
-            );
-        const isReattached =
-            await this.externalConnectionModel.reattachLiveSourceName(
+        const legacyNamesInUse = new Set(
+            activeSources.flatMap((source) =>
+                source.externalConnectionUuid !== externalConnectionUuid &&
+                source.apiSource &&
+                !source.liveSourceName
+                    ? [
+                          getLegacyLiveSourceName(
+                              source.apiSource.connector,
+                              source.externalConnectionUuid,
+                          ),
+                      ]
+                    : [],
+            ),
+        );
+        const takenExploreNames = new Set(
+            await this.projectModel.findExploreNamesTakenByOthers(
                 projectUuid,
-                connectionUuid,
-                explorePrefix,
-                // Deleted before fields could be curated: every field stays in use
-                deleted.fieldEdits ??
-                    (lastScan
-                        ? getInitialLiveSourceFieldEdits({
-                              scannedFields: lastScan.fields,
-                              isExistingSource: true,
-                          })
-                        : null),
-            );
-        if (!isReattached) {
-            throw new AlreadyExistsError(
-                `"${explorePrefix}" is already used by another source`,
+                externalConnectionUuid,
+                candidates.flatMap((candidate) => [
+                    ...getApiSourceExploreNames(apiSource.connector, candidate),
+                    ...getApiSourceReservedExploreNames(
+                        apiSource.connector,
+                        candidate,
+                    ),
+                ]),
+            ),
+        );
+        const isTaken = (exploreName: string) =>
+            takenExploreNames.has(exploreName);
+        const usable = candidates.filter(
+            (candidate) =>
+                !legacyNamesInUse.has(candidate) &&
+                !getApiSourceExploreNames(apiSource.connector, candidate).some(
+                    isTaken,
+                ),
+        );
+        const [first] = usable;
+        const reservedClashes =
+            first === undefined
+                ? []
+                : getApiSourceReservedExploreNames(
+                      apiSource.connector,
+                      first,
+                  ).filter(isTaken);
+        if (reservedClashes.length > 0) {
+            const names = reservedClashes.map((name) => `"${name}"`).join(', ');
+            throw new ParameterError(
+                `Can't build live data source "${connection.name}": ${names} ${reservedClashes.length > 1 ? 'are' : 'is'} kept free for a planned model of this integration, but another explore in the project already uses it. Rename that dbt model or give the source a different name.`,
             );
         }
-        await this.externalConnectionModel.restoreLiveSourceDetails(
-            connectionUuid,
-            deleted,
+        return usable.filter(
+            (candidate) =>
+                !getApiSourceReservedExploreNames(
+                    apiSource.connector,
+                    candidate,
+                ).some(isTaken),
         );
-        const reattached = {
-            ...connection,
-            liveSourceName: explorePrefix,
-        };
-        await this.syncApiSourceExploresAfterChange(
-            account,
-            reattached,
-            'useBaseLayer',
-        );
-        this.analytics.track({
-            event: 'live_source.reattached',
-            userId: account.user.id,
-            properties: {
-                organizationId: connection.organizationUuid,
-                projectId: projectUuid,
-                externalConnectionUuid: connectionUuid,
-                ...ExternalConnectionService.kindProperties(connection),
-                isSameTarget: ExternalConnectionService.isSameLiveSourceTarget(
-                    deleted,
-                    connection,
-                    apiSource,
-                ),
-            },
-        });
-        return reattached;
     }
 
     /** Explore sync after a source changes; a failure never undoes the change. */
@@ -2143,29 +1615,19 @@ export class ExternalConnectionService extends BaseService {
         }
     }
 
-    private getMeteredLiveSource(
+    private getMeteredApiConnector(
         account: RegisteredAccount,
         projectUuid: string,
         connection: ExternalConnection,
-    ): MeteredLiveSource {
-        const { usage, ...source } = this.createLiveSource(
+    ): MeteredApiConnector {
+        const { connector, usage } = this.createApiConnector(
             account,
             connection,
             { isPerQuery: true },
         );
         return {
-            ...source,
-            cache: {
-                // Every integration signs in with one credential for the
-                // whole source today. Per-viewer sign-in (SPK-3093) must
-                // scope to the viewer instead.
-                scope: { kind: 'source' },
-                ttlSeconds: getLiveSourceCacheTtlSeconds(
-                    source.settings.connector,
-                    connection.cacheTtlSeconds,
-                ),
-                purgedAt: connection.cachePurgedAt ?? null,
-            },
+            describe: () => connector.describe(),
+            execute: (args) => connector.execute(args),
             usage: () => ({ ...usage }),
             logCall: async (call) => {
                 try {
@@ -2187,39 +1649,12 @@ export class ExternalConnectionService extends BaseService {
                         column_count: call.columnCount,
                         truncated: call.truncated,
                         response_bytes: usage.responseBytes,
-                        cache_hit: call.cacheHit,
                     });
                 } catch (error) {
                     this.logger.error(
                         `Failed to log api query ${call.queryUuid} for connection ${connection.externalConnectionUuid}: ${getErrorMessage(error)}`,
                     );
                 }
-                // The query text stays out of analytics; it can hold filter values.
-                const errorCode = getLiveSourceQueryErrorCode(call.outcome);
-                this.analytics.trackAccount(account, {
-                    event: 'live_source.query_finished',
-                    properties: {
-                        organizationId: connection.organizationUuid,
-                        projectId: projectUuid,
-                        externalConnectionUuid:
-                            connection.externalConnectionUuid,
-                        integration: connection.apiSource?.connector ?? null,
-                        context: call.context,
-                        outcome: call.outcome,
-                        errorOrigin: errorCode
-                            ? getLiveSourceErrorOrigin(errorCode)
-                            : null,
-                        errorCode,
-                        cacheHit: call.cacheHit,
-                        apiCalls: usage.apiCalls,
-                        providerStatus: usage.providerStatus,
-                        durationMs: call.durationMs,
-                        rowCount: call.rowCount,
-                        columnCount: call.columnCount,
-                        truncated: call.truncated,
-                        responseBytes: usage.responseBytes,
-                    },
-                });
             },
         };
     }
@@ -2268,15 +1703,8 @@ export class ExternalConnectionService extends BaseService {
     ): Promise<ApiSourceSchemaScan> {
         let scan: ApiSourceSchemaScan;
         try {
-            scan = await scanPostHogSchema(async (args) =>
-                runLiveRequest(
-                    await this.getLiveSource(
-                        account,
-                        projectUuid,
-                        connectionUuid,
-                    ),
-                    args,
-                ),
+            scan = await scanPostHogSchema(() =>
+                this.getApiConnector(account, projectUuid, connectionUuid),
             );
         } catch (error) {
             scan = toFailedScan(error);
@@ -2349,15 +1777,17 @@ export class ExternalConnectionService extends BaseService {
     }
 
     /**
-     * The source's integration with calls over the guarded fetch. A
-     * per-query source refuses to make more calls than one query may.
+     * The integration's connector over the guarded fetch. Per-query
+     * connectors refuse to make more calls than one query may.
      */
-    private createLiveSource(
+    private createApiConnector(
         account: RegisteredAccount,
         storedConnection: ExternalConnection,
         { isPerQuery }: { isPerQuery: boolean },
-    ): Pick<MeteredLiveSource, 'integration' | 'settings' | 'calls'> & {
-        usage: LiveCallUsage;
+    ): {
+        connector: ApiConnector;
+        usage: ApiConnectorUsage;
+        scan: () => Promise<ApiSourceScan>;
     } {
         const { apiSource } = storedConnection;
         if (storedConnection.kind !== 'live_source' || !apiSource) {
@@ -2369,14 +1799,12 @@ export class ExternalConnectionService extends BaseService {
         // saved before a rule changed get the current rules.
         const connection = withApiSourceAccessRules(storedConnection);
         let callsThisQuery = 0;
-        const integration = getLiveIntegration(apiSource.connector);
-        const { label, limits } = integration;
-        const usage: LiveCallUsage = {
+        const usage: ApiConnectorUsage = {
             apiCalls: 0,
             responseBytes: 0,
             providerStatus: null,
         };
-        const sendOnce: LiveTransport = async (request) => {
+        const sendOnce: ApiConnectorTransport = async (request) => {
             const secret =
                 await this.externalConnectionModel.getDecryptedSecret(
                     connection.externalConnectionUuid,
@@ -2419,7 +1847,9 @@ export class ExternalConnectionService extends BaseService {
                 throw error;
             }
         };
-        const send: LiveTransport = async (request) => {
+        const send: ApiConnectorTransport = async (request) => {
+            // eslint-disable-next-line no-use-before-define -- connectors only send once created
+            const { label, limits } = connector.describe();
             callsThisQuery += 1;
             if (isPerQuery && callsThisQuery > limits.callsPerQuery) {
                 throw new ParameterError(
@@ -2430,12 +1860,10 @@ export class ExternalConnectionService extends BaseService {
                 sendOnce(request),
             );
         };
-        return {
-            integration,
-            settings: apiSource,
-            calls: createLiveCalls(integration, apiSource, send),
-            usage,
-        };
+        const { connector, scan = async () => ({}) } = getApiSourceIntegration(
+            apiSource.connector,
+        ).createConnector(apiSource, send);
+        return { connector, usage, scan };
     }
 
     private static isPostHogRegion(region: string): region is PostHogRegion {
@@ -2532,7 +1960,6 @@ export class ExternalConnectionService extends BaseService {
         request: {
             region: string;
             name: string;
-            explorePrefix?: string;
             connectionUuid: string | null;
         },
     ): Promise<{
@@ -2555,7 +1982,7 @@ export class ExternalConnectionService extends BaseService {
         }
         this.assertCanManage(account, projectUuid, organizationUuid);
         await this.assertLiveSourcesEnabled(account);
-        const { region, connectionUuid, explorePrefix } = request;
+        const { region, connectionUuid } = request;
         if (!ExternalConnectionService.isPostHogRegion(region)) {
             throw new ParameterError('Pick the US or EU PostHog region');
         }
@@ -2595,7 +2022,6 @@ export class ExternalConnectionService extends BaseService {
                 projectUuid,
                 region,
                 name,
-                explorePrefix,
                 connectionUuid,
                 clientId: oauthClientId,
                 redirectUri,
@@ -2668,9 +2094,6 @@ export class ExternalConnectionService extends BaseService {
 
         const config = withApiSourceAccessRules<CreateExternalConnection>({
             name: session.name,
-            ...(session.explorePrefix
-                ? { explorePrefix: session.explorePrefix }
-                : {}),
             type: 'oauth_authorization_code',
             origin,
             secret: serializeStoredOAuthTokens(grant.tokens),
@@ -2705,13 +2128,11 @@ export class ExternalConnectionService extends BaseService {
             organizationUuid,
             connectionUuid,
             config,
-            targetLabel,
         }: {
             projectUuid: string;
             organizationUuid: string;
             connectionUuid: string | null;
             config: CreateExternalConnection;
-            targetLabel?: string;
         },
     ): Promise<ExternalConnection> {
         validateExternalConnectionConfig(config, true);
@@ -2728,9 +2149,6 @@ export class ExternalConnectionService extends BaseService {
                 account.user.id,
                 config,
             );
-            await this.purgeAfterCredentialChange(
-                existing.externalConnectionUuid,
-            );
             this.analytics.track({
                 event: 'external_connection.updated',
                 userId: account.user.id,
@@ -2741,12 +2159,6 @@ export class ExternalConnectionService extends BaseService {
                     ...ExternalConnectionService.kindProperties(updated),
                 },
             });
-            if (targetLabel) {
-                await this.externalConnectionModel.saveLiveSourceTargetLabel(
-                    existing.externalConnectionUuid,
-                    targetLabel,
-                );
-            }
             await this.scheduleApiSourceSchemaScan(account, updated);
             await this.syncApiSourceExploresAfterChange(
                 account,
@@ -2756,18 +2168,11 @@ export class ExternalConnectionService extends BaseService {
             return updated;
         }
 
-        const explorePrefix = await this.resolveNewExplorePrefix(
+        const connection = await this.externalConnectionModel.create(
             projectUuid,
+            organizationUuid,
+            account.user.id,
             config,
-        );
-        const connection = await this.holdExplorePrefix(
-            await this.externalConnectionModel.create(
-                projectUuid,
-                organizationUuid,
-                account.user.id,
-                config,
-            ),
-            explorePrefix,
         );
         this.analytics.track({
             event: 'external_connection.created',
@@ -2780,12 +2185,6 @@ export class ExternalConnectionService extends BaseService {
                 authType: connection.type,
             },
         });
-        if (targetLabel) {
-            await this.externalConnectionModel.saveLiveSourceTargetLabel(
-                connection.externalConnectionUuid,
-                targetLabel,
-            );
-        }
         await this.scheduleApiSourceSchemaScan(account, connection);
         await this.syncApiSourceExploresAfterChange(
             account,
@@ -3044,7 +2443,6 @@ export class ExternalConnectionService extends BaseService {
         request: {
             connector: string;
             name: string;
-            explorePrefix?: string;
             connectionUuid: string | null;
         },
     ): Promise<{
@@ -3059,7 +2457,7 @@ export class ExternalConnectionService extends BaseService {
             );
         }
         await this.assertCanManageLiveSources(account, projectUuid);
-        const { connector, connectionUuid, explorePrefix } = request;
+        const { connector, connectionUuid } = request;
         if (!isGoogleConnector(connector)) {
             throw new ParameterError(
                 `${connector} is not a Google integration`,
@@ -3104,7 +2502,6 @@ export class ExternalConnectionService extends BaseService {
                 projectUuid,
                 connector,
                 name,
-                explorePrefix,
                 connectionUuid,
                 redirectUri,
                 codeVerifier,
@@ -3189,8 +2586,6 @@ export class ExternalConnectionService extends BaseService {
                     name: session.name,
                     tokens,
                     choice: current,
-                    targetLabel: choices.find(({ value }) => value === current)
-                        ?.label,
                     connectionUuid: existing.externalConnectionUuid,
                 }),
             };
@@ -3207,10 +2602,8 @@ export class ExternalConnectionService extends BaseService {
                     organizationUuid,
                     connector,
                     name: session.name,
-                    explorePrefix: session.explorePrefix,
                     tokens,
                     choice: choices[0].value,
-                    targetLabel: choices[0].label,
                     connectionUuid: null,
                 }),
             };
@@ -3220,7 +2613,6 @@ export class ExternalConnectionService extends BaseService {
                 projectUuid,
                 connector,
                 name: session.name,
-                explorePrefix: session.explorePrefix,
                 encryptedTokens: this.encryptionUtil
                     .encrypt(serializeStoredOAuthTokens(tokens))
                     .toString('base64'),
@@ -3282,11 +2674,8 @@ export class ExternalConnectionService extends BaseService {
             organizationUuid,
             connector: pending.connector,
             name: pending.name,
-            explorePrefix: pending.explorePrefix,
             tokens,
             choice,
-            targetLabel: pending.choices.find(({ value }) => value === choice)
-                ?.label,
             connectionUuid: null,
         });
     }
@@ -3298,10 +2687,8 @@ export class ExternalConnectionService extends BaseService {
             organizationUuid: string;
             connector: GoogleConnectorType;
             name: string;
-            explorePrefix?: string;
             tokens: StoredOAuthTokens;
             choice: string;
-            targetLabel: string | undefined;
             connectionUuid: string | null;
         },
     ): Promise<ExternalConnection> {
@@ -3314,9 +2701,6 @@ export class ExternalConnectionService extends BaseService {
         const google = GOOGLE_CONNECTORS[args.connector];
         const config = withApiSourceAccessRules<CreateExternalConnection>({
             name: args.name,
-            ...(args.explorePrefix
-                ? { explorePrefix: args.explorePrefix }
-                : {}),
             type: 'oauth_authorization_code',
             origin: google.origin,
             secret: serializeStoredOAuthTokens(args.tokens),
@@ -3902,22 +3286,15 @@ export class ExternalConnectionService extends BaseService {
             body?: unknown;
         },
         account: RegisteredAccount,
-    ): Promise<ExternalConnectionTestResponse> {
+    ): Promise<ExternalFetchResponse> {
         try {
-            const { response } = await this.executeExternalFetch(
+            const result = await this.executeExternalFetch(
                 connection,
                 secret,
                 req,
                 { account, appUuid: null },
             );
-            if (!connection.apiSource) return response;
-            return {
-                ...response,
-                liveCheck: getLiveSourceTestCheck(
-                    connection.apiSource,
-                    response,
-                ),
-            };
+            return result.response;
         } catch (error) {
             if (error instanceof SecureFetchError) {
                 throw new ParameterError(
@@ -4150,7 +3527,7 @@ export class ExternalConnectionService extends BaseService {
             body?: unknown;
             config?: UpdateExternalConnection;
         },
-    ): Promise<ExternalConnectionTestResponse> {
+    ): Promise<ExternalFetchResponse> {
         const storedConnection = await this.loadConnectionForProject(
             connectionUuid,
             projectUuid,
@@ -4160,15 +3537,12 @@ export class ExternalConnectionService extends BaseService {
             storedConnection.projectUuid,
             storedConnection.organizationUuid,
         );
-        // Live data sources test against the rules their edited settings get
-        const connection = withApiSourceAccessRules(
-            req.config
-                ? ExternalConnectionService.resolveConnectionUpdate(
-                      storedConnection,
-                      req.config,
-                  )
-                : storedConnection,
-        );
+        const connection = req.config
+            ? ExternalConnectionService.resolveConnectionUpdate(
+                  storedConnection,
+                  req.config,
+              )
+            : storedConnection;
 
         // Method allowlist — mirror the runtime proxy so a test rejects a
         // disallowed method instead of silently sending it.
@@ -4217,7 +3591,7 @@ export class ExternalConnectionService extends BaseService {
             query?: Record<string, string>;
             body?: unknown;
         },
-    ): Promise<ExternalConnectionTestResponse> {
+    ): Promise<ExternalFetchResponse> {
         // Derive the org from the project — never trust the caller — so an org
         // admin cannot test against another org's project.
         const organizationUuid =

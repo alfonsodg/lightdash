@@ -1,14 +1,13 @@
-// @vitest-environment jsdom
 import { FeatureFlags } from '@lightdash/common';
 
 let restoreFetch = () => {};
 
-beforeEach(async () => {
+beforeAll(async () => {
     const { installStoryFetch } = await import('./storyApi');
     restoreFetch = installStoryFetch();
 });
 
-afterEach(() => restoreFetch());
+afterAll(() => restoreFetch());
 
 describe('onboarding story API', () => {
     it('leaves window.fetch assignable and restores the previous fetch', async () => {

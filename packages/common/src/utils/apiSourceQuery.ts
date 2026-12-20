@@ -4,7 +4,7 @@ import {
     type ApiSourceFieldRule,
     type ApiSourcePushdown,
 } from '../types/apiSourceExplore';
-import { isFilterableItem, type FieldId, type ItemsMap } from '../types/field';
+import { type FieldId } from '../types/field';
 import {
     FilterOperator,
     flattenFilterGroup,
@@ -25,10 +25,8 @@ import {
     PROJECT_TIMEZONE_SETTING,
     USER_TIMEZONE_SETTING,
 } from '../types/timezone';
-import { getFilterOperatorOptions } from './filterLabels';
-import { getFilterTypeFromItem } from './filters';
-import { getItemId, getItemLabelWithoutTableName } from './item';
-import { LIVE_INTEGRATION_CATALOG } from './liveSourceIntegrations';
+import { getItemId } from './item';
+import { LIVE_SOURCE_INTEGRATION_PROFILES } from './liveSourceIntegrations';
 
 /** Why a metric query can't run on a live data source explore, with what to change. */
 export type ApiSourceQueryIssue = {
@@ -42,41 +40,6 @@ export type ApiSourceQueryContext = {
     isPivoted?: boolean;
     /** The date zoom granularity, e.g. `Week`; absent without date zoom. */
     dateZoomGranularity?: string;
-    /** The explore's fields, so refusals name them by label. */
-    itemsMap?: ItemsMap;
-};
-
-/** How refusals name fields and operators: as in the UI when the fields are known. */
-type IssueNames = {
-    field: (fieldId: FieldId) => string;
-    operator: (fieldId: FieldId, operator: FilterOperator) => string;
-    source: string;
-};
-
-const getIssueNames = (
-    apiSource: ApiSourceExplore,
-    itemsMap: ItemsMap = {},
-): IssueNames => {
-    const getItem = (fieldId: FieldId) =>
-        Object.hasOwn(itemsMap, fieldId) ? itemsMap[fieldId] : undefined;
-    return {
-        field: (fieldId) => {
-            const item = getItem(fieldId);
-            return item ? getItemLabelWithoutTableName(item) : `"${fieldId}"`;
-        },
-        operator: (fieldId, operator) => {
-            const item = getItem(fieldId);
-            const label =
-                item && isFilterableItem(item)
-                    ? getFilterOperatorOptions(
-                          getFilterTypeFromItem(item),
-                          item,
-                      ).find(({ value }) => value === operator)?.label
-                    : undefined;
-            return `"${label ?? operator}"`;
-        },
-        source: LIVE_INTEGRATION_CATALOG[apiSource.integration].messageLabel,
-    };
 };
 
 const getFieldRule = (
@@ -136,43 +99,10 @@ export const getApiSourceCapabilities = (
 ): ApiSourceCapabilities =>
     apiSource.capabilities ?? getLegacyCapabilities(apiSource);
 
-/**
- * The filter operators a live data source runs on a field: none for a field
- * it doesn't know, or a metric where it can't filter metrics. The Explore
- * and dashboard filters offer only these; the query check refuses the rest.
- */
-export const getApiSourceFilterOperators = (
-    apiSource: ApiSourceExplore,
-    fieldId: FieldId,
-    isMetric: boolean,
-): FilterOperator[] => {
-    const fieldRule = getFieldRule(apiSource, fieldId);
-    if (
-        !fieldRule ||
-        (isMetric && !getApiSourceCapabilities(apiSource).metricFilters)
-    ) {
-        return [];
-    }
-    return fieldRule.filterOperators;
-};
-
 /** Whether a live data source runs `feature`; only `native` runs today. */
 export const isApiSourcePushdownSupported = (
     pushdown: ApiSourcePushdown,
 ): boolean => pushdown === 'native';
-
-/**
- * Whether a dashboard date zoom can't re-grain the explore: a live data
- * source whose integration refuses date zoom. Dashboards keep such a tile's
- * saved grain instead of failing it.
- */
-export const isDateZoomRefusedOnExplore = (explore: {
-    apiSource?: ApiSourceExplore;
-}): boolean =>
-    !!explore.apiSource &&
-    !isApiSourcePushdownSupported(
-        getApiSourceCapabilities(explore.apiSource).pushdown.dateZoom,
-    );
 
 const getFilterFieldIds = (metricQuery: MetricQuery): FieldId[] =>
     [metricQuery.filters.dimensions, metricQuery.filters.metrics].flatMap(
@@ -354,7 +284,6 @@ const SUB_DAY_UNITS = [
 const getFilterIssues = (
     apiSource: ApiSourceExplore,
     capabilities: ApiSourceCapabilities,
-    names: IssueNames,
     group: FilterGroup | undefined,
     kind: 'dimensions' | 'metrics',
 ): ApiSourceQueryIssue[] => {
@@ -389,16 +318,15 @@ const getFilterIssues = (
         .filter((rule) => !rule.disabled)
         .flatMap((rule): ApiSourceQueryIssue[] => {
             const { fieldId } = rule.target;
-            if (!getFieldRule(apiSource, fieldId)) {
+            const fieldRule = getFieldRule(apiSource, fieldId);
+            if (!fieldRule) {
                 return [];
             }
             const isMetricFilterRefused =
                 kind === 'metrics' && !capabilities.metricFilters;
-            const operators = getApiSourceFilterOperators(
-                apiSource,
-                fieldId,
-                kind === 'metrics',
-            );
+            const operators = isMetricFilterRefused
+                ? []
+                : fieldRule.filterOperators;
             const getOperatorRefusalCode = (): LiveSourceRefusalCode => {
                 if (isMetricFilterRefused) {
                     return 'live_source.refused.metric_filter';
@@ -414,12 +342,8 @@ const getFilterIssues = (
                         fieldId,
                         message:
                             operators.length === 0
-                                ? `${names.field(fieldId)} can't be filtered on ${names.source}.`
-                                : `${names.field(fieldId)} can't use ${names.operator(fieldId, rule.operator)} on ${names.source}. Use one of: ${operators
-                                      .map((operator) =>
-                                          names.operator(fieldId, operator),
-                                      )
-                                      .join(', ')}.`,
+                                ? `"${fieldId}" can't be filtered on this live data source.`
+                                : `"${fieldId}" can't be filtered with "${rule.operator}". Use one of: ${operators.join(', ')}.`,
                     },
                 ];
             }
@@ -437,7 +361,7 @@ const getFilterIssues = (
                     {
                         code: 'live_source.refused.multiple_values',
                         fieldId,
-                        message: `${names.source} matches one value per filter; filter ${names.field(fieldId)} by one value at a time.`,
+                        message: `${LIVE_SOURCE_INTEGRATION_PROFILES[apiSource.integration].label} matches one value per filter; filter "${fieldId}" by one value at a time.`,
                     },
                 ];
             }
@@ -519,21 +443,14 @@ const getDateRangeIssues = (
 
 const getIncompatibilityIssues = (
     apiSource: ApiSourceExplore,
-    names: IssueNames,
     metricQuery: MetricQuery,
 ): ApiSourceQueryIssue[] => {
-    const selected = new Set([
+    const used = new Set([
         ...metricQuery.dimensions,
         ...metricQuery.metrics,
-    ]);
-    const selectedOrFiltered = new Set([
-        ...selected,
         ...getFilterFieldIds(metricQuery),
     ]);
     return apiSource.incompatible.flatMap((incompatibility) => {
-        const used = incompatibility.selectedOnly
-            ? selected
-            : selectedOrFiltered;
         const field = incompatibility.fields.find((id) => used.has(id));
         const other = incompatibility.with.find((id) => used.has(id));
         if (!field || !other) {
@@ -543,7 +460,7 @@ const getIncompatibilityIssues = (
             {
                 code: 'live_source.refused.field_combination',
                 fieldId: field,
-                message: `${names.field(field)} can't be combined with ${names.field(other)}: ${incompatibility.reason}`,
+                message: `"${field}" can't be combined with "${other}": ${incompatibility.reason}`,
             },
         ];
     });
@@ -581,19 +498,14 @@ export const getApiSourceQueryIssues = (
     context: ApiSourceQueryContext = {},
 ): ApiSourceQueryIssue[] => {
     const capabilities = getApiSourceCapabilities(apiSource);
-    const names = getIssueNames(apiSource, context.itemsMap);
     const { dimensions, metrics } = metricQuery.filters;
-    const filterIssues = (
-        group: FilterGroup | undefined,
-        kind: 'dimensions' | 'metrics',
-    ) => getFilterIssues(apiSource, capabilities, names, group, kind);
     return [
         ...getUnsupportedFeatureIssues(capabilities, metricQuery, context),
         ...getUnknownFieldIssues(apiSource, capabilities, metricQuery),
-        ...filterIssues(dimensions, 'dimensions'),
-        ...filterIssues(metrics, 'metrics'),
+        ...getFilterIssues(apiSource, capabilities, dimensions, 'dimensions'),
+        ...getFilterIssues(apiSource, capabilities, metrics, 'metrics'),
         ...getDateRangeIssues(apiSource, capabilities, dimensions),
-        ...getIncompatibilityIssues(apiSource, names, metricQuery),
+        ...getIncompatibilityIssues(apiSource, metricQuery),
         ...getSizeIssues(apiSource, metricQuery),
     ];
 };

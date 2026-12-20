@@ -10,39 +10,18 @@ import {
     Center,
     Group,
     Loader,
+    Stack,
     Text,
     Tooltip,
 } from '@mantine/core';
-import {
-    IconArrowBackUp,
-    IconMessagePlus,
-    IconLayoutSidebarRightCollapse,
-    IconPlus,
-} from '@tabler/icons-react';
-import { uniqBy } from 'es-toolkit/compat';
-import {
-    memo,
-    useEffect,
-    useEffectEvent,
-    useRef,
-    useState,
-    type FC,
-} from 'react';
+import { IconLayoutSidebarRightCollapse, IconPlus } from '@tabler/icons-react';
+import { useEffect, useEffectEvent, useRef, type FC } from 'react';
 import { Provider } from 'react-redux';
 import MantineIcon from '../../../../../components/common/MantineIcon';
-import { SidebarPosition } from '../../../../../components/common/Page/types';
-import {
-    withStudioChatCode,
-    isStudioChatRefDrag,
-    readStudioChatRefDrop,
-    type StudioChatRef,
-} from '../../../../../features/semanticStudio/studioChatRefs';
-import { STUDIO_STARTERS } from '../../../../../features/semanticStudio/studioStarters';
-import { useKeepsSemanticLayerDraft } from '../../../../../features/semanticStudio/useSemanticLayerModel';
-import useSidebarResize from '../../../../../hooks/useSidebarResize';
 import { useAiAgentSqlModeAvailable } from '../../hooks/useAiAgentSqlModeAvailable';
 import { usePendingThreadRefetch } from '../../hooks/usePendingThreadRefetch';
 import {
+    useAiAgentThread,
     useCreateAgentThreadMessageMutation,
     useCreateAgentThreadMutation,
 } from '../../hooks/useProjectAiAgents';
@@ -50,27 +29,14 @@ import { store } from '../../store';
 import { AiAgentThreadStreamAbortControllerContextProvider } from '../../streaming/AiAgentThreadStreamAbortControllerContextProvider';
 import { AgentChatDisplay } from '../ChatElements/AgentChatDisplay';
 import { AgentChatInput } from '../ChatElements/AgentChatInput';
-import {
-    QuietCardsContext,
-    StudioAskContext,
-} from '../ChatElements/ToolCalls/quietCards';
 import classes from './SemanticStudioAgent.module.css';
-import { StudioChatEmptyState } from './StudioChatEmptyState';
-import { StudioChatRefChips } from './StudioChatRefChips';
 import {
     useChatOpen,
     useStudioAgent,
-    useStudioThread,
     type StoredThread,
 } from './useSemanticStudioChat';
 
 type OpenModel = { modelName: string | null; fieldName: string | null };
-
-type Attached = {
-    attached: StudioChatRef[];
-    onDetach: (ref: StudioChatRef) => void;
-    onAttachedSent: () => void;
-};
 
 type AskedPrompt = { prompt: string | null; onPromptTaken: () => void };
 
@@ -82,60 +48,23 @@ type Submitted = {
 
 const withOpenModel = (
     { modelName, fieldName }: OpenModel,
-    attached: StudioChatRef[],
     { message, context, optimisticContext }: Submitted,
 ) => {
-    const refs = [
-        ...(modelName ? [{ modelName, fieldName }] : []),
-        ...attached
-            .filter(({ code }) => code === null)
-            .map((ref) => ({
-                modelName: ref.modelName,
-                fieldName: ref.fieldName,
-            })),
-    ];
-    const items = uniqBy(
-        refs,
-        (ref) => `${ref.modelName}:${ref.fieldName ?? ''}`,
-    ).map((ref) => ({ type: 'semantic_model' as const, ...ref }));
-    const code = attached.flatMap((ref) => (ref.code ? [ref.code] : []));
+    const item = modelName
+        ? [{ type: 'semantic_model' as const, modelName, fieldName }]
+        : [];
     return {
-        prompt: withStudioChatCode(message, code),
-        context: [...items, ...(context ?? [])],
-        optimisticContext: [...items, ...(optimisticContext ?? [])],
+        prompt: message,
+        context: [...item, ...(context ?? [])],
+        optimisticContext: [...item, ...(optimisticContext ?? [])],
     };
 };
-
-/** Whether a model or field is being dragged anywhere on the page. */
-const useStudioChatRefDragging = () => {
-    const [isDragging, setIsDragging] = useState(false);
-    useEffect(() => {
-        const onStart = (event: DragEvent) => {
-            if (event.dataTransfer && isStudioChatRefDrag(event.dataTransfer))
-                setIsDragging(true);
-        };
-        const onEnd = () => setIsDragging(false);
-        window.addEventListener('dragstart', onStart);
-        window.addEventListener('dragend', onEnd);
-        window.addEventListener('drop', onEnd);
-        return () => {
-            window.removeEventListener('dragstart', onStart);
-            window.removeEventListener('dragend', onEnd);
-            window.removeEventListener('drop', onEnd);
-        };
-    }, []);
-    return isDragging;
-};
-
-const PANEL_WIDTH = 360;
-const PANEL_MIN_WIDTH = 300;
 
 const useStartThread = (
     projectUuid: string,
     agent: AiAgentSummary,
     onCreated: (thread: StoredThread) => void,
     openModel: OpenModel,
-    { attached, onAttachedSent }: Attached,
 ) => {
     const sqlMode = useAiAgentSqlModeAvailable(projectUuid);
     const { mutateAsync: createThread, isLoading } =
@@ -149,15 +78,13 @@ const useStartThread = (
         });
     return {
         isLoading,
-        start: (submitted: Submitted) => {
+        start: (submitted: Submitted) =>
             void createThread({
                 agentUuid: agent.uuid,
                 createdFrom: 'semantic_studio',
                 enableSqlMode: sqlMode,
-                ...withOpenModel(openModel, attached, submitted),
-            });
-            onAttachedSent();
-        },
+                ...withOpenModel(openModel, submitted),
+            }),
     };
 };
 
@@ -183,10 +110,25 @@ const useAskedPrompt = (
     }, [prompt]);
 };
 
+// Worded for any warehouse: a starter must not assume what the data is about.
+const STARTERS = [
+    {
+        label: "See what's in my warehouse",
+        prompt: 'Look through my warehouse and tell me what is worth modelling first.',
+    },
+    {
+        label: 'Model a table',
+        prompt: 'Pick the table most worth modelling first and model it.',
+    },
+    {
+        label: 'Suggest my first metrics',
+        prompt: 'Look at my data and suggest the first few metrics to define.',
+    },
+];
+
 const NewThread: FC<
     OpenModel &
-        AskedPrompt &
-        Attached & {
+        AskedPrompt & {
             projectUuid: string;
             agent: AiAgentSummary;
             onCreated: (thread: StoredThread) => void;
@@ -201,25 +143,22 @@ const NewThread: FC<
     prompt,
     onPromptTaken,
     showStarters,
-    attached,
-    onDetach,
-    onAttachedSent,
 }) => {
-    const { start, isLoading } = useStartThread(
-        projectUuid,
-        agent,
-        onCreated,
-        { modelName, fieldName },
-        { attached, onDetach, onAttachedSent },
-    );
+    const { start, isLoading } = useStartThread(projectUuid, agent, onCreated, {
+        modelName,
+        fieldName,
+    });
     useAskedPrompt({ prompt, onPromptTaken }, (message) => start({ message }));
-    const keepsDraft = useKeepsSemanticLayerDraft(projectUuid);
     return (
         <>
-            <StudioChatEmptyState keepsDraft={keepsDraft}>
+            <Stack flex={1} justify="center" align="center" px="md">
+                <Text fz="xs" c="dimmed" ta="center">
+                    Ask for a model, a metric or a join. Changes collect in your
+                    draft, and nothing goes live until you apply it.
+                </Text>
                 {showStarters ? (
                     <Group gap="xs" justify="center">
-                        {STUDIO_STARTERS.map(({ label, prompt: starter }) => (
+                        {STARTERS.map(({ label, prompt: starter }) => (
                             <Button
                                 key={label}
                                 size="xs"
@@ -232,10 +171,8 @@ const NewThread: FC<
                         ))}
                     </Group>
                 ) : null}
-            </StudioChatEmptyState>
-            <StudioChatRefChips refs={attached} onRemove={onDetach} />
+            </Stack>
             <AgentChatInput
-                allowAttachments={false}
                 accessCalloutVariant="inline"
                 loading={isLoading}
                 onSubmit={start}
@@ -250,8 +187,7 @@ const NewThread: FC<
 
 const ExistingThread: FC<
     OpenModel &
-        AskedPrompt &
-        Attached & {
+        AskedPrompt & {
             projectUuid: string;
             agent: AiAgentSummary;
             threadUuid: string;
@@ -264,16 +200,13 @@ const ExistingThread: FC<
     fieldName,
     prompt,
     onPromptTaken,
-    attached,
-    onDetach,
-    onAttachedSent,
 }) => {
     const sqlMode = useAiAgentSqlModeAvailable(projectUuid);
     const {
         data: thread,
         isLoading,
         refetch,
-    } = useStudioThread(projectUuid, agent.uuid, threadUuid);
+    } = useAiAgentThread(projectUuid, agent.uuid, threadUuid);
     const { isStreaming, isThreadPending } = usePendingThreadRefetch(
         thread,
         threadUuid,
@@ -285,14 +218,14 @@ const ExistingThread: FC<
             agent.uuid,
             threadUuid,
         );
-    const send = (submitted: Submitted) => {
-        void sendMessage({
-            enableSqlMode: sqlMode,
-            ...withOpenModel({ modelName, fieldName }, attached, submitted),
-        });
-        onAttachedSent();
-    };
-    useAskedPrompt({ prompt, onPromptTaken }, (message) => send({ message }));
+    useAskedPrompt(
+        { prompt, onPromptTaken },
+        (message) =>
+            void sendMessage({
+                enableSqlMode: sqlMode,
+                ...withOpenModel({ modelName, fieldName }, { message }),
+            }),
+    );
     if (isLoading || !thread) {
         return (
             <Center flex={1}>
@@ -300,57 +233,37 @@ const ExistingThread: FC<
             </Center>
         );
     }
-    const isBusy = isSending || isStreaming || isThreadPending;
     return (
-        <StudioAskContext.Provider
-            value={isBusy ? null : (message) => send({ message })}
+        <AgentChatDisplay
+            thread={thread}
+            agentName={agent.name}
+            enableAutoScroll
+            projectUuid={projectUuid}
+            agentUuid={agent.uuid}
+            renderArtifactsInline
         >
-            <AgentChatDisplay
-                thread={thread}
-                agentName={agent.name}
-                enableAutoScroll
+            <AgentChatInput
+                accessCalloutVariant="inline"
+                loading={isSending || isStreaming || isThreadPending}
+                onSubmit={(submitted) =>
+                    void sendMessage({
+                        enableSqlMode: sqlMode,
+                        ...withOpenModel({ modelName, fieldName }, submitted),
+                    })
+                }
+                placeholder="What should I build or change?"
+                messageCount={thread.messages.length}
                 projectUuid={projectUuid}
                 agentUuid={agent.uuid}
-                renderArtifactsInline
-                onChoiceSelect={
-                    isBusy ? undefined : (message) => send({ message })
-                }
-            >
-                {thread.messages.length === 0 && !isBusy ? (
-                    <Text fz="xs" c="dimmed" ta="center" px="md" pb="xs">
-                        You edited this draft by hand. Ask for more here, or
-                        publish it when it is ready.
-                    </Text>
-                ) : null}
-                <StudioChatRefChips refs={attached} onRemove={onDetach} />
-                <AgentChatInput
-                    allowAttachments={false}
-                    accessCalloutVariant="inline"
-                    loading={isBusy}
-                    onSubmit={send}
-                    placeholder="What should I build or change?"
-                    messageCount={thread.messages.length}
-                    projectUuid={projectUuid}
-                    agentUuid={agent.uuid}
-                    threadUuid={threadUuid}
-                    fullWidth
-                />
-            </AgentChatDisplay>
-        </StudioAskContext.Provider>
+                threadUuid={threadUuid}
+                fullWidth
+            />
+        </AgentChatDisplay>
     );
 };
 
 type AgentProps = OpenModel &
-    AskedPrompt &
-    Attached & {
-        projectUuid: string;
-        showStarters: boolean;
-        onAttach: (ref: StudioChatRef) => void;
-    };
-
-// The panel renders on every move of its resize handle; the thread only when what it is given changes.
-const ExistingThreadMemo = memo(ExistingThread);
-const NewThreadMemo = memo(NewThread);
+    AskedPrompt & { projectUuid: string; showStarters: boolean };
 
 const SemanticStudioAgentPanel: FC<AgentProps> = ({
     projectUuid,
@@ -359,155 +272,60 @@ const SemanticStudioAgentPanel: FC<AgentProps> = ({
     prompt,
     onPromptTaken,
     showStarters,
-    attached,
-    onAttach,
-    onDetach,
-    onAttachedSent,
 }) => {
-    const [isDropping, setIsDropping] = useState(false);
-    const isDragging = useStudioChatRefDragging();
-    const {
-        isEnabled,
-        agent,
-        thread,
-        isLoadingAgents,
-        setStored,
-        startNewThread,
-        previousThread,
-        returnToPreviousThread,
-    } = useStudioAgent(projectUuid);
-    const [isOpen, setIsOpen] = useChatOpen(projectUuid);
+    const { isEnabled, agent, thread, setStored } = useStudioAgent(projectUuid);
+    const [isOpen, setIsOpen] = useChatOpen();
 
-    const { sidebarRef, sidebarWidth, isResizing, startResizing } =
-        useSidebarResize({
-            defaultWidth: PANEL_WIDTH,
-            minWidth: PANEL_MIN_WIDTH,
-            position: SidebarPosition.RIGHT,
-        });
-
-    if (!isEnabled) return null;
-    if (!agent) {
-        return isLoadingAgents ? (
-            <Box className={classes.panel} p="md">
-                <Loader size="sm" />
-            </Box>
-        ) : null;
-    }
+    if (!isEnabled || !agent) return null;
     if (!isOpen) return null;
     return (
-        <QuietCardsContext.Provider value>
-            <Box
-                ref={sidebarRef}
-                className={classes.panel}
-                w={sidebarWidth}
-                data-quiet-cards
-                data-dragging={isDragging || undefined}
-                data-dropping={isDropping || undefined}
-                // Capture, so the editor inside never pastes the dragged name as text.
-                onDragOverCapture={(event) => {
-                    if (!isStudioChatRefDrag(event.dataTransfer)) return;
-                    event.preventDefault();
-                    event.stopPropagation();
-                    event.dataTransfer.dropEffect = 'copy';
-                    setIsDropping(true);
-                }}
-                onDragLeave={(event) => {
-                    if (
-                        !event.currentTarget.contains(
-                            event.relatedTarget as Node | null,
-                        )
-                    )
-                        setIsDropping(false);
-                }}
-                onDropCapture={(event) => {
-                    if (!isStudioChatRefDrag(event.dataTransfer)) return;
-                    event.preventDefault();
-                    event.stopPropagation();
-                    setIsDropping(false);
-                    const ref = readStudioChatRefDrop(event.dataTransfer);
-                    if (ref) onAttach(ref);
-                }}
-            >
-                {isDragging || isDropping ? (
-                    <div className={classes.dropHint}>
-                        <MantineIcon icon={IconMessagePlus} size={20} />
-                        Drop here to ask about it
-                    </div>
-                ) : null}
-                <Box
-                    className={classes.resizeHandle}
-                    data-resizing={isResizing}
-                    onMouseDown={(event) => {
-                        // Without this the drag selects text across the page.
-                        event.preventDefault();
-                        startResizing();
-                    }}
-                />
-                <Group className={classes.actions} gap={4} wrap="nowrap">
-                    {previousThread ? (
-                        <Tooltip label="Previous conversation">
-                            <ActionIcon
-                                aria-label="Previous conversation"
-                                onClick={returnToPreviousThread}
-                            >
-                                <MantineIcon icon={IconArrowBackUp} />
-                            </ActionIcon>
-                        </Tooltip>
-                    ) : null}
-                    {thread ? (
-                        <Tooltip label="New conversation">
-                            <ActionIcon
-                                aria-label="New conversation"
-                                onClick={startNewThread}
-                            >
-                                <MantineIcon icon={IconPlus} />
-                            </ActionIcon>
-                        </Tooltip>
-                    ) : null}
-                    <Tooltip label="Hide chat">
+        <Box className={classes.panel}>
+            <Group className={classes.actions} gap={4} wrap="nowrap">
+                {thread ? (
+                    <Tooltip label="New conversation">
                         <ActionIcon
-                            aria-label="Hide chat"
-                            onClick={() => setIsOpen(false)}
+                            aria-label="New conversation"
+                            onClick={() => setStored(null)}
                         >
-                            <MantineIcon
-                                icon={IconLayoutSidebarRightCollapse}
-                            />
+                            <MantineIcon icon={IconPlus} />
                         </ActionIcon>
                     </Tooltip>
-                </Group>
-                <Box className={classes.body}>
-                    {thread ? (
-                        <ExistingThreadMemo
-                            key={thread.threadUuid}
-                            projectUuid={projectUuid}
-                            agent={thread.agent}
-                            threadUuid={thread.threadUuid}
-                            modelName={modelName}
-                            fieldName={fieldName}
-                            prompt={prompt}
-                            onPromptTaken={onPromptTaken}
-                            attached={attached}
-                            onDetach={onDetach}
-                            onAttachedSent={onAttachedSent}
-                        />
-                    ) : (
-                        <NewThreadMemo
-                            projectUuid={projectUuid}
-                            agent={agent}
-                            onCreated={setStored}
-                            showStarters={showStarters}
-                            modelName={modelName}
-                            fieldName={fieldName}
-                            prompt={prompt}
-                            onPromptTaken={onPromptTaken}
-                            attached={attached}
-                            onDetach={onDetach}
-                            onAttachedSent={onAttachedSent}
-                        />
-                    )}
-                </Box>
+                ) : null}
+                <Tooltip label="Hide chat">
+                    <ActionIcon
+                        aria-label="Hide chat"
+                        onClick={() => setIsOpen(false)}
+                    >
+                        <MantineIcon icon={IconLayoutSidebarRightCollapse} />
+                    </ActionIcon>
+                </Tooltip>
+            </Group>
+            <Box className={classes.body}>
+                {thread ? (
+                    <ExistingThread
+                        key={thread.threadUuid}
+                        projectUuid={projectUuid}
+                        agent={thread.agent}
+                        threadUuid={thread.threadUuid}
+                        modelName={modelName}
+                        fieldName={fieldName}
+                        prompt={prompt}
+                        onPromptTaken={onPromptTaken}
+                    />
+                ) : (
+                    <NewThread
+                        projectUuid={projectUuid}
+                        agent={agent}
+                        onCreated={setStored}
+                        showStarters={showStarters}
+                        modelName={modelName}
+                        fieldName={fieldName}
+                        prompt={prompt}
+                        onPromptTaken={onPromptTaken}
+                    />
+                )}
             </Box>
-        </QuietCardsContext.Provider>
+        </Box>
     );
 };
 

@@ -13,7 +13,7 @@ import MantineProvider from '../src/providers/MantineProvider';
 
 // Theme toggle button component
 const ThemeToggle = () => {
-    const { colorScheme, setColorSchemePreference } = useAppColorScheme();
+    const { colorScheme, toggleColorScheme } = useAppColorScheme();
 
     return (
         <Group
@@ -27,11 +27,7 @@ const ThemeToggle = () => {
             }}
         >
             <ActionIcon
-                onClick={() =>
-                    setColorSchemePreference(
-                        colorScheme === 'dark' ? 'light' : 'dark',
-                    )
-                }
+                onClick={() => toggleColorScheme()}
                 variant="default"
                 size="lg"
                 aria-label="Toggle color scheme"

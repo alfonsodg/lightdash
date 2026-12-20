@@ -1,8 +1,6 @@
 import type { Dimension } from '@lightdash/common';
 
 export const analyticsTableDescriptions: Record<string, string> = {
-    embed_view_events:
-        'Observed successful embedded dashboard loads by external viewer and explicitly configured customer tenant. Only new capture is included. Does not measure browser renders or billable usage.',
     embed_reach:
         'Observed successful embedded dashboard fetches, with explicit external-viewer attribution. Excludes previews and duplicate deliveries. Refetches count; child queries do not. Does not measure browser rendering, tenant attribution, embedding configuration or billable loads. Capture starts after deployment.',
     historical_activity:
@@ -39,8 +37,6 @@ export const analyticsTableDescriptions: Record<string, string> = {
         'Observed HTML response, SDK startup and browser runtime outcomes for data apps. Navigation metrics deduplicate repeated signals; signals without navigation IDs remain in Total signals. Missing outcomes are unknown, including older bundles and uncaptured history. SDK startup does not prove completed rendering or human attention.',
     people_adoption:
         'Current organization members, including people with no observed activity. Compare eligible membership with confirmed human activity over the last 1, 7 or 30 closed UTC days. Uses current membership, not historical eligibility; incomplete capture does not prove inactivity.',
-    people_membership:
-        'Count current organization members by group and role from the latest membership snapshot without reading usage history. Filter Is active to exclude deactivated accounts.',
     lightdash_users:
         'User names from the latest available organization snapshot, joined to recorded user identifiers. Names are current snapshot values, not a history of names or membership.',
     lightdash_charts:
@@ -187,7 +183,7 @@ const sharedDimensions: Record<string, string> = {
     query_reuse_hit:
         'Whether the tool reused an earlier query, when applicable.',
     tool_status:
-        'Recorded outcome of the tool invocation: success, error, or rejected/timeout when its SQL approval was declined or unanswered. Missing historical outcomes are unknown.',
+        'Recorded success or error outcome of the tool invocation. Missing historical outcomes are unknown.',
     version: 'Data app version associated with the recorded activity.',
     format: 'Requested result-export format, such as csv. Empty for activity without an export format.',
     job_id: 'Identifier of the download job associated with the export event, when captured.',

@@ -24,7 +24,6 @@ import {
     type SessionUser,
 } from '@lightdash/common';
 import * as Sentry from '@sentry/node';
-import { createHash } from 'node:crypto';
 import { defaultSessionUser } from '../../../auth/account/account.mock';
 import * as BitbucketClient from '../../../clients/bitbucket/Bitbucket';
 import {
@@ -204,7 +203,6 @@ const buildService = (overrides: Record<string, AnyType> = {}) => {
             findByProjectUuidAndPrUrl: vi.fn().mockResolvedValue(null),
         } as AnyType,
         aiWritebackRunModel: {
-            findLatestPrUrlByThread: vi.fn().mockResolvedValue(null),
             create: vi.fn(),
             findByUuid: vi.fn(),
             findLatestByProjectUuidAndPrUrl: vi.fn().mockResolvedValue(null),
@@ -415,49 +413,6 @@ describe('AiWritebackService.applyAgentChanges', () => {
             aiThreadUuid: undefined,
         });
         expect(result).toMatchObject({ prCreated: true, pauseOnExit: false });
-    });
-});
-
-describe('AiWritebackService.findThreadPullRequestToContinue', () => {
-    const setUp = (latest: string | null, adopt: AnyType) => {
-        const findLatestPrUrlByThread = vi.fn().mockResolvedValue(latest);
-        const service = buildService({
-            aiWritebackRunModel: { findLatestPrUrlByThread },
-        });
-        const find = (continues: boolean) =>
-            service['findThreadPullRequestToContinue']({
-                continues,
-                startNewPullRequest: false,
-                aiThreadUuid: 'thread-1',
-                adopt,
-            });
-        return { find, findLatestPrUrlByThread };
-    };
-
-    it("continues the thread's open pull request in Studio", async () => {
-        const adopt = vi.fn(async (url: string) => adoptedPullRequest(url));
-        const { find } = setUp(PR_9, adopt);
-        await expect(find(true)).resolves.toMatchObject({ prUrl: PR_9 });
-        expect(adopt).toHaveBeenCalledWith(PR_9);
-    });
-
-    it('never looks outside Studio', async () => {
-        const { find, findLatestPrUrlByThread } = setUp(PR_9, vi.fn());
-        await expect(find(false)).resolves.toBeNull();
-        expect(findLatestPrUrlByThread).not.toHaveBeenCalled();
-    });
-
-    it('opens a new one when the pull request cannot be continued, and fails on anything else', async () => {
-        const merged = setUp(
-            PR_9,
-            vi.fn().mockRejectedValue(new ParameterError('merged')),
-        );
-        await expect(merged.find(true)).resolves.toBeNull();
-        const down = setUp(
-            PR_9,
-            vi.fn().mockRejectedValue(new Error('GitHub is down')),
-        );
-        await expect(down.find(true)).rejects.toThrow('GitHub is down');
     });
 });
 
@@ -1577,7 +1532,6 @@ describe('AiWritebackService dbt source targeting', () => {
                 findByAiThreadUuid: vi.fn().mockResolvedValue(null),
             } as AnyType,
             aiWritebackRunModel: {
-                findLatestPrUrlByThread: vi.fn().mockResolvedValue(null),
                 create: vi.fn(),
                 findByUuid: vi.fn(),
                 updateStageIfInProgress,
@@ -1785,10 +1739,6 @@ describe('AiWritebackService.run (mocked end-to-end)', () => {
 
     beforeEach(() => {
         vi.clearAllMocks();
-        vi.spyOn(
-            GithubProvider.prototype,
-            'syncSandboxWithPullRequest',
-        ).mockResolvedValue([]);
         fakeSandboxProvider.destroy.mockResolvedValue(undefined);
         // Wrap the fake provider in a real SandboxManager, threading the
         // service's own fake registry model through.
@@ -1870,9 +1820,6 @@ describe('AiWritebackService.run (mocked end-to-end)', () => {
                     featureFlagModel,
                     agentPermissionService,
                     aiWritebackRunModel: {
-                        findLatestPrUrlByThread: vi
-                            .fn()
-                            .mockResolvedValue(null),
                         findByUuid: vi
                             .fn()
                             .mockResolvedValue({ status: 'pending' }),
@@ -1986,9 +1933,6 @@ describe('AiWritebackService.run (mocked end-to-end)', () => {
                     userModel,
                     agentPermissionService,
                     aiWritebackRunModel: {
-                        findLatestPrUrlByThread: vi
-                            .fn()
-                            .mockResolvedValue(null),
                         findByUuid: vi
                             .fn()
                             .mockResolvedValue({ status: 'pending' }),
@@ -2051,9 +1995,6 @@ describe('AiWritebackService.run (mocked end-to-end)', () => {
                     userModel,
                     agentPermissionService,
                     aiWritebackRunModel: {
-                        findLatestPrUrlByThread: vi
-                            .fn()
-                            .mockResolvedValue(null),
                         findByUuid: vi
                             .fn()
                             .mockResolvedValue({ status: 'pending' }),
@@ -2117,7 +2058,6 @@ describe('AiWritebackService.run (mocked end-to-end)', () => {
                 },
                 agentPermissionService: { loadRequest },
                 aiWritebackRunModel: {
-                    findLatestPrUrlByThread: vi.fn().mockResolvedValue(null),
                     findByUuid: vi
                         .fn()
                         .mockResolvedValue({ status: 'pending' }),
@@ -2174,9 +2114,6 @@ describe('AiWritebackService.run (mocked end-to-end)', () => {
                         assertOperationWithRequest: vi.fn(),
                     },
                     aiWritebackRunModel: {
-                        findLatestPrUrlByThread: vi
-                            .fn()
-                            .mockResolvedValue(null),
                         findByUuid: vi
                             .fn()
                             .mockResolvedValue({ status: 'pending' }),
@@ -2252,7 +2189,6 @@ describe('AiWritebackService.run (mocked end-to-end)', () => {
                     create: vi.fn(),
                 },
                 aiWritebackRunModel: {
-                    findLatestPrUrlByThread: vi.fn().mockResolvedValue(null),
                     findByUuid: vi.fn(async () => runRow),
                     updateStageIfInProgress: vi.fn().mockResolvedValue(true),
                     claimForFinalize: vi.fn().mockResolvedValue(true),
@@ -2661,9 +2597,6 @@ describe('AiWritebackService.run (mocked end-to-end)', () => {
                         assertOperation,
                     },
                     aiWritebackRunModel: {
-                        findLatestPrUrlByThread: vi
-                            .fn()
-                            .mockResolvedValue(null),
                         updateStageIfInProgress: vi
                             .fn()
                             .mockResolvedValue(true),
@@ -2894,9 +2827,6 @@ describe('AiWritebackService.run (mocked end-to-end)', () => {
                         assertOperation,
                     },
                     aiWritebackRunModel: {
-                        findLatestPrUrlByThread: vi
-                            .fn()
-                            .mockResolvedValue(null),
                         updateStageIfInProgress: vi
                             .fn()
                             .mockResolvedValue(true),
@@ -2996,9 +2926,6 @@ describe('AiWritebackService.run (mocked end-to-end)', () => {
                             assertOperation: vi.fn(),
                         },
                         aiWritebackRunModel: {
-                            findLatestPrUrlByThread: vi
-                                .fn()
-                                .mockResolvedValue(null),
                             updateStageIfInProgress: vi
                                 .fn()
                                 .mockResolvedValue(true),
@@ -3124,9 +3051,6 @@ describe('AiWritebackService.run (mocked end-to-end)', () => {
                                 assertOperation,
                             },
                             aiWritebackRunModel: {
-                                findLatestPrUrlByThread: vi
-                                    .fn()
-                                    .mockResolvedValue(null),
                                 updateStageIfInProgress: vi
                                     .fn()
                                     .mockResolvedValue(true),
@@ -3436,9 +3360,6 @@ describe('AiWritebackService.run (mocked end-to-end)', () => {
                                     ? resumedRunModels(prUrl)
                                     : {}),
                                 aiWritebackRunModel: {
-                                    findLatestPrUrlByThread: vi
-                                        .fn()
-                                        .mockResolvedValue(null),
                                     updateStageIfInProgress: vi
                                         .fn()
                                         .mockResolvedValue(true),
@@ -3772,7 +3693,6 @@ describe('AiWritebackService.run (mocked end-to-end)', () => {
             expect(host).toMatch(/^[a-z0-9.-]+\.[a-z]{2,}$/i); // a real hostname
         });
         expect(allow).toContain('api.anthropic.com');
-        expect(allow).toContain('hub.getdbt.com');
     });
 
     it('runs claude with the data-apps Anthropic key', async () => {
@@ -4316,9 +4236,7 @@ describe('AiWritebackService repo read access', () => {
 });
 
 describe('AiWritebackService.listWorkstreams', () => {
-    const EMPTY = { workstreams: [], pendingStartedAt: [], otherThreads: [] };
-
-    it('returns nothing without querying when the thread has no uuid', async () => {
+    it('returns [] without querying when the thread has no uuid', async () => {
         const listByAiThreadUuid = vi.fn();
         const service = buildService({
             aiWritebackThreadModel: { listByAiThreadUuid } as AnyType,
@@ -4326,64 +4244,43 @@ describe('AiWritebackService.listWorkstreams', () => {
         await expect(
             service.listWorkstreams({
                 aiThreadUuid: undefined,
-                projectUuid: 'project-1',
                 repoTarget: null,
             }),
-        ).resolves.toEqual(EMPTY);
+        ).resolves.toEqual([]);
         expect(listByAiThreadUuid).not.toHaveBeenCalled();
     });
 
-    it('lists own PRs, runs still opening one, and PRs from other threads, passing the repo filter through', async () => {
-        const row = {
-            owner: 'acme',
-            repo: 'analytics',
-            provider: PullRequestProvider.GITHUB,
-            pr_url: PR_7,
-            pr_number: 7,
-            summary: 'Fix the typo',
-            created_at: new Date(),
-        };
-        const startedAt = new Date('2026-01-01T10:00:00Z');
-        const listByAiThreadUuid = vi.fn().mockResolvedValue([row]);
-        const listInProgressByAiThreadUuid = vi
-            .fn()
-            .mockResolvedValue([{ created_at: startedAt }]);
-        const listByProjectUuidExcludingThread = vi
-            .fn()
-            .mockResolvedValue([{ ...row, pr_number: 8, summary: null }]);
+    it('maps rows to owner/repo workstreams, passing the repo filter through', async () => {
+        const listByAiThreadUuid = vi.fn().mockResolvedValue([
+            {
+                owner: 'acme',
+                repo: 'analytics',
+                provider: PullRequestProvider.GITHUB,
+                pr_url: PR_7,
+                pr_number: 7,
+                summary: 'Fix the typo',
+                created_at: new Date(),
+            },
+        ]);
         const service = buildService({
-            aiWritebackThreadModel: {
-                listByAiThreadUuid,
-                listByProjectUuidExcludingThread,
-            } as AnyType,
-            aiWritebackRunModel: { listInProgressByAiThreadUuid } as AnyType,
+            aiWritebackThreadModel: { listByAiThreadUuid } as AnyType,
         });
 
-        const workstream = {
-            repository: 'acme/analytics',
-            provider: PullRequestProvider.GITHUB,
-            prUrl: PR_7,
-            prNumber: 7,
-            summary: 'Fix the typo',
-        };
         await expect(
             service.listWorkstreams({
                 aiThreadUuid: 'thread-1',
-                projectUuid: 'project-1',
                 repoTarget: 'acme/analytics',
             }),
-        ).resolves.toEqual({
-            workstreams: [workstream],
-            pendingStartedAt: [startedAt],
-            otherThreads: [{ ...workstream, prNumber: 8, summary: null }],
-        });
+        ).resolves.toEqual([
+            {
+                repository: 'acme/analytics',
+                provider: PullRequestProvider.GITHUB,
+                prUrl: PR_7,
+                prNumber: 7,
+                summary: 'Fix the typo',
+            },
+        ]);
         expect(listByAiThreadUuid).toHaveBeenCalledWith(
-            'thread-1',
-            'acme/analytics',
-        );
-        expect(listInProgressByAiThreadUuid).toHaveBeenCalledWith('thread-1');
-        expect(listByProjectUuidExcludingThread).toHaveBeenCalledWith(
-            'project-1',
             'thread-1',
             'acme/analytics',
         );
@@ -4438,11 +4335,7 @@ describe('AiWritebackService.mergePullRequest', () => {
     it('schedules a recompile after a successful merge of a git project', async () => {
         const { service, scheduleCompileProject } = setup();
         const result = await service.mergePullRequest(mergeArgs);
-        expect(result).toEqual({
-            merged: true,
-            sha: 'sha-7',
-            compileJobUuid: 'job-1',
-        });
+        expect(result).toEqual({ merged: true, sha: 'sha-7' });
         expect(scheduleCompileProject).toHaveBeenCalledTimes(1);
         expect(scheduleCompileProject).toHaveBeenCalledWith(
             mergeArgs.user,
@@ -4461,11 +4354,7 @@ describe('AiWritebackService.mergePullRequest', () => {
             } as AnyType,
         });
         const result = await service.mergePullRequest(mergeArgs);
-        expect(result).toEqual({
-            merged: false,
-            sha: null,
-            compileJobUuid: null,
-        });
+        expect(result).toEqual({ merged: false, sha: null });
         expect(get).not.toHaveBeenCalled();
         expect(scheduleCompileProject).not.toHaveBeenCalled();
     });
@@ -4477,11 +4366,7 @@ describe('AiWritebackService.mergePullRequest', () => {
             } as AnyType,
         });
         const result = await service.mergePullRequest(mergeArgs);
-        expect(result).toEqual({
-            merged: true,
-            sha: 'sha-7',
-            compileJobUuid: null,
-        });
+        expect(result).toEqual({ merged: true, sha: 'sha-7' });
         expect(scheduleCompileProject).not.toHaveBeenCalled();
     });
 
@@ -4496,7 +4381,6 @@ describe('AiWritebackService.mergePullRequest', () => {
         await expect(service.mergePullRequest(mergeArgs)).resolves.toEqual({
             merged: true,
             sha: 'sha-7',
-            compileJobUuid: null,
         });
     });
 
@@ -4512,7 +4396,6 @@ describe('AiWritebackService.mergePullRequest', () => {
                     .mockResolvedValue(threadRow(PR_7)),
             } as AnyType,
             aiWritebackRunModel: {
-                findLatestPrUrlByThread: vi.fn().mockResolvedValue(null),
                 findLatestByProjectUuidAndPrUrl: vi.fn().mockResolvedValue({
                     prompt_uuid: 'prompt-1',
                 }),
@@ -5388,7 +5271,6 @@ describe('AiWritebackService.enqueueWriteback', () => {
             schedulerClient,
             featureFlagModel,
             aiWritebackRunModel: {
-                findLatestPrUrlByThread: vi.fn().mockResolvedValue(null),
                 create: vi
                     .fn()
                     .mockResolvedValue({ ai_writeback_run_uuid: 'run-1' }),
@@ -5696,7 +5578,6 @@ describe('AiWritebackService.runPipeline', () => {
         const error = new WritebackRunAbortedError('cancelled');
         const service = buildService({
             aiWritebackRunModel: {
-                findLatestPrUrlByThread: vi.fn().mockResolvedValue(null),
                 findByUuid: vi.fn().mockResolvedValue({ status: 'pending' }),
             },
             userModel: {
@@ -6061,7 +5942,6 @@ describe.each([
                     get: vi.fn().mockResolvedValue({ organizationUuid: ORG }),
                 },
                 aiWritebackRunModel: {
-                    findLatestPrUrlByThread: vi.fn().mockResolvedValue(null),
                     create: vi.fn().mockResolvedValue(runRow),
                     findByUuid: vi.fn().mockResolvedValue(runRow),
                     markCancelled: vi.fn().mockResolvedValue(true),
@@ -6272,7 +6152,6 @@ test('a committed writeback run retains its initiating action when dispatch fail
                 .mockResolvedValue({ organizationUuid: user.organizationUuid }),
         },
         aiWritebackRunModel: {
-            findLatestPrUrlByThread: vi.fn().mockResolvedValue(null),
             create: vi.fn().mockResolvedValue({ ai_writeback_run_uuid: 'run' }),
         },
         schedulerClient: {
@@ -6301,347 +6180,4 @@ test('a committed writeback run retains its initiating action when dispatch fail
             outcome: 'allowed',
         }),
     );
-});
-
-describe('AiWritebackService.saveWithScript compile check', () => {
-    const script = "repo.write('models/notes.yml', 'notes: 1\\n');";
-
-    const setUp = () => {
-        const service = buildService();
-        const checkout = {
-            prUrl: null,
-            branch: 'main',
-            baseBranch: 'main',
-            headSha: 'head-sha',
-            listFiles: vi.fn().mockResolvedValue([]),
-            readFile: vi.fn().mockResolvedValue(null),
-            readFileAt: vi.fn().mockResolvedValue(null),
-            listFilesChangedSince: vi
-                .fn()
-                .mockResolvedValue(['README.md', 'dbt/models/x.yml']),
-        };
-        const provider = {
-            resolveInstallation: vi.fn().mockResolvedValue({}),
-            openApiCheckout: vi.fn().mockResolvedValue(checkout),
-            commitApiChanges: vi.fn().mockResolvedValue({
-                prUrl: PR_7,
-                prCreated: false,
-                commitSha: 'new-sha',
-            }),
-        };
-        Object.assign(service, { githubProvider: provider });
-        vi.spyOn(
-            service as AnyType,
-            'assertWritebackProviderSupported',
-        ).mockResolvedValue(undefined);
-        vi.spyOn(service as AnyType, 'prepareTurn').mockResolvedValue({
-            kind: 'run',
-            turn: turnContext({
-                provider,
-                gitConnection: {
-                    provider: PullRequestProvider.GITHUB,
-                    owner: 'acme',
-                    repo: 'analytics',
-                    projectSubPath: 'dbt',
-                },
-            }),
-        });
-        const save = (
-            checkDbt: AnyType,
-            dryRun: boolean,
-        ): ReturnType<AiWritebackService['saveWithScript']> =>
-            service.saveWithScript(
-                {
-                    user: defaultSessionUser,
-                    projectUuid: 'project-1',
-                    prompt: 'Add notes',
-                    aiThreadUuid: undefined,
-                    prUrl: null,
-                } as AnyType,
-                script,
-                { dryRun, assertPublishAllowed: null, checkDbt },
-            );
-        return { save, provider, checkout, service };
-    };
-
-    it.each([true, false])(
-        'rejects a stale source before writing (dry run: %s)',
-        async (dryRun) => {
-            const { service, checkout, provider } = setUp();
-            checkout.readFile.mockResolvedValue('notes: 2');
-            await expect(
-                service.saveWithScript(
-                    {
-                        agentPermissionsApply: true,
-                        user: defaultSessionUser,
-                        projectUuid: 'project-1',
-                        prompt: 'Edit notes',
-                        prUrl: null,
-                        source: 'web',
-                    },
-                    script,
-                    {
-                        dryRun,
-                        assertPublishAllowed: null,
-                        checkDbt: null,
-                        expectedSource: {
-                            path: 'models/notes.yml',
-                            revision: null,
-                        },
-                    },
-                ),
-            ).rejects.toThrow(
-                'This file changed since you opened it. Reload it to see the latest version, then make your edit again.',
-            );
-            expect(checkout.readFile).toHaveBeenCalledWith(
-                'dbt/models/notes.yml',
-            );
-            expect(provider.commitApiChanges).not.toHaveBeenCalled();
-        },
-    );
-
-    it.each(['notes: 1', 'notes: 2', null])(
-        'compares the loaded content revision against %s',
-        async (current) => {
-            const { service, checkout, provider } = setUp();
-            checkout.readFile.mockResolvedValue(current);
-            const saving = service.saveWithScript(
-                {
-                    agentPermissionsApply: true,
-                    user: defaultSessionUser,
-                    projectUuid: 'project-1',
-                    prompt: 'Edit notes',
-                    prUrl: null,
-                    source: 'web',
-                },
-                script,
-                {
-                    dryRun: false,
-                    assertPublishAllowed: null,
-                    checkDbt: null,
-                    expectedSource: {
-                        path: 'models/notes.yml',
-                        revision: createHash('sha256')
-                            .update('notes: 1')
-                            .digest('hex'),
-                    },
-                },
-            );
-            if (current === 'notes: 1') {
-                await expect(saving).resolves.toMatchObject({
-                    status: 'saved',
-                });
-                expect(provider.commitApiChanges).toHaveBeenCalledOnce();
-            } else {
-                await expect(saving).rejects.toThrow(
-                    'This file changed since you opened it.',
-                );
-                expect(provider.commitApiChanges).not.toHaveBeenCalled();
-            }
-        },
-    );
-
-    it('creates a missing source with a null revision', async () => {
-        const { service, provider } = setUp();
-        await expect(
-            service.saveWithScript(
-                {
-                    agentPermissionsApply: true,
-                    user: defaultSessionUser,
-                    projectUuid: 'project-1',
-                    prompt: 'Edit notes',
-                    prUrl: null,
-                    source: 'web',
-                },
-                script,
-                {
-                    dryRun: false,
-                    assertPublishAllowed: null,
-                    checkDbt: null,
-                    expectedSource: {
-                        path: 'models/notes.yml',
-                        revision: null,
-                    },
-                },
-            ),
-        ).resolves.toMatchObject({ status: 'saved' });
-        expect(provider.commitApiChanges).toHaveBeenCalledOnce();
-    });
-
-    it('continues the thread pull request on a hand save retry without a URL', async () => {
-        const { service, provider } = setUp();
-        const findLatestPrUrlByThread = vi.fn().mockResolvedValue(PR_7);
-        Object.assign(service, {
-            aiWritebackRunModel: { findLatestPrUrlByThread },
-        });
-        await service.saveWithScript(
-            {
-                agentPermissionsApply: true,
-                user: defaultSessionUser,
-                projectUuid: 'project-1',
-                prompt: 'Edit notes',
-                prUrl: null,
-                source: 'web',
-                aiThreadUuid: 'thread-1',
-                startNewPullRequest: false,
-            },
-            script,
-            { dryRun: false, assertPublishAllowed: null, checkDbt: null },
-        );
-        expect(provider.openApiCheckout).toHaveBeenCalledWith(
-            expect.objectContaining({ prUrl: PR_7 }),
-        );
-    });
-
-    it('sends what does not compile back to the model and commits nothing', async () => {
-        const { save, provider } = setUp();
-        const checkDbt = vi.fn().mockResolvedValue({
-            status: 'failed',
-            error: 'It does not compile: orders: bad metric',
-        });
-        await expect(save(checkDbt, false)).resolves.toEqual({
-            status: 'script_failed',
-            error: 'It does not compile: orders: bad metric',
-            logs: [],
-        });
-        expect(provider.commitApiChanges).not.toHaveBeenCalled();
-    });
-
-    it('holds a policy that denies deleting files', async () => {
-        const { provider, checkout, service } = setUp();
-        checkout.readFile.mockImplementation(async (path: string) =>
-            path === 'dbt/models/old.sql' ? 'select 1' : null,
-        );
-        const denied = new Error('Deleting files is not allowed');
-        Object.assign(service, {
-            agentPermissionService: {
-                isManaged: vi.fn().mockResolvedValue(true),
-                assertOperation: vi.fn().mockRejectedValue(denied),
-            },
-        });
-        const run = service.saveWithScript(
-            {
-                user: defaultSessionUser,
-                projectUuid: 'project-1',
-                prompt: 'Remove old',
-                aiThreadUuid: undefined,
-                prUrl: null,
-                source: 'web',
-                agentPermissionsApply: true,
-            } as AnyType,
-            "repo.remove('models/old.sql');",
-            { dryRun: false, assertPublishAllowed: null, checkDbt: null },
-        );
-        await expect(run).rejects.toThrow(denied.message);
-        expect(provider.commitApiChanges).not.toHaveBeenCalled();
-    });
-
-    it('leaves a change only dbt can check to the sandbox', async () => {
-        const { save, provider } = setUp();
-        const checkDbt = vi.fn().mockResolvedValue({
-            status: 'unsupported',
-            reason: 'models/x.sql needs dbt to parse',
-        });
-        await expect(save(checkDbt, true)).resolves.toBeNull();
-        expect(provider.commitApiChanges).not.toHaveBeenCalled();
-    });
-
-    it('compiles the edits as the dbt project sees them, then commits', async () => {
-        const { save, provider, checkout } = setUp();
-        const explores = [{ name: 'orders' }];
-        const checkDbt = vi.fn(async (change: AnyType) => {
-            expect([...change.edits]).toEqual([
-                ['models/notes.yml', 'notes: 1\n'],
-            ]);
-            await expect(change.listChangedSince('old-sha')).resolves.toEqual([
-                'models/x.yml',
-            ]);
-            await change.readAt('models/x.yml', 'old-sha');
-            return { status: 'passed', changedModels: ['orders'], explores };
-        });
-        const saved = await save(checkDbt, false);
-        expect(checkout.readFileAt).toHaveBeenCalledWith(
-            'dbt/models/x.yml',
-            'old-sha',
-        );
-        expect(provider.commitApiChanges).toHaveBeenCalledTimes(1);
-        expect(saved).toMatchObject({
-            status: 'saved',
-            changedModels: ['orders'],
-            explores,
-        });
-    });
-});
-
-describe('AiWritebackService.canReadSourceCode', () => {
-    const user = (canView: boolean): SessionUser => {
-        const { build, can } = new AbilityBuilder<MemberAbility>(Ability);
-        if (canView) can('view', 'SourceCode', { organizationUuid: ORG });
-        return {
-            userUuid: 'u1',
-            organizationUuid: ORG,
-            organizationName: 'Acme',
-            organizationCreatedAt: new Date(),
-            role: 'editor',
-            ability: build(),
-        } as AnyType;
-    };
-
-    it.each([
-        [DbtProjectType.GITHUB, true, 'github-install', undefined, true],
-        [DbtProjectType.GITHUB, true, undefined, 'gitlab-install', false],
-        [DbtProjectType.GITLAB, true, 'github-install', 'gitlab-install', true],
-        [DbtProjectType.GITLAB, true, 'github-install', undefined, false],
-        [DbtProjectType.DBT_CLOUD_IDE, true, 'github-install', undefined, true],
-        [DbtProjectType.GITHUB, false, 'github-install', undefined, false],
-    ])(
-        '%s project, view:SourceCode %s, github %s, gitlab %s -> %s',
-        async (type, canView, githubInstall, gitlabInstall, expected) => {
-            const service = buildService({
-                projectModel: {
-                    get: vi.fn().mockResolvedValue({
-                        organizationUuid: ORG,
-                        dbtConnection: { type },
-                    }),
-                },
-                githubAppInstallationsModel: {
-                    findInstallationId: vi
-                        .fn()
-                        .mockResolvedValue(githubInstall),
-                },
-                gitlabAppInstallationsModel: {
-                    findInstallationId: vi
-                        .fn()
-                        .mockResolvedValue(gitlabInstall),
-                },
-            });
-
-            await expect(
-                service.canReadSourceCode({
-                    user: user(canView),
-                    projectUuid: 'p1',
-                }),
-            ).resolves.toBe(expected);
-        },
-    );
-
-    it('returns false when the installation lookup fails', async () => {
-        const service = buildService({
-            projectModel: {
-                get: vi.fn().mockResolvedValue({
-                    organizationUuid: ORG,
-                    dbtConnection: { type: DbtProjectType.GITHUB },
-                }),
-            },
-            githubAppInstallationsModel: {
-                findInstallationId: vi
-                    .fn()
-                    .mockRejectedValue(new Error('decrypt failed')),
-            },
-        });
-
-        await expect(
-            service.canReadSourceCode({ user: user(true), projectUuid: 'p1' }),
-        ).resolves.toBe(false);
-    });
 });

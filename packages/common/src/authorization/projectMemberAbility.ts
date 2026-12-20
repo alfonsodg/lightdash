@@ -96,6 +96,9 @@ export const projectMemberAbilities: Record<
             projectUuid: member.projectUuid,
             userUuid: member.userUuid,
         });
+        can('view', 'AiAgentSkill', {
+            projectUuid: member.projectUuid,
+        });
     },
     interactive_viewer(member, { can }) {
         projectMemberAbilities.viewer(member, { can });
@@ -253,9 +256,6 @@ export const projectMemberAbilities: Record<
         can('create', 'DataApp', {
             projectUuid: member.projectUuid,
         });
-        can('manage', 'ComposerChart', {
-            projectUuid: member.projectUuid,
-        });
         can('create', 'Space', {
             projectUuid: member.projectUuid,
         });
@@ -291,6 +291,9 @@ export const projectMemberAbilities: Record<
         can('create', 'ContentAsCode', {
             projectUuid: member.projectUuid,
         });
+        can('manage', 'AiAgentSkill', {
+            projectUuid: member.projectUuid,
+        });
     },
     developer(member, { can }) {
         projectMemberAbilities.editor(member, { can });
@@ -309,9 +312,6 @@ export const projectMemberAbilities: Record<
             projectUuid: member.projectUuid,
         });
         can('manage', 'CustomFields', {
-            projectUuid: member.projectUuid,
-        });
-        can('manage', 'MergeQuery', {
             projectUuid: member.projectUuid,
         });
         can('view', 'CompiledSql', {

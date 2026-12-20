@@ -33,10 +33,10 @@ import { AddControl } from './AddControl';
 import { ParameterEditorProvider } from './ParameterEditorProvider';
 import { ParameterPills } from './ParameterPills';
 
-const mockEditor = vi.hoisted(() => ({
+const mockSidebar = vi.hoisted(() => ({
     tileHoverOwner: { current: null as string | null },
     current: {
-        isEditorOpen: false,
+        isSidebarOpen: false,
         isViewer: false,
         canAddFilters: true,
         isNew: false,
@@ -82,13 +82,13 @@ const renderWithProviders = (
         </DashboardStoreTestProvider>,
     );
 
-vi.mock('./useControlsEditor', () => ({
-    useControlsEditorSelector: (
-        selector: (value: typeof mockEditor.current) => unknown,
+vi.mock('./useControlsSidebar', () => ({
+    useControlsSidebarSelector: (
+        selector: (value: typeof mockSidebar.current) => unknown,
     ) => {
         const context = {
-            ...mockEditor.current,
-            tileHoverOwner: mockEditor.tileHoverOwner,
+            ...mockSidebar.current,
+            tileHoverOwner: mockSidebar.tileHoverOwner,
         };
         return selector(context);
     },
@@ -106,8 +106,8 @@ describe('AddControl', () => {
 
     beforeEach(() => {
         setIsAddFilterDisabled.mockClear();
-        mockEditor.current = {
-            isEditorOpen: false,
+        mockSidebar.current = {
+            isSidebarOpen: false,
             isViewer: false,
             canAddFilters: true,
             isNew: false,
@@ -150,9 +150,9 @@ describe('AddControl', () => {
         expect(editor()).toBeNull();
         unmount();
 
-        mockEditor.current = {
-            ...mockEditor.current,
-            isEditorOpen: true,
+        mockSidebar.current = {
+            ...mockSidebar.current,
+            isSidebarOpen: true,
             isNew: true,
             isPlaceholder: true,
         };
@@ -161,16 +161,16 @@ describe('AddControl', () => {
         unmountPicking();
 
         // Picked: the editor moves to the new filter's pill
-        mockEditor.current = { ...mockEditor.current, isPlaceholder: false };
+        mockSidebar.current = { ...mockSidebar.current, isPlaceholder: false };
         renderWithProviders(<AddControl />);
         expect(editor()).toBeNull();
     });
 
     it("leaves a new filter started from a section's + to that +, unless the section is gone", () => {
         const editor = () => document.querySelector('[data-controls-editor]');
-        mockEditor.current = {
-            ...mockEditor.current,
-            isEditorOpen: true,
+        mockSidebar.current = {
+            ...mockSidebar.current,
+            isSidebarOpen: true,
             isNew: true,
             isPlaceholder: true,
             editingRule: { sectionId: 's' },
@@ -210,7 +210,7 @@ describe('AddControl', () => {
             screen.queryByRole('button', { name: 'Filter rules' }),
         ).not.toBeInTheDocument();
         fireEvent.click(add());
-        expect(mockEditor.current.openNew).toHaveBeenCalledTimes(1);
+        expect(mockSidebar.current.openNew).toHaveBeenCalledTimes(1);
     });
 
     it('is the trigger joined to the menu, with no caret between them', () => {
@@ -376,10 +376,10 @@ describe('AddControl', () => {
 
     describe('for a viewer', () => {
         beforeEach(() => {
-            mockEditor.current.isViewer = true;
+            mockSidebar.current.isViewer = true;
         });
 
-        it('is the shipped view mode button on the bar: no eye or menu, opens the editor', () => {
+        it('is the shipped view mode button on the bar: no eye or menu, opens the rail', () => {
             renderWithProviders(<AddControl />);
             expect(
                 screen.queryByRole('button', {
@@ -390,7 +390,7 @@ describe('AddControl', () => {
                 screen.queryByRole('button', { name: 'Filter bar settings' }),
             ).not.toBeInTheDocument();
             fireEvent.click(add());
-            expect(mockEditor.current.openNew).toHaveBeenCalledTimes(1);
+            expect(mockSidebar.current.openNew).toHaveBeenCalledTimes(1);
         });
 
         it('shows the tooltip it is given, as an embed passes it', async () => {
@@ -415,11 +415,11 @@ describe('AddControl', () => {
     it.each([false, true])(
         'is inert while a filter is edited, for a viewer too (%s)',
         (isViewer) => {
-            mockEditor.current.isViewer = isViewer;
+            mockSidebar.current.isViewer = isViewer;
             const { rerender } = renderWithProviders(<AddControl />);
             expect(add().closest('[inert]')).toBeNull();
 
-            mockEditor.current.isEditorOpen = true;
+            mockSidebar.current.isSidebarOpen = true;
             rerender(
                 <DashboardStoreTestProvider store={createDashboardTestStore()}>
                     <AddControl />
@@ -444,7 +444,7 @@ describe('AddControl', () => {
 
         expect(add()).toBeDisabled();
         fireEvent.click(add());
-        expect(mockEditor.current.openNew).not.toHaveBeenCalled();
+        expect(mockSidebar.current.openNew).not.toHaveBeenCalled();
     });
 
     it('stays enabled without fields when a SQL chart tile reported columns', () => {
@@ -465,7 +465,7 @@ describe('AddControl', () => {
 
             expect(add()).toHaveAttribute('data-loading', 'true');
             fireEvent.click(add());
-            expect(mockEditor.current.openNew).not.toHaveBeenCalled();
+            expect(mockSidebar.current.openNew).not.toHaveBeenCalled();
         },
     );
 });
@@ -534,11 +534,7 @@ describe('AddControl with parameters', () => {
         controls = [],
         triggerClassName,
         section,
-        withParameters,
-        withDateZooms,
     }: {
-        withParameters?: boolean;
-        withDateZooms?: boolean;
         discoveryPending?: boolean;
         isViewer?: boolean;
         tileParameterReferences?: Record<string, string[]>;
@@ -546,16 +542,16 @@ describe('AddControl with parameters', () => {
         triggerClassName?: string;
         section?: Parameters<typeof AddControl>[0]['section'];
     } = {}) => {
-        mockEditor.current = {
-            ...mockEditor.current,
+        mockSidebar.current = {
+            ...mockSidebar.current,
             isViewer,
-            isEditorOpen: false,
+            isSidebarOpen: false,
             isNew: false,
             isPlaceholder: false,
             editingRule: null,
             openNew,
             discard,
-        } as typeof mockEditor.current;
+        } as typeof mockSidebar.current;
         const store = createDashboardTestStore({
             isEditMode: !isViewer,
             parameterDefinitions: definitions,
@@ -589,8 +585,6 @@ describe('AddControl with parameters', () => {
                     <AddControl
                         triggerClassName={triggerClassName}
                         section={section}
-                        withParameters={withParameters}
-                        withDateZooms={withDateZooms}
                     />
                     <ParameterPills />
                 </ParameterEditorProvider>
@@ -706,46 +700,26 @@ describe('AddControl with parameters', () => {
         expect(openNew).toHaveBeenCalledTimes(1);
     });
 
-    it('is "Add filter" for a viewer, opening the field search directly', async () => {
-        const { user } = setup({ isViewer: true });
-        expect(
-            screen.queryByRole('button', { name: 'Add' }),
-        ).not.toBeInTheDocument();
-        await user.click(screen.getByRole('button', { name: 'Add filter' }));
-        expect(openNew).toHaveBeenCalledTimes(1);
-        expect(screen.queryByRole('menuitem')).not.toBeInTheDocument();
-    });
-
-    it('offers an editor whose tiles use no parameter a filter or a date zoom', async () => {
-        const { user } = setup({ tileParameterReferences: {} });
-        await user.click(screen.getByRole('button', { name: 'Add' }));
-        expect(
-            await screen.findByRole('menuitem', { name: /^Date zoom/ }),
-        ).toHaveTextContent('Change the date grain of some tiles');
-        expect(
-            screen.queryByRole('menuitem', { name: /^Parameter/ }),
-        ).not.toBeInTheDocument();
-        await user.click(screen.getByRole('menuitem', { name: /^Filter/ }));
-        expect(openNew).toHaveBeenCalledTimes(1);
-    });
-
-    it('offers only the kinds it is allowed, as in an embed whose token hides the others', async () => {
-        const { user } = setup({ withDateZooms: false });
-        await user.click(screen.getByRole('button', { name: 'Add' }));
-        expect(
-            await screen.findByRole('menuitem', { name: /^Parameter/ }),
-        ).toBeInTheDocument();
-        expect(
-            screen.queryByRole('menuitem', { name: /^Date zoom/ }),
-        ).not.toBeInTheDocument();
-    });
-
-    it('is "Add filter" alone for an editor allowed neither parameters nor date zoom', async () => {
-        const { user } = setup({ withParameters: false, withDateZooms: false });
-        await user.click(screen.getByRole('button', { name: 'Add filter' }));
-        expect(openNew).toHaveBeenCalledTimes(1);
-        expect(screen.queryByRole('menuitem')).not.toBeInTheDocument();
-    });
+    it.each([
+        ['a viewer', { isViewer: true }],
+        [
+            'an editor whose tiles use no parameter',
+            { tileParameterReferences: {} },
+        ],
+    ])(
+        'is "Add filter" for %s, opening the field search directly',
+        async (_, options) => {
+            const { user } = setup(options);
+            expect(
+                screen.queryByRole('button', { name: 'Add' }),
+            ).not.toBeInTheDocument();
+            await user.click(
+                screen.getByRole('button', { name: 'Add filter' }),
+            );
+            expect(openNew).toHaveBeenCalledTimes(1);
+            expect(screen.queryByRole('menuitem')).not.toBeInTheDocument();
+        },
+    );
 
     it('keeps parameter creation unavailable while controls are not loaded', async () => {
         const { user, store } = setup({ controls: null });
@@ -758,15 +732,10 @@ describe('AddControl with parameters', () => {
     });
 
     it('allows adding filters until every tile has been discovered, even with saved controls', async () => {
-        const { store, user } = setup({ discoveryPending: true });
-        const button = screen.getByRole('button', { name: 'Add' });
+        const { store } = setup({ discoveryPending: true });
+        const button = screen.getByRole('button', { name: 'Add filter' });
         expect(button).toBeEnabled();
-        await user.click(button);
-        // Parameters wait for discovery; filters and date zooms do not
-        expect(
-            screen.queryByRole('menuitem', { name: /^Parameter/ }),
-        ).not.toBeInTheDocument();
-        fireEvent.click(screen.getByRole('menuitem', { name: /^Filter/ }));
+        fireEvent.click(button);
         expect(openNew).toHaveBeenCalledTimes(1);
         expect(store.getState().parameters.parameterControls).toEqual([]);
         const sources = ['tile-1', 'tile-2'].map((tileUuid) => ({
@@ -785,7 +754,9 @@ describe('AddControl with parameters', () => {
                 }),
             );
         });
-        expect(screen.getByRole('button', { name: 'Add' })).toBeEnabled();
+        expect(
+            screen.getByRole('button', { name: 'Add filter' }),
+        ).toBeEnabled();
         act(() => {
             store.dispatch(
                 dashboardParametersActions.addDiscoveredParameterReferences({
@@ -803,37 +774,6 @@ describe('AddControl with parameters', () => {
             );
         });
         expect(screen.getByRole('button', { name: 'Add' })).toBeEnabled();
-    });
-
-    it('offers parameters once every tile is listed or failed its listing', async () => {
-        const { store, user } = setup({ discoveryPending: true });
-        const [listed, failed] = ['tile-1', 'tile-2'].map((tileUuid) =>
-            JSON.stringify({
-                tileUuid,
-                savedChartUuid: `chart-${tileUuid}`,
-                savedSqlUuid: null,
-            }),
-        );
-        act(() => {
-            store.dispatch(
-                dashboardParametersActions.addDiscoveredParameterReferences({
-                    chartSavedValues: {},
-                    virtualViewSavedValues: {},
-                    references: { 'tile-1': references['tile-1'] },
-                    definitions,
-                    sources: { 'tile-1': listed },
-                }),
-            );
-            store.dispatch(
-                dashboardParametersActions.markParameterReferencesFailed({
-                    'tile-2': failed,
-                }),
-            );
-        });
-        await user.click(screen.getByRole('button', { name: 'Add' }));
-        expect(
-            screen.getByRole('menuitem', { name: /^Parameter/ }),
-        ).toBeInTheDocument();
     });
 
     it('does not make a viewer wait for parameter discovery', () => {

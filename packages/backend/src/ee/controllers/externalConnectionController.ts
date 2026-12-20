@@ -1,9 +1,7 @@
 import {
     assertRegisteredAccount,
     ForbiddenError,
-    type ApiConnectorType,
     type ApiErrorPayload,
-    type ApiExplorePrefixCheckResponse,
     type ApiExternalConnectionApiUsageResponse,
     type ApiExternalConnectionSchemaResponse,
     type ApiListExternalConnectionLinkedAppsResponse,
@@ -11,14 +9,11 @@ import {
     type ApiLiveSourceFieldsResponse,
     type ApiProposeExternalConnectionConfigRequest,
     type ApiProposeExternalConnectionConfigResponse,
-    type ApiReattachableLiveSourcesResponse,
-    type ApiReattachLiveSourceRequest,
     type ApiSaveExternalConnectionSampleRequest,
     type ApiSaveExternalConnectionSampleResponse,
     type ApiTestExternalConnectionConfigRequest,
     type ApiTestExternalConnectionRequest,
     type ApiTestExternalConnectionResponse,
-    type ApiUpdateLiveSourceCacheRequest,
     type ApiUpdateLiveSourceFieldsRequest,
     type CreateExternalConnection,
     type ExternalConnection,
@@ -37,7 +32,6 @@ import {
     Patch,
     Path,
     Post,
-    Query,
     Request,
     Response,
     Route,
@@ -309,68 +303,6 @@ export class ExternalConnectionController extends BaseController {
         );
         this.setStatus(200);
         return { status: 'ok', results: undefined };
-    }
-
-    /**
-     * Set how long a live data source's results answer the same query for
-     * everyone, in seconds. Null uses its integration's default.
-     * @summary Update live data source freshness
-     */
-    @Middlewares([
-        allowApiKeyAuthentication,
-        isAuthenticated,
-        unauthorisedInDemo,
-    ])
-    @SuccessResponse('200', 'Success')
-    @Patch('external-connections/{connectionUuid}/cache')
-    @OperationId('updateLiveSourceCache')
-    async updateLiveSourceCache(
-        @Request() req: express.Request,
-        @Path() projectUuid: string,
-        @Path() connectionUuid: string,
-        @Body() body: ApiUpdateLiveSourceCacheRequest,
-    ): Promise<ApiExternalConnectionResponse> {
-        assertRegisteredAccount(req.account);
-        this.setStatus(200);
-        return {
-            status: 'ok',
-            results: await this.getService().updateLiveSourceCache(
-                req.account,
-                projectUuid,
-                connectionUuid,
-                body,
-            ),
-        };
-    }
-
-    /**
-     * Stop reusing a live data source's stored results, so the next query
-     * from anyone calls the integration
-     * @summary Purge live data source cache
-     */
-    @Middlewares([
-        allowApiKeyAuthentication,
-        isAuthenticated,
-        unauthorisedInDemo,
-    ])
-    @SuccessResponse('200', 'Success')
-    @Post('external-connections/{connectionUuid}/cache/purge')
-    @OperationId('purgeLiveSourceCache')
-    async purgeLiveSourceCache(
-        @Request() req: express.Request,
-        @Path() projectUuid: string,
-        @Path() connectionUuid: string,
-    ): Promise<ApiExternalConnectionResponse> {
-        assertRegisteredAccount(req.account);
-        this.setStatus(200);
-        return {
-            status: 'ok',
-            results: await this.getService().purgeLiveSourceCache(
-                req.account,
-                projectUuid,
-                connectionUuid,
-            ),
-        };
     }
 
     /**
@@ -768,89 +700,6 @@ export class ExternalConnectionController extends BaseController {
         );
         this.setStatus(200);
         return { status: 'ok', results: undefined };
-    }
-
-    /**
-     * Whether a new live data source can use an explore prefix.
-     * @summary Check live data source explore prefix
-     */
-    @Middlewares([allowApiKeyAuthentication, isAuthenticated])
-    @SuccessResponse('200', 'Success')
-    @Get('live-sources/explore-prefix')
-    @OperationId('checkLiveSourceExplorePrefix')
-    async checkLiveSourceExplorePrefix(
-        @Path() projectUuid: string,
-        @Request() req: express.Request,
-        @Query() connector: ApiConnectorType,
-        @Query() prefix: string,
-    ): Promise<ApiExplorePrefixCheckResponse> {
-        assertRegisteredAccount(req.account);
-        this.setStatus(200);
-        return {
-            status: 'ok',
-            results: await this.getService().checkExplorePrefix(
-                req.account,
-                projectUuid,
-                connector,
-                prefix,
-            ),
-        };
-    }
-
-    /**
-     * Deleted live data sources this one can take the explore prefix of.
-     * @summary List deleted live data sources to reattach
-     */
-    @Middlewares([allowApiKeyAuthentication, isAuthenticated])
-    @SuccessResponse('200', 'Success')
-    @Get('external-connections/{connectionUuid}/reattach-candidates')
-    @OperationId('listLiveSourceReattachCandidates')
-    async listLiveSourceReattachCandidates(
-        @Path() projectUuid: string,
-        @Path() connectionUuid: string,
-        @Request() req: express.Request,
-    ): Promise<ApiReattachableLiveSourcesResponse> {
-        assertRegisteredAccount(req.account);
-        this.setStatus(200);
-        return {
-            status: 'ok',
-            results: await this.getService().listReattachableLiveSources(
-                req.account,
-                projectUuid,
-                connectionUuid,
-            ),
-        };
-    }
-
-    /**
-     * Gives this source a deleted source's explore prefix and field edits.
-     * @summary Reattach a deleted live data source
-     */
-    @Middlewares([
-        allowApiKeyAuthentication,
-        isAuthenticated,
-        unauthorisedInDemo,
-    ])
-    @SuccessResponse('200', 'Success')
-    @Post('external-connections/{connectionUuid}/reattach')
-    @OperationId('reattachLiveSource')
-    async reattachLiveSource(
-        @Path() projectUuid: string,
-        @Path() connectionUuid: string,
-        @Request() req: express.Request,
-        @Body() body: ApiReattachLiveSourceRequest,
-    ): Promise<ApiExternalConnectionResponse> {
-        assertRegisteredAccount(req.account);
-        this.setStatus(200);
-        return {
-            status: 'ok',
-            results: await this.getService().reattachLiveSource(
-                req.account,
-                projectUuid,
-                connectionUuid,
-                body.deletedConnectionUuid,
-            ),
-        };
     }
 
     private getService(): ExternalConnectionService {

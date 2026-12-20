@@ -123,37 +123,25 @@ vi.mock('./ChartDownloadOptions', () => ({
 }));
 vi.mock('../../ExportSelector', () => ({
     default: ({
-        onDownloadData,
+        getDownloadQueryUuid,
         getGsheetLink,
     }: {
-        onDownloadData: () => void;
-        getGsheetLink?: () => unknown;
-    }) => (
-        <>
-            <Button onClick={onDownloadData}>Download data</Button>
-            {getGsheetLink && <Button>Google Sheets</Button>}
-        </>
-    ),
-}));
-vi.mock('../../DashboardTiles/ExportDataModal', () => ({
-    default: ({
-        isOpen,
-        getDownloadQueryUuid,
-    }: {
-        isOpen: boolean;
         getDownloadQueryUuid: (
             limit: number,
             limitType: string,
             pivot: boolean,
         ) => Promise<string>;
-    }) =>
-        isOpen ? (
+        getGsheetLink?: () => unknown;
+    }) => (
+        <>
             <Button
                 onClick={() => void getDownloadQueryUuid(100, 'custom', false)}
             >
                 Download table data
             </Button>
-        ) : null,
+            {getGsheetLink && <Button>Google Sheets</Button>}
+        </>
+    ),
 }));
 
 import ChartDownloadMenu from './ChartDownloadMenu';
@@ -267,7 +255,6 @@ describe('ChartDownloadMenu', () => {
         mocks.chartType = ChartType.TABLE;
         renderMenu();
         fireEvent.click(screen.getByTestId('export-csv-button'));
-        fireEvent.click(screen.getByRole('button', { name: 'Download data' }));
         fireEvent.click(
             screen.getByRole('button', { name: 'Download table data' }),
         );
@@ -315,7 +302,7 @@ describe('ChartDownloadMenu', () => {
             renderMenu();
             fireEvent.click(screen.getByTestId('export-csv-button'));
             expect(
-                screen.getByRole('button', { name: 'Download data' }),
+                screen.getByRole('button', { name: 'Download table data' }),
             ).toBeInTheDocument();
             expect(
                 screen.queryByRole('button', { name: 'Google Sheets' }),

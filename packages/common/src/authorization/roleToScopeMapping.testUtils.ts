@@ -208,11 +208,6 @@ export const createStandardTestCases = () => [
         resource: { projectUuid: 'test-project-uuid' },
     },
     {
-        action: 'manage' as const,
-        subject: 'MergeQuery' as const,
-        resource: { projectUuid: 'test-project-uuid' },
-    },
-    {
         action: 'view' as const,
         subject: 'CompiledSql' as const,
         resource: { projectUuid: 'test-project-uuid' },

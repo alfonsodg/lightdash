@@ -17,20 +17,57 @@ overrides:
   'form-data@4.0.0': 4.0.6
   'form-data@4.0.2': 4.0.6
   validator: 13.15.23
-  node-forge: 1.4.3
+  node-forge: 1.4.1
   'glob@>=10.2.0 <10.5.0': 14.0.2
   jws: 4.0.1
   qs: 6.16.1
   hono: 4.13.11
-  tar: 7.5.21
+  tar: 7.5.24
   eslint: 8.57.1
-  canvas: 3.2.3
+  canvas: 3.2.1
   ssh2: 1.17.0
   cpu-features: 0.0.10
   nan: 2.27.0
   express-rate-limit: 8.3.0
   '@hapi/content': 6.0.3
   undici: 6.29.1
+  '@grpc/grpc-js': 1.14.7
+  proxy-addr: 2.0.8
+  serialize-javascript: 7.1.2
+  '@hono/node-server@<1.19.10': '^1.19.10'
+  '@opentelemetry/propagator-jaeger@<2.9.0': '^2.9.0'
+  'body-parser': '^2.4.0'
+  'brace-expansion@<1.1.20': '^1.1.20'
+  'brace-expansion@>=2.0.0 <2.1.6': '^2.1.6'
+  'brace-expansion@>=5.0.0 <5.0.11': '^5.0.11'
+  'browserslist@<4.28.7': '^4.28.7'
+  'dompurify@<3.5.0': '^3.5.0'
+  'fast-uri@<3.1.7': '^3.1.7'
+  'vite@>=7.0.0 <7.3.8': '^7.3.8'
+  'follow-redirects@<1.16.2': '^1.16.2'
+  'ip-address@<10.3.1': '^10.3.1'
+  'js-cookie@<3.0.7': '^3.0.7'
+  'js-yaml@<3.15.2': '^3.15.2'
+  'js-yaml@>=4.0.0 <4.3.2': '^4.3.2'
+  'markdown-it@<14.3.3': '^14.3.3'
+  'minimatch@<3.1.4': '^3.1.4'
+  'minimatch@>=5.0.0 <5.1.8': '^5.1.8'
+  'minimatch@>=9.0.0 <9.0.7': '^9.0.7'
+  'minimatch@>=11.0.0 <11.0.7': '^11.0.7'
+  'path-to-regexp@>=8.0.0 <8.4.0': '^8.4.0'
+  'picomatch@<2.3.2': '^2.3.2'
+  'source-map-js@<1.2.2': '^1.2.2'
+  'thrift@<0.23.0': '^0.23.0'
+  'toml@<5.0.1': '^5.0.1'
+  'ws@<5.2.8': '^5.2.8'
+  'ws@>=7.0.0 <7.5.14': '^7.5.14'
+  'ws@>=8.0.0 <8.23.0': '^8.23.0'
+  'cross-spawn@>=7.0.0 <7.1.1': '^7.1.1'
+  'cross-spawn@>=7.0.0 <7.1.0': '^7.1.0'
+  'unzipper@<0.12.4': '^0.12.4'
+  'react-router@>=7.0.0 <7.18.5': '^7.18.5'
+  'ws@>=7.0.0 <7.5.11': '^7.5.11'
+  'ws@>=8.0.0 <8.21.0': '^8.21.0'
   handlebars: 4.7.10
   basic-ftp: 6.2.1
   'vite@>=7.0.0 <7.3.2': 7.3.7
@@ -84,12 +121,10 @@ minimumReleaseAgeExclude:
   - liquidjs@10.26.0 || 10.27.1
   # Renovate security update: axios@1.16.0 || 1.18.0 || 1.20.0
   - axios@1.16.0 || 1.18.0 || 1.20.0
-  # Renovate security update: form-data@4.0.6 || 3.0.5 || 2.5.6
-  - form-data@4.0.6 || 3.0.5 || 2.5.6
+  - form-data@2.5.6 || 3.0.5 || 4.0.6
   # Renovate security update: js-yaml@4.2.0 || 4.3.2
   - js-yaml@4.2.0 || 4.3.2
-  # Renovate security update: vite@7.3.5 || 8.0.16 || 7.3.7 || 8.1.6
-  - vite@7.3.5 || 8.0.16 || 7.3.7 || 8.1.6
+  - vite@7.3.5 || 7.3.7 || 8.0.16 || 8.1.6
   # Renovate security update: undici@6.27.0 || 6.28.0 || 6.29.1
   - undici@6.27.0 || 6.28.0 || 6.29.1
   # Renovate security update: tar@7.5.21
@@ -117,8 +152,8 @@ minimumReleaseAgeExclude:
   - "@yao-pkg/pkg-fetch@3.6.7"
   # Renovate security update: zod@4.6.6
   - zod@4.6.6
-  # Renovate security update: node-forge@1.4.1 || 1.4.3
-  - node-forge@1.4.1 || 1.4.3
+  # Renovate security update: node-forge@1.4.1
+  - node-forge@1.4.1
   # Renovate security update: glob@14.0.2
   - glob@14.0.2
   # Renovate security update: smol-toml@1.9.0
@@ -133,6 +168,7 @@ minimumReleaseAgeExclude:
   - moment@2.31.0
   # Renovate security update: snowflake-sdk@3.3.0
   - snowflake-sdk@3.3.0
+  - cross-spawn@7.1.0
 
 # pnpm 11 defaults verifyDepsBeforeRun to `install`, which re-verifies (and
 # reinstalls) node_modules before running any package script. The production

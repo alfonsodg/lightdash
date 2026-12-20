@@ -1740,7 +1740,9 @@ describe('BuilderPromptBar', () => {
             screen.getAllByText('Choosing a horizontal layout').length,
         ).toBeGreaterThan(0);
         expect(screen.getByText('Activity')).toBeInTheDocument();
-        expect(screen.getAllByText('Chart.tsx').length).toBeGreaterThan(0);
+        expect(
+            screen.getAllByText('Updating Chart.tsx').length,
+        ).toBeGreaterThan(0);
 
         view.rerender(
             promptBar({
@@ -1891,12 +1893,7 @@ describe('BuilderPromptBar', () => {
                 clarification: clarificationStub({
                     pending: {
                         prompt: 'show revenue split by team',
-                        questions: [
-                            {
-                                question: 'Over time, or one period?',
-                                options: ['Over time', 'One period'],
-                            },
-                        ],
+                        questions: ['Over time, or one period?'],
                     },
                     answers: [''],
                     answer,
@@ -1910,16 +1907,13 @@ describe('BuilderPromptBar', () => {
         );
         expect(composer).toBeDisabled();
         expect(screen.getByLabelText('Send')).toBeDisabled();
+        expect(screen.getByText('0 of 1 answered')).toBeInTheDocument();
 
-        await userEvent.click(
-            screen.getByRole('button', { name: 'Over time' }),
-        );
-        expect(answer).toHaveBeenCalledWith(0, 'Over time');
         await userEvent.type(
-            screen.getByPlaceholderText('Or type your own answer'),
-            'm',
+            screen.getByLabelText('Over time, or one period?'),
+            'monthly',
         );
-        expect(answer).toHaveBeenLastCalledWith(0, 'm');
+        expect(answer).toHaveBeenCalled();
 
         await userEvent.click(screen.getByRole('button', { name: 'Build' }));
 
@@ -1934,12 +1928,7 @@ describe('BuilderPromptBar', () => {
                 clarification: clarificationStub({
                     pending: {
                         prompt: 'show revenue split by team',
-                        questions: [
-                            {
-                                question: 'Over time, or one period?',
-                                options: ['Over time', 'One period'],
-                            },
-                        ],
+                        questions: ['Over time, or one period?'],
                     },
                     answers: [''],
                     build,
@@ -1947,7 +1936,7 @@ describe('BuilderPromptBar', () => {
             }),
         );
 
-        await userEvent.click(screen.getByText('Skip, use defaults'));
+        await userEvent.click(screen.getByText('Skip and build anyway'));
 
         expect(build).toHaveBeenCalledWith(true);
     });

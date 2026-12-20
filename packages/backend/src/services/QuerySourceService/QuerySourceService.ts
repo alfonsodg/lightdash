@@ -8,7 +8,6 @@ import {
     ForbiddenError,
     MAX_SOURCE_QUERIES_PER_SUBMISSION,
     ParameterError,
-    QueryExecutionContext,
     QueryHistoryStatus,
     QuerySourceType,
     UnexpectedServerError,
@@ -17,6 +16,7 @@ import {
     type ApiGetSourceQueryStatusResults,
     type ApiListQuerySourcesResults,
     type ApiScanQuerySourceSchemaResults,
+    type QueryExecutionContext,
     type SourceQuery,
     type SourceQuerySubmission,
 } from '@lightdash/common';
@@ -31,16 +31,9 @@ import { personaliseStoredSharedSignInError } from '../../utils/sharedSignInExpi
 import type { AgentPermissionService } from '../AgentPermissionService/AgentPermissionService';
 import { agentExecutionContext } from '../AiAccessService/agentExecutionContext';
 import { type AsyncQueryService } from '../AsyncQueryService/AsyncQueryService';
-import {
-    REQUEST_AUTHORITY,
-    type DocumentAuthority,
-    type DuckdbQueryPlan,
-    type QueryRunAuthority,
-    type RequestAuthority,
-} from '../AsyncQueryService/types';
+import type { DuckdbQueryPlan } from '../AsyncQueryService/types';
 import { BaseService } from '../BaseService';
-import type { ComposerChartRunContext } from '../ComposerChartService/ComposerChartService';
-import type { ComposerRunBinding } from '../ComposerChartService/ComposerRunBinding';
+import type { DocumentQueryContext } from '../DocumentService/DocumentQueryContext';
 import type { QuerySourceRegistry } from './QuerySourceRegistry';
 import type {
     QuerySourceClient,
@@ -67,15 +60,6 @@ type QuerySourceServiceArguments = {
     queryHistoryModel: QueryHistoryModel;
     featureFlagModel: FeatureFlagModel;
     registry: QuerySourceRegistry;
-};
-
-type SubmitQueriesArgs = SourceQueryExecutionContext & {
-    account: Account;
-    projectUuid: string;
-    queries: SourceQuery[];
-    context: QueryExecutionContext;
-    plans: Record<string, DuckdbQueryPlan>;
-    aiAttribution: SourceQueryAiAttribution | null;
 };
 
 /** One query of a submission with its source and in-request dependencies. */
@@ -461,7 +445,6 @@ export class QuerySourceService extends BaseService {
             userAttributeOverrides,
             invalidateCache,
             plans: {},
-            authority: REQUEST_AUTHORITY,
             aiAttribution,
         });
         return {
@@ -475,50 +458,13 @@ export class QuerySourceService extends BaseService {
         };
     }
 
-    /** The bound entry: runs exactly the binding's stored nodes; agent SQL rules and per-source switches still apply. */
-    async submitComposerRun({
-        account,
-        projectUuid,
-        binding,
-        context,
-        invalidateCache,
-    }: {
-        account: Account;
-        projectUuid: string;
-        binding: ComposerRunBinding;
-        context: ComposerChartRunContext;
-        invalidateCache: boolean;
-    }): Promise<{ queries: InternalSourceQuerySubmission[] }> {
-        binding.assertExecution(account, projectUuid);
-        return this.submit({
-            account,
-            projectUuid,
-            queries: binding.nodes,
-            context,
-            parameters: binding.parameters,
-            userAttributeOverrides: {},
-            invalidateCache,
-            plans: {},
-            authority: { kind: 'composer', binding },
-            aiAttribution: null,
-        });
-    }
-
     /**
      * The ungated submission: no feature flag, no ability check. For callers
      * inside the server that have already authorized what they submit, such
      * as a merge, and that may hand a duckdb node an execution plan by node
      * id. The public endpoint never reaches this directly.
      */
-    async submitQueries(
-        args: SubmitQueriesArgs & {
-            authority: RequestAuthority | DocumentAuthority;
-        },
-    ): Promise<{ queries: InternalSourceQuerySubmission[] }> {
-        return this.submit(args);
-    }
-
-    private async submit({
+    async submitQueries({
         account,
         projectUuid,
         queries,
@@ -528,10 +474,16 @@ export class QuerySourceService extends BaseService {
         userAttributeOverrides,
         invalidateCache,
         plans,
-        authority,
+        documentQueryContext,
         aiAttribution,
-    }: SubmitQueriesArgs & {
-        authority: QueryRunAuthority;
+    }: SourceQueryExecutionContext & {
+        documentQueryContext?: DocumentQueryContext;
+        account: Account;
+        projectUuid: string;
+        queries: SourceQuery[];
+        context: QueryExecutionContext;
+        plans: Record<string, DuckdbQueryPlan>;
+        aiAttribution: SourceQueryAiAttribution | null;
     }): Promise<{ queries: InternalSourceQuerySubmission[] }> {
         const ordered = this.validateQueries(queries, plans);
         QuerySourceService.assertPlansNameDuckdbNodes(ordered, plans);
@@ -555,26 +507,6 @@ export class QuerySourceService extends BaseService {
             await this.assertAgentSqlAccess(account, projectUuid);
         }
 
-        const submission = ordered.map(({ nodeId, query }) => ({
-            ...query,
-            nodeId,
-        }));
-        await Promise.all(
-            ordered.map(({ source, query }) =>
-                source.validateQuery?.({
-                    authority,
-                    account,
-                    projectUuid,
-                    query,
-                    submission,
-                    querySurface,
-                    parameters,
-                    userAttributeOverrides,
-                    invalidateCache,
-                }),
-            ),
-        );
-
         // nodeId -> queryUuid, grown as submissions happen so later queries'
         // node-id references resolve
         const resolvedReferences: Record<string, string> = {};
@@ -582,13 +514,12 @@ export class QuerySourceService extends BaseService {
         for (const entry of ordered) {
             // eslint-disable-next-line no-await-in-loop -- dependency order: later submits need earlier queryUuids
             const { queryUuid, cacheHit } = await entry.source.submitQuery({
-                authority,
+                ...(documentQueryContext ? { documentQueryContext } : {}),
                 account,
                 projectUuid,
                 context,
                 querySurface,
                 query: entry.query,
-                submission,
                 resolvedReferences: { ...resolvedReferences },
                 parameters,
                 userAttributeOverrides,
@@ -642,7 +573,6 @@ export class QuerySourceService extends BaseService {
                 externalNodeCount: count(QuerySourceType.EXTERNAL),
                 pythonNodeCount: count(QuerySourceType.PYTHON),
                 apiNodeCount: count(QuerySourceType.API),
-                mergeNodeCount: count(QuerySourceType.MERGE),
             },
         });
     }
@@ -673,6 +603,7 @@ export class QuerySourceService extends BaseService {
         projectUuid: string,
         queryUuids: string[],
     ): Promise<ApiGetSourceQueryStatusResults> {
+        await this.throwIfComposeSqlRunnerDisabled(account);
         if (queryUuids.length === 0) {
             throw new ParameterError('Provide at least one query uuid');
         }
@@ -682,10 +613,6 @@ export class QuerySourceService extends BaseService {
             );
         }
 
-        let composeSqlRunnerCheck: Promise<void> | null = null;
-        const assertComposeSqlRunner = () =>
-            (composeSqlRunnerCheck ??=
-                this.throwIfComposeSqlRunnerDisabled(account));
         const connectionReader =
             account.authentication.type === 'oauth' &&
             account.authentication.agentConnectionGrant != null;
@@ -699,18 +626,8 @@ export class QuerySourceService extends BaseService {
                 );
                 const connection =
                     connectionReader || isConnectionProducedQuery(queryHistory);
-                // A composer chart node is readable only while its reader can view the chart
-                const stamped =
-                    queryHistory.requestParameters?.composerChartSource !==
-                    undefined;
-                // Composer chart nodes are polled under the chart's own flag, checked at run
-                if (!stamped) await assertComposeSqlRunner();
-                const check =
-                    connection || stamped
-                        ? this.getAsyncQueryService?.()
-                        : null;
-                if ((connection || stamped) && !check)
-                    throw new ForbiddenError();
+                const check = connection ? this.getAsyncQueryService?.() : null;
+                if (connection && !check) throw new ForbiddenError();
                 if (check) {
                     await check.assertCanReadStoredResults(
                         account,

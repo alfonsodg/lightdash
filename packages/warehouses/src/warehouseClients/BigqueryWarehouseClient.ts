@@ -54,6 +54,7 @@ import {
     type WarehouseNestedColumnShape,
     type WarehouseQueryEstimate,
 } from '@lightdash/common';
+import { pipeline, Transform } from 'stream';
 import {
     WarehouseCatalog,
     WarehouseExecuteAsyncQuery,
@@ -66,12 +67,8 @@ import {
     processPromisesInBatches,
 } from '../utils/processPromisesInBatches';
 import { normalizeUnicode } from '../utils/sql';
-import { createRowBatchProcessor } from '../utils/streamRows';
 import WarehouseBaseClient from './WarehouseBaseClient';
 import WarehouseBaseSqlBuilder from './WarehouseBaseSqlBuilder';
-
-export const BIGQUERY_RESULTS_PAGE_SIZE = 5000;
-const BIGQUERY_CONVERSION_BATCH_SIZE = 64;
 
 const MAX_RECOMMENDATION_PROJECTS = 8;
 const MAX_RECOMMENDATION_REGIONS_PER_PROJECT = 3;
@@ -821,50 +818,37 @@ export class BigqueryWarehouseClient extends WarehouseBaseClient<CreateBigqueryC
     private async streamResults(
         job: Job,
         streamCallback: (
-            data: WarehouseResults['rows'],
+            data: WarehouseResults['rows'][number],
         ) => void | Promise<void>,
         options: QueryResultsOptions = {},
     ) {
-        const processRows = createRowBatchProcessor(parseRow, streamCallback);
-        let nextQuery: QueryResultsOptions | null = options;
-        while (nextQuery) {
-            const [rows, query, response]: QueryRowsResponse =
-                // eslint-disable-next-line no-await-in-loop
-                await job.getQueryResults({
-                    ...nextQuery,
-                    autoPaginate: false,
-                    maxResults: BIGQUERY_RESULTS_PAGE_SIZE,
-                    skipParsing: true,
-                });
-            if (rows.length > 0) {
-                if (!response?.schema) {
-                    throw new WarehouseQueryError(
-                        'Query response has no schema',
-                    );
-                }
-                for (
-                    let offset = 0;
-                    offset < rows.length;
-                    offset += BIGQUERY_CONVERSION_BATCH_SIZE
-                ) {
-                    // eslint-disable-next-line no-underscore-dangle
-                    const converted = BigQuery.mergeSchemaWithRows_(
-                        response.schema,
-                        rows.slice(
-                            offset,
-                            offset + BIGQUERY_CONVERSION_BATCH_SIZE,
-                        ),
-                        {
-                            wrapIntegers: options.wrapIntegers ?? false,
-                            parseJSON: options.parseJSON ?? false,
-                        },
-                    );
-                    // eslint-disable-next-line no-await-in-loop
-                    await processRows(converted);
-                }
-            }
-            nextQuery = query ?? null;
-        }
+        return new Promise<void>((resolve, reject) => {
+            pipeline(
+                job.getQueryResultsStream(options),
+                new Transform({
+                    objectMode: true,
+                    async transform(chunk, _encoding, callback) {
+                        try {
+                            const chunkParsed = parseRow(chunk);
+                            await streamCallback(chunkParsed);
+                            callback();
+                        } catch (err) {
+                            if (err instanceof Error) {
+                                callback(err);
+                            } else {
+                                callback(new Error(String(err)));
+                            }
+                        }
+                    },
+                }),
+                (err: NodeJS.ErrnoException | null) => {
+                    if (err) {
+                        reject(err);
+                    }
+                    resolve();
+                },
+            );
+        });
     }
 
     async streamQuery(
@@ -886,7 +870,7 @@ export class BigqueryWarehouseClient extends WarehouseBaseClient<CreateBigqueryC
                 BigqueryWarehouseClient.getFieldsFromResponse(resultsMetadata);
 
             await this.streamResults(job, (chunk) =>
-                streamCallback({ fields, rows: chunk }),
+                streamCallback({ fields, rows: [chunk] }),
             );
         } catch (e: unknown) {
             this.throwIfGoogleOauthTokenError(e);
@@ -1358,7 +1342,7 @@ export class BigqueryWarehouseClient extends WarehouseBaseClient<CreateBigqueryC
             if (resultsStreamCallback) {
                 const fetchPhaseStart = performance.now();
                 await this.streamResults(job, (row) =>
-                    resultsStreamCallback(row, fields),
+                    resultsStreamCallback([row], fields),
                 );
                 fetchMs = performance.now() - fetchPhaseStart;
             }

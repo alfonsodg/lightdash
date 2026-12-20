@@ -17,7 +17,6 @@ import {
 import ErrorState from '../../components/common/ErrorState';
 import Page from '../../components/common/Page/Page';
 import ForbiddenPanel from '../../components/ForbiddenPanel';
-import { useDefaultAiAgent } from '../../ee/features/aiCopilot/components/Launcher/useDefaultAiAgent';
 import { useExplores } from '../../hooks/useExplores';
 import { useProject } from '../../hooks/useProject';
 import { useServerFeatureFlag } from '../../hooks/useServerOrClientFeatureFlag';
@@ -38,11 +37,6 @@ import {
     type StudioRoute,
 } from './urls';
 import { type StudioPermissions } from './useSemanticStudio';
-import {
-    foldDraftExplores,
-    StudioCheckoutProvider,
-    useStudioCheckoutState,
-} from './useStudioCheckout';
 import { WorkbenchView } from './WorkbenchView';
 
 const SemanticStudioPage: FC = () => {
@@ -59,6 +53,9 @@ const SemanticStudioPage: FC = () => {
         [navigate, projectUuid],
     );
     const { user } = useApp();
+    const externalSourcesFlag = useServerFeatureFlag(
+        FeatureFlags.ExternalSources,
+    );
     const liveSourcesFlag = useServerFeatureFlag(FeatureFlags.ApiQuerySources);
     const {
         data: project,
@@ -68,9 +65,10 @@ const SemanticStudioPage: FC = () => {
     const explores = useExplores(projectUuid, true);
     const ability = user.data?.ability;
     const organizationUuid = user.data?.organizationUuid;
+    const isExternalSourcesEnabled = !!externalSourcesFlag.data?.enabled;
     const isLiveSourcesEnabled = !!liveSourcesFlag.data?.enabled;
     // A kind whose feature flag is off can't be added or managed, matching
-    // project settings.
+    // the Explorer and project settings.
     const permissions = useMemo((): StudioPermissions | null => {
         if (!ability || !organizationUuid || !projectUuid) return null;
         const granted = getStudioPermissions(
@@ -80,9 +78,16 @@ const SemanticStudioPage: FC = () => {
         );
         return {
             ...granted,
+            files: granted.files && isExternalSourcesEnabled,
             live: granted.live && isLiveSourcesEnabled,
         };
-    }, [ability, organizationUuid, projectUuid, isLiveSourcesEnabled]);
+    }, [
+        ability,
+        organizationUuid,
+        projectUuid,
+        isExternalSourcesEnabled,
+        isLiveSourcesEnabled,
+    ]);
     const canOpen =
         !!ability &&
         !!organizationUuid &&
@@ -109,34 +114,21 @@ const SemanticStudioPage: FC = () => {
             : undefined,
     );
 
-    // Asked for now, so the change and its chat load alongside the explores and not after them.
-    const checkout = useStudioCheckoutState(projectUuid ?? '');
-    const checkedOutDraft = checkout.shown?.draft ?? null;
-    useDefaultAiAgent(projectUuid);
-
     const realProject = useMemo(
         () =>
             project && explores.data
                 ? buildRealProject({
                       project,
-                      explores: foldDraftExplores(
-                          explores.data,
-                          checkedOutDraft,
-                      ),
+                      explores: explores.data,
                       externalSources: externalSources.data ?? [],
                       liveConnections: liveConnections.data ?? [],
                   })
                 : null,
-        [
-            project,
-            explores.data,
-            checkedOutDraft,
-            externalSources.data,
-            liveConnections.data,
-        ],
+        [project, explores.data, externalSources.data, liveConnections.data],
     );
 
     if (
+        externalSourcesFlag.isInitialLoading ||
         liveSourcesFlag.isInitialLoading ||
         isProjectLoading ||
         explores.isInitialLoading ||
@@ -176,15 +168,13 @@ const SemanticStudioPage: FC = () => {
 
     return (
         <Page title="Semantic Layer" withFullHeight noContentPadding>
-            <StudioCheckoutProvider value={checkout}>
-                <WorkbenchView
-                    project={realProject}
-                    permissions={permissions}
-                    canOpenSettings={canOpenSettings}
-                    route={route}
-                    onNavigate={onNavigate}
-                />
-            </StudioCheckoutProvider>
+            <WorkbenchView
+                project={realProject}
+                permissions={permissions}
+                canOpenSettings={canOpenSettings}
+                route={route}
+                onNavigate={onNavigate}
+            />
         </Page>
     );
 };

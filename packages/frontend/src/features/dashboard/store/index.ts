@@ -77,19 +77,14 @@ export {
     getSavedDateZoomSettings,
     isSameTilePlacement,
 } from './dashboardEditReducer';
-export type {
-    CanvasBackground,
-    DashboardEditState,
-} from './dashboardEditReducer';
+export type { DashboardEditState } from './dashboardEditReducer';
 export {
     selectActiveTab,
     selectActiveTabUuid,
     selectCanRedoTileLayout,
     selectCanTidyTiles,
     selectCanUndoTileLayout,
-    selectCanvasBackground,
     selectCanvasZoom,
-    selectIsTileSelected,
     selectControlOrder,
     selectControlSections,
     selectDashboardCustomMetrics,
@@ -128,7 +123,6 @@ export {
     selectAllFilterableFieldsMap,
     selectDashboard,
     selectEmbedDashboard,
-    selectFilterableFieldsByTileUuid,
 } from './dashboardSourceSelectors';
 export { getDashboardContextView } from './contextView';
 export * from './hooks';

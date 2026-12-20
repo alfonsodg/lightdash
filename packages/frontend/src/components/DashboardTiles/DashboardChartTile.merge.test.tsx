@@ -8,10 +8,8 @@ import {
     MERGE_TABLE_NAME,
     MergeJoinType,
     MetricType,
-    OTHER_PIVOT_KEY,
     QueryHistoryStatus,
     SupportedDbtAdapter,
-    VizAggregationOptions,
     WarehouseTypes,
     type ApiExploreResults,
     type CompiledDimension,
@@ -20,7 +18,6 @@ import {
     type DashboardFilterRule,
     type ItemsMap,
     type MetricQuery,
-    type PivotValuesColumn,
     type SavedChart,
 } from '@lightdash/common';
 import {
@@ -470,80 +467,6 @@ describe('DashboardChartTile with a merged chart', () => {
     });
 });
 
-describe('DashboardChartTile pivot column limit', () => {
-    const withTotalColumnCount = (
-        totalColumnCount: number,
-        valuesColumns: PivotValuesColumn[] = [],
-    ) => ({
-        resultsData: {
-            ...resultsData,
-            pivotDetails: {
-                totalColumnCount,
-                indexColumn: undefined,
-                valuesColumns,
-                groupByColumns: undefined,
-                sortBy: undefined,
-                originalColumns: {},
-            },
-        },
-    });
-
-    it('warns on the tile when groups were left out of the results', async () => {
-        const { unmount } = renderTile(
-            dashboardChartReadyQuery,
-            withTotalColumnCount(412),
-        );
-
-        expect(
-            await screen.findByRole('img', {
-                name: 'Some groups are not shown',
-            }),
-        ).toBeInTheDocument();
-
-        unmount();
-        await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
-    });
-
-    it.each([
-        ['every group fits', withTotalColumnCount(3)],
-        [
-            'the rest were folded into "Other"',
-            withTotalColumnCount(412, [
-                {
-                    referenceField: SOURCE_A_METRIC,
-                    pivotColumnName: `${SOURCE_A_METRIC}_any_${OTHER_PIVOT_KEY}`,
-                    aggregation: VizAggregationOptions.ANY,
-                    pivotValues: [
-                        {
-                            referenceField: JOIN_KEY,
-                            value: OTHER_PIVOT_KEY,
-                            formatted: 'Other',
-                        },
-                    ],
-                    isOtherGroup: true,
-                },
-            ]),
-        ],
-    ])('does not warn when %s', async (_, tileProps) => {
-        const { container, unmount } = renderTile(
-            dashboardChartReadyQuery,
-            tileProps,
-        );
-
-        await waitFor(() => {
-            expect(
-                container.querySelectorAll('thead th').length,
-            ).toBeGreaterThan(0);
-        });
-        expect(
-            screen.queryByRole('img', { name: 'Some groups are not shown' }),
-        ).not.toBeInTheDocument();
-
-        unmount();
-        await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
-    });
-});
-
 describe('DashboardChartTile custom image export', () => {
     beforeEach(() => {
         exportMocks.parameters = {};
@@ -808,74 +731,5 @@ describe('DashboardChartTile parameters popover', () => {
         expect(
             (await screen.findByText('(from dashboard)')).parentElement,
         ).toHaveTextContent('status: Shipped (from dashboard)');
-    });
-});
-
-describe('DashboardChartTile filters popover', () => {
-    afterEach(() => {
-        cleanup();
-    });
-
-    it('lists the dashboard filters each merge source ran with', async () => {
-        renderTile();
-        fireEvent.click(await screen.findByLabelText('Chart filters'));
-
-        expect(
-            await screen.findByText('Dashboard filters applied:'),
-        ).toBeInTheDocument();
-        expect(screen.getByText(/^Orders ·/).parentElement).toHaveTextContent(
-            'Orders · Status: is completed',
-        );
-        // The payments explore is not loaded, so its field cannot be labelled
-        expect(
-            screen.getByText(
-                'Tried to reference field with unknown id: payments_status',
-            ),
-        ).toBeInTheDocument();
-    });
-
-    it('strikes through a chart filter the dashboard overrides', async () => {
-        renderTile({
-            ...dashboardChartReadyQuery,
-            chart: {
-                ...chart,
-                merge: undefined,
-                metricQuery: {
-                    ...primaryMetricQuery,
-                    filters: {
-                        dimensions: {
-                            id: 'root',
-                            and: [
-                                {
-                                    id: 'chart-status',
-                                    target: { fieldId: 'orders_status' },
-                                    operator: FilterOperator.EQUALS,
-                                    values: ['shipped'],
-                                },
-                            ],
-                        },
-                    },
-                },
-            },
-            executeQueryResponse: {
-                ...dashboardChartReadyQuery.executeQueryResponse,
-                metricQuery: primaryMetricQuery,
-                appliedDashboardFilters: {
-                    dimensions: [statusFilter('orders')],
-                    metrics: [],
-                    tableCalculations: [],
-                },
-                appliedDashboardFiltersBySourceId: undefined,
-            },
-        });
-        fireEvent.click(await screen.findByLabelText('Chart filters'));
-
-        expect(
-            await screen.findByText('Dashboard filter applied:'),
-        ).toBeInTheDocument();
-        expect(screen.getByText('Chart filter:')).toBeInTheDocument();
-        expect(
-            screen.getByText('(overridden by dashboard)').parentElement,
-        ).toHaveTextContent('Status: is shipped (overridden by dashboard)');
     });
 });

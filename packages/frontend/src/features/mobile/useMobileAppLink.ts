@@ -20,8 +20,7 @@ type MintSchedule = { id: number; at: number };
 
 export const useMobileAppLink = ({
     isPaused = false,
-    enabled = true,
-}: { isPaused?: boolean; enabled?: boolean } = {}) => {
+}: { isPaused?: boolean } = {}) => {
     const lightdashApi = useLightdashApi();
     const isVisible = useDocumentVisibility() === 'visible';
 
@@ -83,12 +82,7 @@ export const useMobileAppLink = ({
                 body: undefined,
             }),
         {
-            enabled:
-                enabled &&
-                link !== null &&
-                isVisible &&
-                !hasFailed &&
-                !isPaused,
+            enabled: link !== null && isVisible && !hasFailed && !isPaused,
             refetchInterval: (data) =>
                 data?.scannedAt ? false : MOBILE_APP_LINK_POLL_INTERVAL_MS,
             refetchIntervalInBackground: false,
@@ -101,13 +95,7 @@ export const useMobileAppLink = ({
     const { mutate, isLoading: isMinting } = mint;
     const firedScheduleId = useRef<number | null>(null);
     useEffect(() => {
-        if (
-            !isVisible ||
-            isScanned ||
-            isMinting ||
-            !enabled ||
-            schedule === null
-        ) {
+        if (!isVisible || isScanned || isMinting || schedule === null) {
             return undefined;
         }
         const fire = () => {
@@ -122,7 +110,7 @@ export const useMobileAppLink = ({
         }
         const timer = window.setTimeout(fire, delay);
         return () => window.clearTimeout(timer);
-    }, [isVisible, isScanned, isMinting, enabled, schedule, mutate]);
+    }, [isVisible, isScanned, isMinting, schedule, mutate]);
 
     return {
         link,

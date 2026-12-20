@@ -33,7 +33,7 @@ const defaultProps = {
     isFetchingEarlier: false,
     fetchEarlier: vi.fn(),
     emptyPromptLabel: null,
-    versionTime: 'relative' as const,
+    olderVersionTime: 'relative' as const,
     currentThreadNumber: null as number | null,
     thumbnailSource: null,
 };

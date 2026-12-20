@@ -1,0 +1,42 @@
+.floatingAnchor {
+    position: fixed;
+    right: 24px;
+    bottom: 24px;
+    z-index: 400;
+}
+
+.panel {
+    width: 390px;
+    max-width: calc(100vw - 32px);
+    max-height: 540px;
+    display: flex;
+    flex-direction: column;
+    box-shadow: 0 14px 36px rgba(15, 23, 42, 0.22);
+    border: 1px solid var(--mantine-color-default-border);
+    background: var(--mantine-color-body);
+}
+
+.messagesArea {
+    flex: 1;
+    min-height: 180px;
+    max-height: 290px;
+    overflow-y: auto;
+}
+
+.userBubble {
+    align-self: flex-end;
+    max-width: 86%;
+    padding: 8px 10px;
+    border-radius: 10px;
+    background: var(--mantine-color-indigo-filled);
+    color: #fff;
+}
+
+.assistantBubble {
+    align-self: flex-start;
+    max-width: 92%;
+    padding: 8px 10px;
+    border-radius: 10px;
+    background: var(--mantine-color-default-hover);
+    color: var(--mantine-color-text);
+}

@@ -4,10 +4,10 @@ import {
     TableCalculationType,
 } from '@lightdash/common';
 import {
+    Icon123,
+    IconAbc,
     IconCalendar,
     IconClockHour4,
-    IconHash,
-    IconLetterCase,
     IconMathFunction,
     IconTag,
     IconToggleLeft,
@@ -43,8 +43,8 @@ export const getItemIconName = (
 };
 
 export const FIELD_ICONS = {
-    citation: IconLetterCase,
-    numerical: IconHash,
+    citation: IconAbc,
+    numerical: Icon123,
     calendar: IconCalendar,
     time: IconClockHour4,
     'segmented-control': IconToggleLeft,

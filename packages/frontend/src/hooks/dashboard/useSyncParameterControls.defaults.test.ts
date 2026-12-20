@@ -73,7 +73,6 @@ describe('parameter control defaults on a dashboard without saved controls', () 
             metrics: [],
             controlSections: [],
             haveControlSectionsChanged: false,
-            dateZoomConfigToSave: undefined,
             parameterInputs: {
                 parameterControls: selectParameterControls(state),
                 areParameterControlsSaved:

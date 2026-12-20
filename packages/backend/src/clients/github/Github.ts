@@ -11,7 +11,6 @@ import {
 } from '@lightdash/common';
 import { App } from '@octokit/app';
 import { Octokit as OctokitRest } from '@octokit/rest';
-import { Readable } from 'node:stream';
 import Logger from '../../logging/logger';
 
 const { createAppAuth } = require('@octokit/auth-app');
@@ -347,7 +346,7 @@ export const getLastCommit = async ({
     }
 };
 
-const readGithubFile = async ({
+export const getFileContent = async ({
     fileName,
     owner,
     repo,
@@ -381,14 +380,7 @@ const readGithubFile = async ({
                 response.data.content,
                 'base64',
             ).toString('utf-8');
-            return {
-                content,
-                sha: response.data.sha,
-                // Over 1 MB the API returns no content, so `content` is empty.
-                isTooLarge:
-                    'encoding' in response.data &&
-                    response.data.encoding === 'none',
-            };
+            return { content, sha: response.data.sha };
         }
 
         throw new NotFoundError('file not found');
@@ -405,26 +397,6 @@ const readGithubFile = async ({
     }
 };
 
-export const getFileContent = async (
-    args: Parameters<typeof readGithubFile>[0],
-) => {
-    const { content, sha } = await readGithubFile(args);
-    return { content, sha };
-};
-
-/** Like getFileContent, but a file too large for the API throws instead of reading as empty. */
-export const getWholeFileContent = async (
-    args: Parameters<typeof readGithubFile>[0],
-) => {
-    const { content, sha, isTooLarge } = await readGithubFile(args);
-    if (isTooLarge) {
-        throw new UnexpectedGitError(
-            `file ${args.fileName} is too large to read through the GitHub API`,
-        );
-    }
-    return { content, sha };
-};
-
 /**
  * List every file path in a repo via the GitHub Git Trees API (recursive) — no
  * clone/sandbox. Backs the read-only repo virtual filesystem (`repoShell` tool).
@@ -432,35 +404,6 @@ export const getWholeFileContent = async (
  * `truncated` is true when the repo exceeds the API's tree-entry limit, in which
  * case the returned list is incomplete.
  */
-/** A repository's files at a ref as one gzipped tar stream: a single request, however many files it holds. */
-export const getRepoArchiveStream = async ({
-    owner,
-    repo,
-    ref,
-    token,
-}: {
-    owner: string;
-    repo: string;
-    ref: string;
-    token: string;
-}): Promise<Readable> => {
-    const response = await fetch(
-        `https://api.github.com/repos/${owner}/${repo}/tarball/${encodeURI(ref)}`,
-        {
-            headers: {
-                authorization: `Bearer ${token}`,
-                accept: 'application/vnd.github+json',
-            },
-        },
-    );
-    if (!response.ok || !response.body) {
-        throw new Error(
-            `Could not download ${owner}/${repo}: ${response.status}`,
-        );
-    }
-    return Readable.from(response.body);
-};
-
 export const getRepoTree = async ({
     owner,
     repo,
@@ -474,10 +417,8 @@ export const getRepoTree = async ({
     installationId?: string;
     token?: string;
 }): Promise<{
-    files: { path: string; size: number; sha: string }[];
+    files: { path: string; size: number }[];
     truncated: boolean;
-    /** The tree's own hash: two listings with the same one hold the same files. */
-    sha: string;
 }> => {
     const { octokit, headers } = getOctokit(installationId, token);
     try {
@@ -503,13 +444,8 @@ export const getRepoTree = async ({
             .map((entry) => ({
                 path: entry.path as string,
                 size: entry.size ?? 0,
-                sha: entry.sha ?? '',
             }));
-        return {
-            files,
-            truncated: response.data.truncated ?? false,
-            sha: response.data.sha,
-        };
+        return { files, truncated: response.data.truncated ?? false };
     } catch (error) {
         if (
             error instanceof Error &&
@@ -644,31 +580,6 @@ export const createBranch = async ({
         throw toGitWriteError(error);
     }
 };
-export const deleteBranch = async ({
-    owner,
-    repo,
-    branch,
-    installationId,
-    token,
-}: {
-    owner: string;
-    repo: string;
-    branch: string;
-    installationId?: string;
-    token?: string;
-}): Promise<void> => {
-    const { octokit, headers } = getOctokit(installationId, token);
-    try {
-        await octokit.rest.git.deleteRef({
-            owner,
-            repo,
-            ref: `heads/${branch}`,
-            headers,
-        });
-    } catch (error) {
-        throw toGitWriteError(error);
-    }
-};
 export const getBranchHeadSha = async ({
     owner,
     repo,
@@ -691,48 +602,6 @@ export const getBranchHeadSha = async ({
             headers,
         });
         return data.object.sha;
-    } catch (e) {
-        throw new UnexpectedGitError(getErrorMessage(e));
-    }
-};
-
-/** The files that differ between a commit and a later one; null when `head` does not simply follow `base`, or there are too many to list. */
-export const getFilesChangedSince = async ({
-    owner,
-    repo,
-    base,
-    head,
-    installationId,
-    token,
-}: {
-    owner: string;
-    repo: string;
-    base: string;
-    head: string;
-    installationId?: string;
-    token?: string;
-}): Promise<string[] | null> => {
-    const { octokit, headers } = getOctokit(installationId, token);
-    try {
-        const { data } = await octokit.rest.repos.compareCommitsWithBasehead({
-            owner,
-            repo,
-            basehead: `${base}...${head}`,
-            // Files are listed on the first page whatever its size; commits are not needed.
-            per_page: 1,
-            headers,
-        });
-        if (data.status === 'identical') return [];
-        const files = data.files ?? [];
-        // The compare lists at most 300 files.
-        if (data.status !== 'ahead' || files.length >= 300) return null;
-        return [
-            ...new Set(
-                files.flatMap(({ filename, previous_filename: previous }) =>
-                    previous ? [filename, previous] : [filename],
-                ),
-            ),
-        ];
     } catch (e) {
         throw new UnexpectedGitError(getErrorMessage(e));
     }
@@ -955,26 +824,19 @@ export const listReposAccessibleToUser = async ({
     }
 };
 
-export const getInstallationAccessToken = async (
+export const getInstallationToken = async (
     installationId: string,
-): Promise<{ token: string; expiresAt: string }> => {
+): Promise<string> => {
     try {
         const octokit = getOctokitRestForApp(installationId);
         const response = await octokit.rest.apps.createInstallationAccessToken({
             installation_id: parseInt(installationId, 10),
         });
-        return {
-            token: response.data.token,
-            expiresAt: response.data.expires_at,
-        };
+        return response.data.token;
     } catch (error) {
         throw new UnexpectedGitError(getErrorMessage(error));
     }
 };
-
-export const getInstallationToken = async (
-    installationId: string,
-): Promise<string> => (await getInstallationAccessToken(installationId)).token;
 
 export const updateFile = async ({
     owner,
@@ -1167,8 +1029,6 @@ export const getPullRequest = async ({
     state: 'open' | 'closed';
     merged: boolean;
     headRef: string;
-    /** The head commit, kept by GitHub after the branch is deleted. */
-    headSha: string;
     /** Full name (`owner/repo`) of the PR's head — differs from the base when the PR comes from a fork. */
     headRepoFullName: string | null;
     /** GitHub's mergeability (null until GitHub finishes computing it). */
@@ -1199,7 +1059,6 @@ export const getPullRequest = async ({
             state: response.data.state === 'closed' ? 'closed' : 'open',
             merged: response.data.merged === true,
             headRef: response.data.head.ref,
-            headSha: response.data.head.sha,
             headRepoFullName: response.data.head.repo?.full_name ?? null,
             mergeable: response.data.mergeable,
             mergeableState: response.data.mergeable_state,
@@ -1268,32 +1127,22 @@ export const mergePullRequest = async ({
 }): Promise<{ merged: boolean; sha: string | null }> => {
     const { octokit, headers } = getOctokit(installationId, token);
 
-    let lastError: unknown;
-    // A repository can switch any of these off, and GitHub then refuses that one by name.
-    for (const mergeMethod of ['merge', 'squash', 'rebase'] as const) {
-        try {
-            // eslint-disable-next-line no-await-in-loop
-            const response = await octokit.rest.pulls.merge({
-                owner,
-                repo,
-                pull_number: pullNumber,
-                sha,
-                merge_method: mergeMethod,
-                headers,
-            });
+    try {
+        const response = await octokit.rest.pulls.merge({
+            owner,
+            repo,
+            pull_number: pullNumber,
+            sha,
+            headers,
+        });
 
-            return {
-                merged: response.data.merged === true,
-                sha: response.data.sha ?? null,
-            };
-        } catch (e) {
-            lastError = e;
-            if (!/not allowed on this repository/i.test(getErrorMessage(e))) {
-                break;
-            }
-        }
+        return {
+            merged: response.data.merged === true,
+            sha: response.data.sha ?? null,
+        };
+    } catch (e) {
+        throw new UnexpectedGitError(getErrorMessage(e));
     }
-    throw new UnexpectedGitError(getErrorMessage(lastError));
 };
 
 // Closes a PR without merging it (sets state to `closed`). Reversible — it can

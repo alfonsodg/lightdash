@@ -76,11 +76,6 @@ export type ApiSourceIncompatibility = {
     fields: FieldId[];
     with: FieldId[];
     reason: string;
-    /**
-     * Only selected fields clash; filtering on them is fine. For APIs that
-     * filter on a field they can't group by, like a search total by author.
-     */
-    selectedOnly?: true;
 };
 
 /**
@@ -92,11 +87,6 @@ export type ApiSourceExplore = {
     integration: ApiConnectorType;
     /** Version of the integration's semantic layer that built the explore. */
     baseVersion: number;
-    /**
-     * Hash of what the integration's code defines for this explore. Absent on
-     * explores built before hashes, which counts as out of date.
-     */
-    definitionHash?: string;
     filterGroups: {
         or: boolean;
         nested: boolean;

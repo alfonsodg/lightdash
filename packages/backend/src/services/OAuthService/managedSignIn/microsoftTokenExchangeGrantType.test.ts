@@ -16,7 +16,6 @@ const sessionUser = {
 const client = {
     id: 'lightdash-mobile',
     grants: [],
-    redirectUris: ['com.lightdash.mobile://oauth/callback'],
 } as unknown as OAuth2Server.Client;
 
 const createRequest = (body: Record<string, unknown>) =>
@@ -73,26 +72,6 @@ const validBody = {
 };
 
 describe('MicrosoftTokenExchangeGrantType', () => {
-    it.each([
-        ['a web redirect', ['https://client.example/callback']],
-        ['a loopback redirect', ['http://localhost:8765/callback']],
-        ['no redirect', undefined],
-    ])(
-        'refuses a client with %s before it reads the subject token',
-        async (_label, redirectUris) => {
-            const { grant, exchangeIdToken, saveToken } = createGrant();
-
-            await expect(
-                grant.handle(createRequest(validBody), {
-                    ...client,
-                    redirectUris,
-                } as unknown as OAuth2Server.Client),
-            ).rejects.toMatchObject({ name: 'unauthorized_client' });
-            expect(exchangeIdToken).not.toHaveBeenCalled();
-            expect(saveToken).not.toHaveBeenCalled();
-        },
-    );
-
     it('issues a token for the exchanged user', async () => {
         const { grant, exchangeIdToken, saveToken } = createGrant();
 
@@ -241,44 +220,6 @@ describe('MicrosoftTokenExchangeGrantType', () => {
             name: 'invalid_grant',
             message: ManagedSignInError.TOKEN_INVALID,
         });
-    });
-
-    it('managed ID-token grant, omitted scope: keeps the unchanged scope call and saved scope', async () => {
-        const registeredClient = {
-            ...client,
-            scopes: ['read', 'write'],
-        } as unknown as OAuth2Server.Client;
-        const validateScope = vi.fn(
-            async (
-                _user: OAuth2Server.User,
-                _client: OAuth2Server.Client,
-                scope: string[] = [],
-            ) => scope,
-        );
-        const { grant, saveToken } = createGrant({
-            validateScope:
-                validateScope as unknown as OAuth2Server.AuthorizationCodeModel['validateScope'],
-        });
-        const { scope: omitted, ...bodyWithoutScope } = validBody;
-
-        const token = await grant.handle(
-            createRequest(bodyWithoutScope),
-            registeredClient,
-        );
-
-        expect(omitted).toBe('read');
-        expect(validateScope).toHaveBeenCalledTimes(1);
-        expect(validateScope).toHaveBeenCalledWith(
-            sessionUser,
-            registeredClient,
-            undefined,
-        );
-        expect(token.scope).toEqual([]);
-        expect(vi.mocked(saveToken)).toHaveBeenCalledWith(
-            expect.objectContaining({ scope: [] }),
-            registeredClient,
-            sessionUser,
-        );
     });
 
     it('rejects a scope the model refuses', async () => {

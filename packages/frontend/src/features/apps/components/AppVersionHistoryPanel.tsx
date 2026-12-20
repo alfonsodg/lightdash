@@ -34,7 +34,6 @@ import {
     getVersionNarration,
     hasVersionNarration,
 } from '../utils/versionNarration';
-import { splitVersionPrompt } from '../utils/versionTitle';
 import classes from './AppVersionHistoryPanel.module.css';
 import AppVersionNarration from './AppVersionNarration';
 import AppVersionThumbnail, {
@@ -67,8 +66,8 @@ export type AppVersionHistoryPanelProps = {
     fetchEarlier: () => void;
     /** Stands in for an empty prompt; null renders the prompt empty. */
     emptyPromptLabel: string | null;
-    /** How every version row shows its time. */
-    versionTime: 'relative' | 'absolute';
+    /** Time shown on versions other than the current one. */
+    olderVersionTime: 'relative' | 'absolute';
     /** Rail with a dot per version beside the rows; false stacks the rows alone. */
     showTimeline?: boolean;
     /** Host-specific content under an entry's prompt. */
@@ -167,11 +166,7 @@ const VersionBuildDetails: FC<{ version: ApiAppVersionSummary }> = ({
             ariaLabel={`Build details for v${version.version}`}
             summary={null}
         >
-            <AppVersionNarration
-                narration={narration}
-                isLive={false}
-                summary={null}
-            />
+            <AppVersionNarration narration={narration} isLive={false} />
         </VersionHistoryDisclosure>
     );
 };
@@ -204,7 +199,7 @@ const AppVersionHistoryPanel: FC<AppVersionHistoryPanelProps> = ({
     isFetchingEarlier,
     fetchEarlier,
     emptyPromptLabel,
-    versionTime,
+    olderVersionTime,
     showTimeline = true,
     renderEntryExtras,
     currentThreadNumber,
@@ -228,10 +223,7 @@ const AppVersionHistoryPanel: FC<AppVersionHistoryPanelProps> = ({
         const label = `v${version.version}`;
         const isUpgrade = version.prompt === APP_UPGRADE_PROMPT_LABEL;
         const promptText = version.prompt || emptyPromptLabel;
-        const { headline, rest: promptDetail } = splitVersionPrompt(
-            version.prompt,
-        );
-        const showRelativeTime = versionTime === 'relative';
+        const showRelativeTime = isCurrent || olderVersionTime === 'relative';
         const tone: Tone = isBuilding
             ? 'building'
             : isFailed
@@ -249,23 +241,13 @@ const AppVersionHistoryPanel: FC<AppVersionHistoryPanelProps> = ({
             onView(isPreviewing || isCurrent ? null : version.version);
 
         const node = (
-            <Box className={classes.entry}>
+            <Box className={classes.entry} data-live={isCurrent || undefined}>
                 <Group gap={7} wrap="nowrap" className={classes.meta}>
                     <VersionPill
                         version={version.version}
                         tone={tone}
                         tooltip={failureReason}
                     />
-                    {isCurrent && (
-                        <Text
-                            component="span"
-                            fz="xs"
-                            fw={500}
-                            className={classes.currentLabel}
-                        >
-                            Current
-                        </Text>
-                    )}
                     {showRelativeTime ? (
                         <RelativeTime at={new Date(version.createdAt)} />
                     ) : (
@@ -280,6 +262,7 @@ const AppVersionHistoryPanel: FC<AppVersionHistoryPanelProps> = ({
                                 <Button
                                     size="compact-xs"
                                     variant="subtle"
+                                    color="gray"
                                     className={classes.action}
                                     leftSection={
                                         <MantineIcon
@@ -299,6 +282,7 @@ const AppVersionHistoryPanel: FC<AppVersionHistoryPanelProps> = ({
                             gap={4}
                             wrap="nowrap"
                             className={classes.actions}
+                            data-visible={isPreviewing || undefined}
                         >
                             {!isCurrent && (
                                 <Button
@@ -334,23 +318,8 @@ const AppVersionHistoryPanel: FC<AppVersionHistoryPanelProps> = ({
                     )}
                 </Group>
                 {promptText && (
-                    <Text
-                        fz="sm"
-                        fw={500}
-                        lineClamp={2}
-                        className={classes.title}
-                    >
-                        {isUpgrade || headline === null ? promptText : headline}
-                    </Text>
-                )}
-                {!isUpgrade && promptDetail !== null && (
-                    <Text
-                        fz="xs"
-                        lineClamp={2}
-                        title={version.prompt}
-                        className={classes.prompt}
-                    >
-                        {promptDetail}
+                    <Text fz="sm" className={classes.prompt}>
+                        {promptText}
                     </Text>
                 )}
                 <VersionAuthor user={version.createdByUser} />

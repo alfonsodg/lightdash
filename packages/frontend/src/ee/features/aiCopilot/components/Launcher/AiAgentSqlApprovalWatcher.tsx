@@ -10,12 +10,10 @@ import {
     useAiAgentStoreSelector,
 } from '../../store/hooks';
 import {
-    getAwaitingQuestions,
     getAwaitingSqlApprovals,
-    getQuestionNotificationContent,
     getSqlApprovalNotificationClickAction,
     getSqlApprovalNotificationContent,
-    type AwaitingUserInput,
+    type AwaitingSqlApproval,
 } from '../../utils/sqlApprovalNotification';
 import { isThreadSqlAutoApproved } from '../ChatElements/ToolCalls/useSqlAutoApprove';
 import { useIsLauncherHidden } from './useIsLauncherHidden';
@@ -27,8 +25,7 @@ const canShowNotification = () =>
 
 /**
  * Notifies, while the tab is in the background, when a live agent turn waits
- * on the user's SQL approval or asks them a question. Each tool call is
- * considered once.
+ * on the user's SQL approval. Each tool call is considered once.
  */
 export const AiAgentSqlApprovalWatcher: FC = () => {
     const streams = useAiAgentStoreSelector(
@@ -48,7 +45,7 @@ export const AiAgentSqlApprovalWatcher: FC = () => {
     const handledToolCallIdsRef = useRef(new Set<string>());
 
     const openThread = useCallback(
-        ({ projectUuid, agentUuid, threadUuid }: AwaitingUserInput) => {
+        ({ projectUuid, agentUuid, threadUuid }: AwaitingSqlApproval) => {
             const action = getSqlApprovalNotificationClickAction({
                 threadUuid,
                 pathname,
@@ -85,20 +82,10 @@ export const AiAgentSqlApprovalWatcher: FC = () => {
     useEffect(() => {
         if (isEmbed) return;
         const handled = handledToolCallIdsRef.current;
-        const awaiting = [
-            ...getAwaitingSqlApprovals(
-                Object.values(streams),
-                isThreadSqlAutoApproved,
-            ).map((approval) => ({
-                approval,
-                getContent: getSqlApprovalNotificationContent,
-            })),
-            ...getAwaitingQuestions(Object.values(streams)).map((approval) => ({
-                approval,
-                getContent: getQuestionNotificationContent,
-            })),
-        ];
-        awaiting.forEach(({ approval, getContent }) => {
+        getAwaitingSqlApprovals(
+            Object.values(streams),
+            isThreadSqlAutoApproved,
+        ).forEach((approval) => {
             if (handled.has(approval.toolCallId)) return;
             handled.add(approval.toolCallId);
             if (!canShowNotification()) return;
@@ -111,7 +98,9 @@ export const AiAgentSqlApprovalWatcher: FC = () => {
                     approval.agentUuid,
                 ),
             );
-            const content = getContent(agent?.name ?? null);
+            const content = getSqlApprovalNotificationContent(
+                agent?.name ?? null,
+            );
             try {
                 const notification = new Notification(content.title, {
                     body: content.body,

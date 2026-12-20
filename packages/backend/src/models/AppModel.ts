@@ -562,22 +562,6 @@ export class AppModel {
             });
     }
 
-    /** Sets the snapshot once; later calls keep the first one. */
-    async freezeVersionConsumerDataReferences(
-        appId: string,
-        version: number,
-        dataReferences: PersistedDataAppDataReferences,
-    ): Promise<void> {
-        await this.database(AppVersionsTableName)
-            .where({ app_id: appId, version })
-            .whereNull('consumer_data_references')
-            .update({
-                consumer_data_references: JSON.stringify(
-                    dataReferences,
-                ) as unknown as PersistedDataAppDataReferences,
-            });
-    }
-
     async updateVersionStatus(
         appId: string,
         version: number,
@@ -1396,8 +1380,7 @@ export class AppModel {
                 `${AppsTableName}.description`,
                 `${AppsTableName}.icon`,
                 `${AppsTableName}.add_analysis_dismissed_at`,
-                // Aliased: `app_versions.*` already has the version author's uuid.
-                `${AppsTableName}.created_by_user_uuid as app_created_by_user_uuid`,
+                `${AppsTableName}.created_by_user_uuid`,
                 `${AppsTableName}.space_uuid`,
                 `${SpaceTableName}.name as space_name`,
                 `${AppsTableName}.template`,
@@ -1427,7 +1410,7 @@ export class AppModel {
                 description: string;
                 icon: string | null;
                 add_analysis_dismissed_at: Date | null;
-                app_created_by_user_uuid: string;
+                created_by_user_uuid: string;
                 space_uuid: string | null;
                 space_name: string | null;
                 template: DbApp['template'];
@@ -1452,7 +1435,7 @@ export class AppModel {
             description,
             icon,
             add_analysis_dismissed_at: addAnalysisDismissedAt,
-            app_created_by_user_uuid: createdByUserUuid,
+            created_by_user_uuid: createdByUserUuid,
             space_uuid: spaceUuid,
             space_name: spaceName,
             template,
@@ -1474,7 +1457,7 @@ export class AppModel {
                     description: string;
                     icon: string | null;
                     add_analysis_dismissed_at: Date | null;
-                    app_created_by_user_uuid: string;
+                    created_by_user_uuid: string;
                     space_uuid: string | null;
                     space_name: string | null;
                     template: DbApp['template'];

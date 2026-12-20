@@ -14,12 +14,6 @@ export enum FeatureFlags {
     OAuthScopeEnforcement = 'oauth-scope-enforcement',
 
     MultiConnectionProjects = 'multi-connection-projects',
-    /**
-     * CLI previews inherit the parent's connection settings on a different
-     * Snowflake warehouse.
-     * Off by default; organization scope; no handler.
-     */
-    PreviewInheritsAcrossWarehouses = 'preview-inherits-across-warehouses',
     /** Extra warehouse connections of a different type to the project's original connection. */
     MixedWarehouseConnections = 'mixed-warehouse-connections',
     /** Backend-provisioned usage analytics projects. */
@@ -87,14 +81,6 @@ export enum FeatureFlags {
      * Disabled by default on Cloud and self-hosted.
      */
     EnableDataAppState = 'enable-data-app-state',
-
-    /**
-     * Per-organization gate for Viewer access to data apps. Viewers open
-     * apps shared with them and run only the queries each app version's
-     * saved data references cover. Disabled by default on Cloud and
-     * self-hosted.
-     */
-    DataAppConsumerAccess = 'data-app-consumer-access',
 
     /**
      * Enable the Hexbin (H3 hexagonal binning) layer type for Map charts.
@@ -165,12 +151,6 @@ export enum FeatureFlags {
     AiFilterExpressions = 'ai-filter-expressions',
 
     /**
-     * Offer AI agents the askUser tool in web app threads: the agent ends its
-     * turn with clickable clarifying questions. Off by default; enable per org.
-     */
-    AiAgentAskUser = 'ai-agent-ask-user',
-
-    /**
      * Enable the async compose SQL endpoint
      * (POST /api/v2/projects/{projectUuid}/query/compose-sql), which runs
      * DuckDB SQL over other queries' results, exposed as named tables via
@@ -191,8 +171,7 @@ export enum FeatureFlags {
     /**
      * Keeps the models of a project that has no dbt connection on the server,
      * and lets the Semantic Studio agent draft changes to them for a person to
-     * apply. On a GitHub dbt project it also saves changes with a script
-     * committed through the GitHub API. Off by default; organization-scoped.
+     * apply. Off by default; organization-scoped.
      */
     SemanticStudioEditing = 'semantic-studio-editing',
 
@@ -201,6 +180,21 @@ export enum FeatureFlags {
      * per-org on demand for enterprise customers.
      */
     AiThreadRetention = 'ai-thread-retention',
+
+    /**
+     * Per-organization gate for experimental surfaces in Lightdash Desktop.
+     * Desktop reads it once per sign-in. Off by default; enable per org.
+     */
+    DesktopExperiments = 'desktop-experiments',
+
+    /**
+     * External data sources: upload CSV files or connect Google Sheets as
+     * project tables. Tables are ingested to typed parquet in object storage,
+     * generated as explores (ExploreType.EXTERNAL_SOURCE), and queried on the
+     * DuckDB compose engine — so this requires the enterprise pre-aggregates
+     * engine and its S3 configuration. Off by default.
+     */
+    ExternalSources = 'external-sources',
 
     /**
      * Prevent users from deleting their own AI agent threads. Admins can
@@ -227,11 +221,6 @@ export enum FeatureFlags {
      */
     AiAgentBattleMode = 'ai-agent-battle-mode',
     /**
-     * Slack agent answers send eligible bar/line charts as native charts. Off by default; standard
-     * resolver for the prompt author: ENV enable/disable lists, then user → org override → default.
-     */
-    AiAgentSlackNativeCharts = 'ai-agent-slack-native-charts',
-    /**
      * Organization-scoped: keep dbt's partial_parse.msgpack from a compile on
      * the worker and seed the next compile of the same project and dbt source
      * with it, so `dbt ls` re-parses only changed files. dbt checks file
@@ -251,33 +240,15 @@ export enum FeatureFlags {
      */
     MobileSettings = 'mobile-settings',
     /**
-     * Organization-scoped: the Billing page under Organization settings, which
-     * opens the customer billing portal. Cloud and development modes only.
-     * Off by default.
-     */
-    BillingPortal = 'billing-portal',
-    /**
      * Organization-scoped: the sign-in step on the Mobile page and its
      * endpoints. Off by default until an app release supports QR sign-in.
      */
     MobileQrSignIn = 'mobile-qr-sign-in',
     /**
-     * Organization-scoped, on by default: the organization can use the mobile
-     * apps. An organization override set to off denies every mobile sign-in
-     * and every token issued to a mobile app. User overrides are ignored.
-     */
-    MobileAppAccess = 'mobile-app-access',
-    /**
      * Organization-scoped, off by default: BigQuery workload identity federation.
      * Only enable on instances whose pods run as their own Google service account.
      */
     BigqueryWorkloadIdentityAuth = 'bigquery-workload-identity-auth',
-    /**
-     * Organization-scoped, off by default: "Sign in with Google" for BigQuery
-     * also requests drive.readonly, so Google Sheets-backed tables can be queried.
-     * Restricted scope: only enable once the instance's OAuth app is verified for it.
-     */
-    BigqueryOAuthDriveAccess = 'bigquery-oauth-drive-access',
     /**
      * Organization-scoped: org admins can bring their own AI provider keys,
      * restrict model visibility, and route those keys through a custom base
@@ -293,10 +264,10 @@ export enum FeatureFlags {
      */
     DashboardFitToScreenDefault = 'dashboard-fit-to-screen-default',
     /**
-     * Org-scoped, off: composer charts as dashboard tiles. Not for orgs embedding with
-     * @lightdash/sdk < 3.245.0 (first with PR #32548): older SDKs crash the whole embed.
+     * Organization-scoped: health surface for the isolated analytics-agent
+     * extension. Off by default; enable per org for vetted organizations.
      */
-    ComposerCharts = 'composer-charts',
+    AgentBi = 'agent-bi',
 }
 
 export type FeatureFlag = {

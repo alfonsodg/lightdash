@@ -7,14 +7,15 @@ import {
     IconLayoutDashboard,
     IconRoute,
     IconSearch,
-    type TablerIcon,
+    type TablerIconsProps,
 } from '@tabler/icons-react';
+import type { JSX } from 'react';
 import { type LiveActivityToolGroup } from '../LiveActivityCard';
-import { getToolCallFailure, isToolCallUnapproved } from './toolCallFailure';
+import { getToolCallFailure } from './toolCallFailure';
 
 type ActivityTitle = {
     title: string;
-    icon: TablerIcon;
+    icon: (props: TablerIconsProps) => JSX.Element;
 };
 
 const SEARCH_TOOLS = new Set([
@@ -62,11 +63,10 @@ export const getActivityTitle = (
         calls.some(
             (call) =>
                 isTool(call.toolName) &&
-                getToolCallFailure(call, toolResults) === null &&
-                !isToolCallUnapproved(call, toolResults),
+                getToolCallFailure(call, toolResults) === null,
         );
     const hasDashboard = succeeded((n) => n === 'generateDashboard');
-    const hasCreateContent = succeeded((n) => n === 'createContent');
+    const hasCreateContent = toolNames.includes('createContent');
     const hasQuery = succeeded(
         (n) => isComposerQueryToolName(n) || QUERY_TOOLS.has(n),
     );

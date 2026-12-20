@@ -9,7 +9,7 @@ import { z } from 'zod';
 import {
     getSlackTableBlocks,
     SLACK_TABLE_MAX_ROWS,
-    splitSlackDataMessage,
+    splitSlackTableMessage,
     type SlackTablePreview,
 } from './slackTableBlocks';
 
@@ -273,12 +273,7 @@ describe('getSlackTableBlocks', () => {
     });
 });
 
-describe('splitSlackDataMessage', () => {
-    const chart = { type: 'data_visualization' };
-    const buttons = { type: 'actions', elements: [] };
-    const card = { type: 'card' };
-    const feedback = { type: 'context_actions', elements: [] };
-
+describe('splitSlackTableMessage', () => {
     it('moves native tables and everything after them into their own message', () => {
         const citation = { type: 'rich_text', elements: [] };
         const unavailable = getSlackTableBlocks([
@@ -287,41 +282,21 @@ describe('splitSlackDataMessage', () => {
         const tables = getSlackTableBlocks([
             preview([{ month: 'September', revenue: 1200 }]),
         ]);
-        const carousel = { type: 'carousel', elements: [] };
+        const card = { type: 'carousel', elements: [] };
 
         expect(
-            splitSlackDataMessage([
-                citation,
-                ...unavailable,
-                ...tables,
-                carousel,
-            ]),
+            splitSlackTableMessage([citation, ...unavailable, ...tables, card]),
         ).toEqual({
             withAnswer: [citation, ...unavailable],
-            dataMessage: [...tables, carousel],
+            tableMessage: [...tables, card],
         });
     });
 
-    it('posts native charts apart from the answer', () => {
-        const blocks = [chart, buttons, chart, buttons, card, feedback];
-        expect(splitSlackDataMessage(blocks)).toEqual({
-            withAnswer: [],
-            dataMessage: blocks,
+    it('keeps every block with the answer when there is no native table', () => {
+        const blocks = [{ type: 'carousel', elements: [] }];
+        expect(splitSlackTableMessage(blocks)).toEqual({
+            withAnswer: blocks,
+            tableMessage: null,
         });
-    });
-
-    it('keeps answer text out of the data message', () => {
-        const text = { type: 'markdown', text: 'note' };
-        expect(splitSlackDataMessage([chart, text, feedback])).toEqual({
-            withAnswer: [text],
-            dataMessage: [chart, feedback],
-        });
-    });
-
-    it('keeps every block with the answer without native tables or charts', () => {
-        const blocks = [{ type: 'carousel', elements: [] }, feedback];
-        const split = splitSlackDataMessage(blocks);
-        expect(split.withAnswer).toBe(blocks);
-        expect(split.dataMessage).toBeNull();
     });
 });

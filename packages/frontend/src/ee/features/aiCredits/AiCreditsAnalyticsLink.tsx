@@ -43,7 +43,7 @@ const AnalyticsProjectPointer: FC<{ project: AnalyticsProject | null }> = ({
     if (project.hasContentUpdates) {
         return (
             <ArrowLink to={ANALYTICS_SETTINGS_PATH}>
-                View analytics project status
+                Sync your analytics project to get the AI usage dashboard
             </ArrowLink>
         );
     }

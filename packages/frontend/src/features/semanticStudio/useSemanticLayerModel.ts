@@ -1,36 +1,22 @@
 import {
-    assertUnreachable,
     FeatureFlags,
     type ApiError,
     type ApiResponse,
     type SemanticLayerDraft,
-    type SemanticLayerDraftedModels,
-    type SemanticLayerDraftState,
     type SemanticLayerDraftApplyResult,
     type SemanticLayerDraftImpact,
-    type SemanticLayerDraftMoveDirection,
-    type SemanticLayerDraftUsage,
-    type SemanticLayerTouchedField,
     type SemanticLayerModelCode,
     type SemanticLayerStatus,
-    type SemanticLayerStoredModels,
-    type SemanticStudioBranchCompile,
-    type SemanticStudioCheckout,
 } from '@lightdash/common';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useCallback, useEffect, useRef } from 'react';
+import { useCallback } from 'react';
 import useToaster from '../../hooks/toaster/useToaster';
 import { useServerFeatureFlag } from '../../hooks/useServerOrClientFeatureFlag';
-import useApp from '../../providers/App/useApp';
 import { useLightdashApi } from '../../providers/LightdashApi/useLightdashApi';
-import { useCheckedOutView } from './developmentView';
-import { canWriteProjectBranch } from './permissions';
 
-export const DRAFT_KEY = 'semantic-layer-draft';
-const DRAFT_STATE_KEY = 'semantic-layer-draft-state';
+const DRAFT_KEY = 'semantic-layer-draft';
 const MODEL_KEY = 'semantic-layer-model';
 const PENDING_POLL_MS = 2000;
-const DRAFT_POLL_MS = 60_000;
 
 const toUrl = (projectUuid: string, path: string) =>
     `/projects/${projectUuid}/semantic-studio${path}`;
@@ -46,14 +32,9 @@ const useGet = <T extends ApiResponse['results']>(
     enabled: boolean,
     /** Polls while this holds for what was last read. */
     isPending: (data: T) => boolean = () => false,
-    /** How often to read again otherwise; false never does. */
-    idlePollMs: number | false = false,
 ) => {
     const lightdashApi = useLightdashApi();
-    // Not asked for at all while this read is off: some callers sit on pages everyone opens.
-    const flag = useServerFeatureFlag(FeatureFlags.SemanticStudioEditing, {
-        enabled,
-    });
+    const flag = useServerFeatureFlag(FeatureFlags.SemanticStudioEditing);
     return useQuery<T, ApiError>({
         queryKey,
         queryFn: () =>
@@ -64,136 +45,18 @@ const useGet = <T extends ApiResponse['results']>(
             }),
         enabled: enabled && flag.data?.enabled === true,
         refetchInterval: (data) =>
-            data !== undefined && isPending(data)
-                ? PENDING_POLL_MS
-                : idlePollMs,
+            data !== undefined && isPending(data) ? PENDING_POLL_MS : false,
     });
 };
 
-/** Whether this person can change this project's models here and what applying does; undefined until read. */
-export const useSemanticLayerStatus = (projectUuid: string) =>
+/** Whether this person can change this project's models from the server. */
+export const useCanEditSemanticLayer = (projectUuid: string): boolean =>
     useGet<SemanticLayerStatus>(
         ['semantic-layer-status', projectUuid],
         projectUuid,
         '/status',
-        projectUuid !== '',
-    ).data;
-
-export const CHECKOUT_KEY = 'semantic-studio-checkout';
-export const WORKSPACES_KEY = 'semantic-studio-workspaces';
-
-/** The draft this person has checked out, which the whole app shows them; null on what is published. */
-export const useDraftCheckout = (projectUuid: string | undefined) =>
-    useGet<SemanticStudioCheckout | null>(
-        [CHECKOUT_KEY, projectUuid ?? null],
-        projectUuid ?? '',
-        '/checkout',
-        !!projectUuid,
-        (checkout) => checkout?.branchCompile?.status === 'compiling',
-    );
-
-/** The checked-out draft, kept as what every request on this project's pages reads. */
-export const useDraftCheckoutView = (
-    projectUuid: string | undefined,
-    projectUrlIdentifier: string | undefined,
-): SemanticStudioCheckout | null => {
-    const { data } = useDraftCheckout(projectUuid);
-    const sync = useCheckedOutView();
-    const identifiers =
-        data && projectUuid
-            ? [projectUuid, projectUrlIdentifier].filter(Boolean).join(' ')
-            : null;
-    const shown = data
-        ? `${data.workspaceUuid}:${String(data.branchCompile?.compiledAt ?? '')}`
-        : null;
-    useEffect(() => {
-        // Unknown until read; a page that cannot read it keeps what it has.
-        if (data === undefined) return;
-        sync(identifiers, shown);
-    }, [data, identifiers, shown, sync]);
-    return data ?? null;
-};
-
-/** What a draft's branch compile tells the person; null once it is ready. */
-export const describeBranchCompile = (
-    compile: SemanticStudioBranchCompile,
-): string | null => {
-    switch (compile.status) {
-        case 'ready':
-            return null;
-        case 'compiling':
-            return compile.hasExplores
-                ? 'Compiling the latest edit.'
-                : 'Compiling. Published models show until it is ready.';
-        case 'failed':
-            return 'The latest compile failed.';
-        default:
-            return assertUnreachable(compile.status, 'Unknown compile status');
-    }
-};
-
-/** Compiles the checked-out draft's branch again. */
-export const useCompileCheckout = (projectUuid: string) => {
-    const lightdashApi = useLightdashApi();
-    const queryClient = useQueryClient();
-    const { showToastApiError } = useToaster();
-    return useMutation<SemanticStudioCheckout | null, ApiError>({
-        mutationFn: () =>
-            lightdashApi<SemanticStudioCheckout | null>({
-                url: toUrl(projectUuid, '/checkout/compile'),
-                method: 'POST',
-                body: undefined,
-            }),
-        onSuccess: (checkout) =>
-            queryClient.setQueryData([CHECKOUT_KEY, projectUuid], checkout),
-        onError: ({ error }) =>
-            showToastApiError({
-                title: 'Could not compile again',
-                apiError: error,
-            }),
-    });
-};
-
-/** Whether this person can change this project's models here. */
-export const useCanEditSemanticLayer = (projectUuid: string): boolean =>
-    useSemanticLayerStatus(projectUuid)?.enabled === true;
-
-/** Whether changes here go through a draft; false on a dbt project, where the agent edits the repository in a pull request. */
-export const useKeepsSemanticLayerDraft = (projectUuid: string): boolean =>
-    useSemanticLayerStatus(projectUuid)?.appliesAs !== 'dbt_pull_request';
-
-/** Whether applying a draft opens a pull request on the project's repository instead of going live. */
-export const useAppliesAsPullRequest = (projectUuid: string): boolean =>
-    useSemanticLayerStatus(projectUuid)?.appliesAs === 'pull_request';
-
-/** How publishing lands: live here, merged into the repository, or as a pull request for someone who can merge it. */
-export type PublishMode = 'live' | 'merge' | 'pull_request';
-
-export const usePublishMode = (projectUuid: string): PublishMode => {
-    const asPullRequest = useAppliesAsPullRequest(projectUuid);
-    const { user } = useApp();
-    if (!asPullRequest) return 'live';
-    return user.data?.organizationUuid &&
-        canWriteProjectBranch(
-            user.data.ability,
-            user.data.organizationUuid,
-            projectUuid,
-        )
-        ? 'merge'
-        : 'pull_request';
-};
-
-/** The models whose YAML the project keeps; empty for someone who cannot change the project. */
-export const useSemanticLayerStoredModels = (
-    projectUuid: string,
-    enabled: boolean,
-) =>
-    useGet<SemanticLayerStoredModels>(
-        [MODEL_KEY, projectUuid],
-        projectUuid,
-        '/models',
-        enabled,
-    );
+        true,
+    ).data?.enabled === true;
 
 /** A model's YAML and history; null when the project keeps no such model or this person cannot change it. */
 export const useSemanticLayerModel = (projectUuid: string, modelName: string) =>
@@ -205,74 +68,12 @@ export const useSemanticLayerModel = (projectUuid: string, modelName: string) =>
     );
 
 /** This person's draft, replayed on what is live; empty for someone who cannot change the project. */
-export const useSemanticLayerDraft = (
-    projectUuid: string,
-    enabled: boolean = true,
-) =>
+export const useSemanticLayerDraft = (projectUuid: string) =>
     useGet<SemanticLayerDraft>(
         [DRAFT_KEY, projectUuid],
         projectUuid,
         '/draft',
-        enabled,
-    );
-
-/** One of this person's workspaces, replayed on what is live; nothing is read for null. */
-export const useSemanticLayerWorkspaceDraft = (
-    projectUuid: string,
-    workspaceUuid: string | null,
-) =>
-    useGet<SemanticLayerDraft>(
-        [DRAFT_KEY, projectUuid, 'workspace', workspaceUuid],
-        projectUuid,
-        `/workspaces/${workspaceUuid ?? ''}/draft`,
-        workspaceUuid !== null,
-    );
-
-/**
- * Keeps the draft on a page current without reading it on a timer: a cheap
- * value is asked for instead, and the draft is read again only when it changes.
- * Mounted once, on the page that shows the draft.
- */
-export const useDraftFreshness = (projectUuid: string) => {
-    const queryClient = useQueryClient();
-    const { data } = useGet<SemanticLayerDraftState>(
-        [DRAFT_STATE_KEY, projectUuid],
-        projectUuid,
-        '/draft/state',
         true,
-        undefined,
-        DRAFT_POLL_MS,
-    );
-    const seen = useRef<string | null>(null);
-    const fingerprint = data?.fingerprint ?? null;
-    useEffect(() => {
-        if (fingerprint === null) return;
-        const previous = seen.current;
-        seen.current = fingerprint;
-        // The first value is what the draft on screen was already read against.
-        if (previous === null || previous === fingerprint) return;
-        void queryClient.invalidateQueries({
-            queryKey: ['semantic-studio-workspaces', projectUuid],
-        });
-        // A read already under way, as after a write here, sees the change.
-        if (queryClient.isFetching({ queryKey: [DRAFT_KEY, projectUuid] }))
-            return;
-        void queryClient.invalidateQueries({
-            queryKey: [DRAFT_KEY, projectUuid],
-        });
-    }, [fingerprint, projectUuid, queryClient]);
-};
-
-/** The names of the models this person has in development, for pages that only mark them. */
-export const useSemanticLayerDraftedModels = (
-    projectUuid: string,
-    enabled: boolean,
-) =>
-    useGet<SemanticLayerDraftedModels>(
-        [DRAFT_KEY, projectUuid, 'models'],
-        projectUuid,
-        '/draft/models',
-        enabled,
     );
 
 /** What the background check found the draft, or one model of it, would break in saved charts and dashboards. */
@@ -288,51 +89,13 @@ export const useSemanticLayerDraftImpact = (
         ({ status }) => status === 'checking',
     );
 
-/** Saved content that reads a field the draft defines differently or removes. */
-export const useSemanticLayerDraftUsage = (projectUuid: string) =>
-    useGet<SemanticLayerDraftUsage>(
-        [DRAFT_KEY, projectUuid, 'usage'],
-        projectUuid,
-        '/draft/usage',
-        true,
-    );
-
-/** Saved content that reads fields a pull request redefines or removes. */
-export const useSemanticLayerFieldUsage = (
-    projectUuid: string,
-    fields: SemanticLayerTouchedField[],
-) => {
-    const lightdashApi = useLightdashApi();
-    return useQuery<SemanticLayerDraftUsage, ApiError>({
-        queryKey: ['semantic-layer-field-usage', projectUuid, fields],
-        queryFn: () =>
-            lightdashApi<SemanticLayerDraftUsage>({
-                url: toUrl(projectUuid, '/field-usage'),
-                method: 'POST',
-                body: JSON.stringify({ fields }),
-            }),
-        enabled: fields.length > 0,
-        retry: false,
-        staleTime: 60_000,
-    });
-};
-
 export const useRefreshSemanticLayerDraft = (projectUuid: string) => {
     const queryClient = useQueryClient();
     return useCallback(
         () =>
-            // The agent's edit can start a draft and check it out, so everything that reads the draft moves with it.
-            Promise.all(
-                [
-                    [DRAFT_KEY, projectUuid],
-                    [DRAFT_STATE_KEY, projectUuid],
-                    [CHECKOUT_KEY, projectUuid],
-                    [WORKSPACES_KEY, projectUuid],
-                    ['tables'],
-                ].map((queryKey) =>
-                    queryClient.invalidateQueries({ queryKey }),
-                ),
-            ),
+            queryClient.invalidateQueries({
+                queryKey: [DRAFT_KEY, projectUuid],
+            }),
         [queryClient, projectUuid],
     );
 };
@@ -369,17 +132,8 @@ const useWrite = <TResult extends ApiResponse['results'], TInput>({
             Promise.all(
                 [
                     [DRAFT_KEY, projectUuid],
-                    [DRAFT_STATE_KEY, projectUuid],
-                    // Sending a draft gives its workspace a pull request, and publishing ends it.
-                    [WORKSPACES_KEY, projectUuid],
-                    [CHECKOUT_KEY, projectUuid],
-                    // Explore reads the checked-out draft, on this page or any other.
-                    ['tables'],
                     ...(changesLive
-                        ? [
-                              [MODEL_KEY, projectUuid],
-                              ['preAggregateMaterializations', projectUuid],
-                          ]
+                        ? [[MODEL_KEY, projectUuid], ['tables']]
                         : []),
                 ].map((queryKey) =>
                     queryClient.invalidateQueries({ queryKey }),
@@ -387,23 +141,16 @@ const useWrite = <TResult extends ApiResponse['results'], TInput>({
             ),
         onError: ({ error }) => {
             showToastApiError({ title: errorTitle, apiError: error });
-            // A refusal often means the draft on screen is out of date.
-            void queryClient.invalidateQueries({
-                queryKey: [DRAFT_KEY, projectUuid],
-            });
         },
     });
 };
 
 /** Takes the draft live, or one model of it. */
 export const useApplySemanticLayerDraft = (projectUuid: string) =>
-    useWrite<
-        SemanticLayerDraftApplyResult,
-        { model: string | null; merge: boolean }
-    >({
+    useWrite<SemanticLayerDraftApplyResult, string | null>({
         projectUuid,
-        request: ({ model, merge }) => ({
-            path: `${toDraftPath(model)}/apply${merge ? '?merge=true' : ''}`,
+        request: (model) => ({
+            path: `${toDraftPath(model)}/apply`,
             method: 'POST',
             body: undefined,
         }),
@@ -446,48 +193,6 @@ export const useDiscardDraftChange = (projectUuid: string) =>
             body: undefined,
         }),
         errorTitle: 'Could not discard',
-        changesLive: false,
-    });
-
-/** Keeps the draft of a model over what was published to it since. */
-export const useKeepDraftModel = (projectUuid: string) =>
-    useWrite<undefined, { model: string; liveVersion: number | null }>({
-        projectUuid,
-        request: ({ model, liveVersion }) => ({
-            path: `${toDraftPath(model)}/keep`,
-            method: 'POST',
-            body: JSON.stringify({ liveVersion }),
-        }),
-        errorTitle: 'Could not keep your version',
-        changesLive: false,
-    });
-
-/** Leaves one part of a drafted model as it is live. */
-export const useTakeLiveDraftPart = (projectUuid: string) =>
-    useWrite<undefined, { model: string; path: string }>({
-        projectUuid,
-        request: ({ model, path }) => ({
-            path: `${toDraftPath(model)}/take-live`,
-            method: 'POST',
-            body: JSON.stringify({ path }),
-        }),
-        errorTitle: 'Could not take the published version',
-        changesLive: false,
-    });
-
-/** Moves one change one place earlier or later in the draft. */
-export const useMoveDraftChange = (projectUuid: string) =>
-    useWrite<
-        undefined,
-        { draftChangeUuid: string; direction: SemanticLayerDraftMoveDirection }
-    >({
-        projectUuid,
-        request: ({ draftChangeUuid, direction }) => ({
-            path: `/draft/changes/${draftChangeUuid}/move`,
-            method: 'POST',
-            body: JSON.stringify({ direction }),
-        }),
-        errorTitle: 'Could not move',
         changesLive: false,
     });
 
