@@ -67,6 +67,7 @@ export const MainNavBarContent: FC<Props> = ({
     });
     const { health } = useApp();
     const headwayEnabled = health.data?.headway?.enabled;
+    const isEnterpriseLicensed = health.data?.license?.valid !== false;
     const NavGroup = compact ? Group : Button.Group;
 
     const content = (
@@ -134,17 +135,21 @@ export const MainNavBarContent: FC<Props> = ({
                                 <MetricsLink projectUuid={activeProjectUuid} />
                             )}
                             <Suspense fallback={null}>
-                                <AiAgentsButton
-                                    projectUuid={activeProjectUuid}
-                                />
+                                {isEnterpriseLicensed && (
+                                    <AiAgentsButton
+                                        projectUuid={activeProjectUuid}
+                                    />
+                                )}
                                 <AgentBiNavButton
                                     projectUuid={activeProjectUuid}
                                 />
                             </Suspense>
-                            <AutopilotNavButton
-                                projectUuid={activeProjectUuid}
-                                withLabel={compact}
-                            />
+                            {isEnterpriseLicensed && (
+                                <AutopilotNavButton
+                                    projectUuid={activeProjectUuid}
+                                    withLabel={compact}
+                                />
+                            )}
                         </NavGroup>
                         {!compact && (
                             <Omnibar projectUuid={activeProjectUuid} />
@@ -220,13 +225,15 @@ export const MainNavBarContent: FC<Props> = ({
                     {activeProjectUuid && (
                         <>
                             <Omnibar projectUuid={activeProjectUuid} />
-                            <Suspense fallback={null}>
-                                <Box className={classes.compactAiButton}>
-                                    <AiAgentsButton
-                                        projectUuid={activeProjectUuid}
-                                    />
-                                </Box>
-                            </Suspense>
+                            {isEnterpriseLicensed && (
+                                <Suspense fallback={null}>
+                                    <Box className={classes.compactAiButton}>
+                                        <AiAgentsButton
+                                            projectUuid={activeProjectUuid}
+                                        />
+                                    </Box>
+                                </Suspense>
+                            )}
                         </>
                     )}
                     <ActionIcon

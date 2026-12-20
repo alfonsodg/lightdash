@@ -101,7 +101,10 @@ const ProjectSettings: FC<{
     const { data: organization } = useOrganization();
 
     const isSoftDeleteEnabled = health.data?.softDelete?.enabled ?? false;
-    const aiOrganizationSettingsQuery = useAiOrganizationSettings();
+    const isEnterpriseLicensed = health.data?.license?.valid !== false;
+    const aiOrganizationSettingsQuery = useAiOrganizationSettings({
+        enabled: isEnterpriseLicensed,
+    });
     // Must match the backend: the credential list and the project selection
     // both require manage:OrganizationAiAgent, not update:Project.
     const canManageOrgAiAgent =

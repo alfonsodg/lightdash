@@ -16,8 +16,17 @@ vi.mock('../../hooks/useProjectRoute', () => ({
     useOptionalProjectRoute: () => ({ projectUrlIdentifier: 'jaffle-shop' }),
 }));
 
+let mockHealthLicense: { hasLicenseKey: boolean; valid: boolean } | undefined;
+
 vi.mock('../../providers/App/useApp', () => ({
-    default: () => ({ health: { data: { headway: { enabled: false } } } }),
+    default: () => ({
+        health: {
+            data: {
+                headway: { enabled: false },
+                ...(mockHealthLicense ? { license: mockHealthLicense } : {}),
+            },
+        },
+    }),
 }));
 
 vi.mock('../../features/omnibar', () => ({
@@ -55,6 +64,7 @@ vi.mock('./NavBarLogo', () => ({ NavBarLogo: () => null }));
 
 describe('MainNavBarContent compact navigation', () => {
     it('keeps project and account controls in the navigation drawer', async () => {
+        mockHealthLicense = undefined;
         render(
             <MantineProvider env="test">
                 <MemoryRouter>
@@ -86,5 +96,25 @@ describe('MainNavBarContent compact navigation', () => {
             await screen.findByRole('button', { name: 'Switch project' }),
         ).toBeVisible();
         expect(screen.getByRole('button', { name: 'Account' })).toBeVisible();
+    });
+
+    it('skips EE Ask AI button when MIT deployment reports invalid license', () => {
+        mockHealthLicense = { hasLicenseKey: false, valid: false };
+        render(
+            <MantineProvider env="test">
+                <MemoryRouter>
+                    <div id="navbar-header">
+                        <MainNavBarContent
+                            activeProjectUuid="project-1"
+                            activeProjectUrlIdentifier="jaffle-shop"
+                            isLoadingActiveProject={false}
+                        />
+                    </div>
+                </MemoryRouter>
+            </MantineProvider>,
+        );
+
+        expect(screen.getByRole('button', { name: 'Search' })).toBeVisible();
+        expect(screen.queryByRole('button', { name: 'Ask AI' })).toBeNull();
     });
 });
