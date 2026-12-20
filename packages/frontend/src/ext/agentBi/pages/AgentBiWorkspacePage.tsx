@@ -1194,6 +1194,7 @@ const AgentBiWorkspacePage: FC<Props> = ({ dashboardContext = null }) => {
             ) : hasGold ? (
                 <Stack p="md" className={classes.canvas}>
                     <AgentBiPersonalizadoView
+                        attachments={attachments}
                         chatMessages={lines
                             .filter(
                                 (
@@ -1236,6 +1237,12 @@ const AgentBiWorkspacePage: FC<Props> = ({ dashboardContext = null }) => {
                                         line.role === 'assistant',
                                 )?.text ?? null
                         }
+                        onAttachFile={(file) => {
+                            void handleAttachFile(file);
+                        }}
+                        onDeleteAttachment={(attachmentUuid) => {
+                            void handleDeleteAttachment(attachmentUuid);
+                        }}
                         onSendNaturalQuery={(prompt) => {
                             void sendPromptText(prompt);
                         }}

@@ -15,10 +15,12 @@ import {
     Table,
     Text,
     TextInput,
+    Tooltip,
 } from '@mantine/core';
 import {
     IconCopy,
     IconDownload,
+    IconPaperclip,
     IconPlus,
     IconSend,
     IconStar,
@@ -26,7 +28,14 @@ import {
     IconX,
 } from '@tabler/icons-react';
 import EChartsReact from 'echarts-for-react';
-import { useEffect, useMemo, useState, type FC } from 'react';
+import {
+    useEffect,
+    useMemo,
+    useRef,
+    useState,
+    type ChangeEvent,
+    type FC,
+} from 'react';
 import {
     createRemoteTemplate,
     fetchMetricPreview,
@@ -35,6 +44,7 @@ import {
     setRemoteFavorite,
     type AgentBiExploreSummary,
 } from '../api';
+import type { AgentBiThreadAttachment } from '../apiWave3';
 import { useAgentBiPresets } from '../hooks/useAgentBiPresets';
 import classes from './AgentBiDetalladoView.module.css';
 import {
@@ -79,12 +89,15 @@ type PinnedBoardChart = {
 };
 
 type Props = {
+    attachments?: AgentBiThreadAttachment[];
     goldProjectUuid: string;
     explores: AgentBiExploreSummary[];
     streaming: boolean;
     externalPreview: AgentBiQueryPreview | null;
     lastAssistantText: string | null;
     chatMessages?: Array<{ id: string; role: string; text: string }>;
+    onAttachFile?: (file: File) => void;
+    onDeleteAttachment?: (attachmentUuid: string) => void;
     onSendNaturalQuery: (text: string) => void;
 };
 
@@ -129,14 +142,25 @@ const PALETTE = [
  * Template Gallery, driven dynamically by external project presets or explores.
  */
 export const AgentBiPersonalizadoView: FC<Props> = ({
+    attachments = [],
     goldProjectUuid,
     explores,
     streaming,
     externalPreview,
     lastAssistantText,
     chatMessages = [],
+    onAttachFile,
+    onDeleteAttachment,
     onSendNaturalQuery,
 }) => {
+    const fileInputRef = useRef<HTMLInputElement | null>(null);
+    const handleFileSelect = (event: ChangeEvent<HTMLInputElement>) => {
+        const file = event.currentTarget.files?.[0];
+        if (file && onAttachFile) {
+            onAttachFile(file);
+        }
+        event.currentTarget.value = '';
+    };
     const { preset } = useAgentBiPresets(goldProjectUuid);
     const pConfig = preset?.personalizado;
 
@@ -968,7 +992,62 @@ export const AgentBiPersonalizadoView: FC<Props> = ({
                         </Stack>
                     </ScrollArea>
 
+                    {attachments.length > 0 ? (
+                        <Group gap={6} wrap="wrap">
+                            {attachments.map((att) => (
+                                <Badge
+                                    key={att.attachmentUuid}
+                                    size="xs"
+                                    variant="light"
+                                    color="indigo"
+                                    rightSection={
+                                        onDeleteAttachment ? (
+                                            <ActionIcon
+                                                aria-label={`Quitar ${att.filename}`}
+                                                size="xs"
+                                                variant="transparent"
+                                                onClick={() =>
+                                                    onDeleteAttachment(
+                                                        att.attachmentUuid,
+                                                    )
+                                                }
+                                            >
+                                                <IconX size={10} />
+                                            </ActionIcon>
+                                        ) : undefined
+                                    }
+                                >
+                                    {att.filename}
+                                </Badge>
+                            ))}
+                        </Group>
+                    ) : null}
+
                     <Group gap="xs" wrap="nowrap">
+                        {onAttachFile ? (
+                            <>
+                                <input
+                                    ref={fileInputRef}
+                                    type="file"
+                                    hidden
+                                    accept=".csv,.tsv,.json,.txt,.md,.png,.jpg,.jpeg"
+                                    onChange={handleFileSelect}
+                                />
+                                <Tooltip label="Adjuntar archivo (CSV, JSON, MD, TXT, PNG)">
+                                    <ActionIcon
+                                        aria-label="Adjuntar archivo"
+                                        color="gray"
+                                        size="sm"
+                                        variant="light"
+                                        onClick={() =>
+                                            fileInputRef.current?.click()
+                                        }
+                                    >
+                                        <IconPaperclip size={15} />
+                                    </ActionIcon>
+                                </Tooltip>
+                            </>
+                        ) : null}
                         <TextInput
                             className={classes.flex1}
                             placeholder="Ej.: tabla de HH por proyecto y semana"
