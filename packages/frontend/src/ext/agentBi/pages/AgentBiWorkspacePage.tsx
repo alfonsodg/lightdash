@@ -34,6 +34,12 @@ import {
     type AgentBiSkill,
     type AgentBiSuggestionChip,
 } from '../api';
+import {
+    deleteThreadAttachment,
+    fetchThreadAttachments,
+    uploadThreadAttachment,
+    type AgentBiThreadAttachment,
+} from '../apiWave3';
 import AgentBiApprovalCard from '../components/AgentBiApprovalCard';
 import AgentBiCanvasBoard, {
     type CanvasCard,
@@ -238,6 +244,9 @@ const AgentBiWorkspacePage: FC<Props> = ({ dashboardContext = null }) => {
     >(null);
     const [suggestions, setSuggestions] = useState<AgentBiSuggestionChip[]>([]);
     const [projectSkills, setProjectSkills] = useState<AgentBiSkill[]>([]);
+    const [attachments, setAttachments] = useState<AgentBiThreadAttachment[]>(
+        [],
+    );
     const [shareNotice, setShareNotice] = useState<string | null>(null);
     const [title, setTitle] = useState('');
     const [draft, setDraft] = useState('');
@@ -347,6 +356,61 @@ const AgentBiWorkspacePage: FC<Props> = ({ dashboardContext = null }) => {
             cancelled = true;
         };
     }, [projectUuid, activeProjectUuid, activeThread]);
+
+    useEffect(() => {
+        if (!activeProjectUuid || !activeThread) {
+            setAttachments([]);
+            return;
+        }
+        let cancelled = false;
+        void fetchThreadAttachments(activeProjectUuid, activeThread)
+            .then((items) => {
+                if (!cancelled) setAttachments(items);
+            })
+            .catch(() => {
+                if (!cancelled) setAttachments([]);
+            });
+        return () => {
+            cancelled = true;
+        };
+    }, [activeProjectUuid, activeThread]);
+
+    const handleAttachFile = async (file: File) => {
+        let targetThread = activeThread;
+        if (!targetThread) {
+            const created = await create(file.name.slice(0, 60));
+            targetThread = created.threadUuid;
+            setSelectedThread(targetThread);
+        }
+        const buffer = await file.arrayBuffer();
+        const bytes = new Uint8Array(buffer);
+        let binary = '';
+        for (const byte of bytes) {
+            binary += String.fromCharCode(byte);
+        }
+        const uploaded = await uploadThreadAttachment(
+            activeProjectUuid,
+            targetThread,
+            {
+                contentBase64: btoa(binary),
+                filename: file.name,
+                mimeType: file.type || 'text/plain',
+            },
+        );
+        setAttachments((prev) => [uploaded, ...prev]);
+    };
+
+    const handleDeleteAttachment = async (attachmentUuid: string) => {
+        if (!activeThread) return;
+        await deleteThreadAttachment(
+            activeProjectUuid,
+            activeThread,
+            attachmentUuid,
+        );
+        setAttachments((prev) =>
+            prev.filter((item) => item.attachmentUuid !== attachmentUuid),
+        );
+    };
 
     const handleChangeSelectedSchemas = (schemas: string[]) => {
         setSelectedSchemas(schemas);
@@ -1593,13 +1657,22 @@ const AgentBiWorkspacePage: FC<Props> = ({ dashboardContext = null }) => {
                                     </Alert>
                                 ) : null}
                                 <AgentBiRichComposer
+                                    attachments={attachments}
                                     draft={draft}
                                     explores={goldExplores.map((e) => e.name)}
                                     inputAriaLabel={t('rightSidebar.inputAria')}
                                     inputPlaceholder={t(
                                         'rightSidebar.inputPlaceholder',
                                     )}
+                                    onAttachFile={(file) => {
+                                        void handleAttachFile(file);
+                                    }}
                                     onChangeDraft={setDraft}
+                                    onDeleteAttachment={(attachmentUuid) => {
+                                        void handleDeleteAttachment(
+                                            attachmentUuid,
+                                        );
+                                    }}
                                     onSelectPersona={setSelectedPersonaUuid}
                                     onSend={() => void handleSend()}
                                     onSendPrompt={(prompt) =>

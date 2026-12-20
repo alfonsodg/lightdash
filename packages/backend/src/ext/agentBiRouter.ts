@@ -20,6 +20,10 @@ import { createThreadsExtRouter } from './threadsExtRouter';
 import { createVerifiedAnswersExtRouter } from './verifiedAnswersExtRouter';
 import { createViewConfigsExtRouter } from './viewConfigsExtRouter';
 import { createWave3ExtRouter } from './wave3ExtRouter';
+import {
+    createSlackEventsExtRouter,
+    createWave4ExtRouter,
+} from './wave4ExtRouter';
 
 export const agentBiRouter: Router = express.Router({ mergeParams: true });
 
@@ -50,6 +54,10 @@ agentBiRouter.use('/projects/:projectUuid', createPersonasExtRouter());
 agentBiRouter.use('/projects/:projectUuid', createGovernanceExtRouter());
 
 agentBiRouter.use('/projects/:projectUuid', createWave3ExtRouter());
+
+agentBiRouter.use('/projects/:projectUuid', createWave4ExtRouter());
+
+agentBiRouter.use('/integrations/slack', createSlackEventsExtRouter());
 // Returns optional external view/domain presets matched to the active project
 // (loaded from AGENT_BI_PRESETS_PATH when configured; null when unset).
 agentBiRouter.get(

@@ -20,6 +20,8 @@ import {
     fetchScheduledSummaries,
     probeExternalMcp,
     triggerScheduledSummary,
+    updateExternalMcpAuthEnv,
+    updateScheduledSummaryTargetUrl,
     upsertExternalMcp,
     type AgentBiExternalMcp,
     type AgentBiScheduledSummary,
@@ -45,8 +47,10 @@ export const Wave3SchedulesMcpTab: FC<Props> = ({
     const [prompt, setPrompt] = useState('');
     const [cron, setCron] = useState('0 8 * * 1-5');
     const [channel, setChannel] = useState('in_app');
+    const [targetUrl, setTargetUrl] = useState('');
     const [mcpName, setMcpName] = useState('');
     const [mcpUrl, setMcpUrl] = useState('');
+    const [authHeaderEnv, setAuthHeaderEnv] = useState('');
     const [mcpTools, setMcpTools] = useState<string[]>([]);
     const [busy, setBusy] = useState(false);
 
@@ -74,14 +78,22 @@ export const Wave3SchedulesMcpTab: FC<Props> = ({
             setBusy(true);
             onError(null);
             try {
-                await createScheduledSummary(projectUuid, {
+                const created = await createScheduledSummary(projectUuid, {
                     channel,
                     cron: cron.trim(),
                     prompt: prompt.trim(),
                     title: title.trim(),
                 });
+                if (targetUrl.trim()) {
+                    await updateScheduledSummaryTargetUrl(
+                        projectUuid,
+                        created.summaryUuid,
+                        targetUrl.trim(),
+                    );
+                }
                 setTitle('');
                 setPrompt('');
+                setTargetUrl('');
                 await loadAll();
             } catch (err) {
                 onError(
@@ -128,6 +140,13 @@ export const Wave3SchedulesMcpTab: FC<Props> = ({
                         placeholder="Prompt del resumen programado..."
                         value={prompt}
                         onChange={(e) => setPrompt(e.currentTarget.value)}
+                    />
+                    <TextInput
+                        w={220}
+                        size="xs"
+                        placeholder="Webhook / Slack URL (opcional)"
+                        value={targetUrl}
+                        onChange={(e) => setTargetUrl(e.currentTarget.value)}
                     />
                     <Button
                         size="xs"
@@ -184,12 +203,21 @@ export const Wave3SchedulesMcpTab: FC<Props> = ({
         setBusy(true);
         onError(null);
         try {
-            await upsertExternalMcp(projectUuid, {
+            const saved = await upsertExternalMcp(projectUuid, {
+                authMode: authHeaderEnv.trim() ? 'bearer' : 'none',
                 endpointUrl: mcpUrl.trim(),
                 name: mcpName.trim(),
             });
+            if (authHeaderEnv.trim()) {
+                await updateExternalMcpAuthEnv(
+                    projectUuid,
+                    saved.mcpUuid,
+                    authHeaderEnv.trim().toUpperCase(),
+                );
+            }
             setMcpName('');
             setMcpUrl('');
+            setAuthHeaderEnv('');
             await loadAll();
         } catch (err) {
             onError(err instanceof Error ? err.message : 'Error guardando MCP');
@@ -216,6 +244,14 @@ export const Wave3SchedulesMcpTab: FC<Props> = ({
                     placeholder="https://mcp.internal.example/mcp"
                     value={mcpUrl}
                     onChange={(e) => setMcpUrl(e.currentTarget.value)}
+                />
+                <TextInput
+                    w={165}
+                    size="xs"
+                    label="Env Var Token"
+                    placeholder="MCP_DOCS_TOKEN"
+                    value={authHeaderEnv}
+                    onChange={(e) => setAuthHeaderEnv(e.currentTarget.value)}
                 />
                 <Button
                     size="xs"

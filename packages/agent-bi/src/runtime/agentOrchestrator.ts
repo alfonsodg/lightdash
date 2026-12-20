@@ -20,6 +20,7 @@ import {
 } from './agentOrchestratorHelpers';
 import {
     buildSystemPrompt,
+    type OrchestratorAttachment,
     type OrchestratorKnowledgeDoc,
     type OrchestratorPersona,
     type OrchestratorSkill,
@@ -28,6 +29,7 @@ import {
     type RuntimePinnedContext,
 } from './agentPrompt';
 import type { LlmChatClient, LlmChatMessage, LlmChatResult } from './llmClient';
+import { compactThreadHistory } from './threadCompaction';
 
 export {
     buildSystemPrompt,
@@ -100,10 +102,19 @@ export interface OrchestratorToolExecutor {
     ): Promise<unknown>;
 }
 
+export interface ExternalToolBinding {
+    description: string;
+    execute: (input: unknown) => Promise<unknown>;
+    inputSchema: Record<string, unknown>;
+    name: string;
+}
+
 export interface OrchestratorDeps {
     approvals: ApprovalRequester | null;
+    attachments?: OrchestratorAttachment[];
     authorizeContext?: () => Promise<void>;
     catalogMatches: CatalogDocument[];
+    externalTools?: ExternalToolBinding[];
     signal?: AbortSignal;
     getCatalogContext?: () => Promise<{
         catalogMatches: CatalogDocument[];
@@ -175,8 +186,13 @@ export const runAgentTurn = async (
                 toggles: input.policyToggles,
             }).allowed,
     );
+    const externalTools = input.externalTools ?? [];
+    const externalToolMap = new Map(
+        externalTools.map((tool) => [tool.name, tool]),
+    );
     const buildPrompt = (catalogMatches: CatalogDocument[]) =>
         buildSystemPrompt({
+            attachments: input.attachments,
             catalogMatches,
             knowledgeDocs: input.knowledgeDocs,
             memories: input.memories,
@@ -185,20 +201,31 @@ export const runAgentTurn = async (
             projectUuid: input.projectUuid,
             runtimeOverrides: input.runtimeOverrides ?? null,
             skills: input.skills,
-            toolNames: offered.map((entry) => entry.name),
+            toolNames: [
+                ...offered.map((entry) => entry.name),
+                ...externalTools.map((entry) => entry.name),
+            ],
             verifiedAnswers: input.verifiedAnswers,
         });
-    const llmTools = offered.map((entry) => ({
-        description: entry.description,
-        inputSchema: z.toJSONSchema(entry.inputSchema) as Record<
-            string,
-            unknown
-        >,
-        name: entry.name,
-    }));
+    const llmTools = [
+        ...offered.map((entry) => ({
+            description: entry.description,
+            inputSchema: z.toJSONSchema(entry.inputSchema) as Record<
+                string,
+                unknown
+            >,
+            name: entry.name,
+        })),
+        ...externalTools.map((entry) => ({
+            description: entry.description,
+            inputSchema: entry.inputSchema,
+            name: entry.name,
+        })),
+    ];
 
+    const compacted = compactThreadHistory(input.history ?? []);
     const history: LlmChatMessage[] = [
-        ...(input.history ?? []),
+        ...compacted.messages,
         { content: input.userText, role: 'user' },
     ];
     let catalogVisibilitySnapshot: CatalogVisibility | undefined;
@@ -252,20 +279,27 @@ export const runAgentTurn = async (
         let result: unknown;
         const startedAt = Date.now();
         try {
-            const allowedSchemas = input.runtimeOverrides?.allowedSchemas;
-            result = await input.tools.execute(
-                tool,
-                toolInput,
-                input.principal,
-                catalogContext === undefined && !allowedSchemas?.length
-                    ? undefined
-                    : {
-                          ...(allowedSchemas?.length ? { allowedSchemas } : {}),
-                          ...(catalogContext !== undefined
-                              ? { visibility: catalogContext.visibility }
-                              : {}),
-                      },
-            );
+            const externalTool = externalToolMap.get(tool);
+            if (externalTool) {
+                result = await externalTool.execute(toolInput);
+            } else {
+                const allowedSchemas = input.runtimeOverrides?.allowedSchemas;
+                result = await input.tools.execute(
+                    tool,
+                    toolInput,
+                    input.principal,
+                    catalogContext === undefined && !allowedSchemas?.length
+                        ? undefined
+                        : {
+                              ...(allowedSchemas?.length
+                                  ? { allowedSchemas }
+                                  : {}),
+                              ...(catalogContext !== undefined
+                                  ? { visibility: catalogContext.visibility }
+                                  : {}),
+                          },
+                );
+            }
         } catch (error) {
             const message =
                 error instanceof Error ? error.message : 'Tool failed.';

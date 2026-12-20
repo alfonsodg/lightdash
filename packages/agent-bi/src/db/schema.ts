@@ -1,7 +1,7 @@
 export const AGENT_EXT_SCHEMA = 'agent_ext';
 
 export const AGENT_EXT_MIGRATION_VERSION =
-    '0007_agent_ext_wave3_enterprise_parity';
+    '0008_agent_ext_wave4_parity_plus';
 
 export const CATALOG_EMBEDDING_DIMENSIONS = 1536;
 
@@ -10,6 +10,7 @@ export const AGENT_EXT_TABLES = {
     messages: 'messages',
     messageFeedback: 'message_feedback',
     threadShares: 'thread_shares',
+    threadAttachments: 'thread_attachments',
     skills: 'skills',
     auditLogs: 'audit_logs',
     catalogIndex: 'catalog_index',

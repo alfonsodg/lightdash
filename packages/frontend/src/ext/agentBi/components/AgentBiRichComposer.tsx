@@ -1,4 +1,5 @@
 import {
+    ActionIcon,
     Badge,
     Button,
     Group,
@@ -7,22 +8,32 @@ import {
     Stack,
     Text,
     Textarea,
+    Tooltip,
     UnstyledButton,
 } from '@mantine/core';
-import { IconPlayerStop, IconSend } from '@tabler/icons-react';
-import { useMemo, useState, type FC } from 'react';
+import {
+    IconPaperclip,
+    IconPlayerStop,
+    IconSend,
+    IconX,
+} from '@tabler/icons-react';
+import { useMemo, useRef, useState, type ChangeEvent, type FC } from 'react';
 import {
     type AgentBiPersona,
     type AgentBiSkill,
     type AgentBiSuggestionChip,
 } from '../api';
+import { type AgentBiThreadAttachment } from '../apiWave3';
 
 type Props = {
+    attachments?: AgentBiThreadAttachment[];
     draft: string;
     explores: string[];
     inputAriaLabel: string;
     inputPlaceholder: string;
+    onAttachFile?: (file: File) => void;
     onChangeDraft: (next: string) => void;
+    onDeleteAttachment?: (attachmentUuid: string) => void;
     onSelectPersona?: (personaUuid: string | null) => void;
     onSend: () => void;
     onSendPrompt: (prompt: string) => void;
@@ -40,11 +51,14 @@ type Props = {
  * `/skill` command picker, active persona selector, and suggested prompt chips.
  */
 export const AgentBiRichComposer: FC<Props> = ({
+    attachments = [],
     draft,
     explores,
     inputAriaLabel,
     inputPlaceholder,
+    onAttachFile,
     onChangeDraft,
+    onDeleteAttachment,
     onSelectPersona,
     onSend,
     onSendPrompt,
@@ -59,6 +73,15 @@ export const AgentBiRichComposer: FC<Props> = ({
     const [pickerOpen, setPickerOpen] = useState<'mention' | 'skill' | null>(
         null,
     );
+    const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+    const handleFileSelect = (event: ChangeEvent<HTMLInputElement>) => {
+        const file = event.currentTarget.files?.[0];
+        if (file && onAttachFile) {
+            onAttachFile(file);
+        }
+        event.currentTarget.value = '';
+    };
 
     const mentionItems = useMemo(
         () =>
@@ -141,45 +164,104 @@ export const AgentBiRichComposer: FC<Props> = ({
                 onClose={() => setPickerOpen(null)}
             >
                 <Popover.Target>
-                    <Group gap="xs" align="flex-end">
-                        <Textarea
-                            aria-label={inputAriaLabel}
-                            placeholder={inputPlaceholder}
-                            value={draft}
-                            autosize
-                            minRows={1}
-                            maxRows={4}
-                            flex={1}
-                            onChange={(event) =>
-                                handleChange(event.currentTarget.value)
-                            }
-                            onKeyDown={(event) => {
-                                if (event.key === 'Enter' && !event.shiftKey) {
-                                    event.preventDefault();
-                                    onSend();
+                    <Stack gap={6}>
+                        {attachments.length > 0 ? (
+                            <Group gap={6} wrap="wrap">
+                                {attachments.map((att) => (
+                                    <Badge
+                                        key={att.attachmentUuid}
+                                        size="xs"
+                                        variant="light"
+                                        color="indigo"
+                                        rightSection={
+                                            onDeleteAttachment ? (
+                                                <ActionIcon
+                                                    aria-label={`Quitar ${att.filename}`}
+                                                    size="xs"
+                                                    variant="transparent"
+                                                    onClick={() =>
+                                                        onDeleteAttachment(
+                                                            att.attachmentUuid,
+                                                        )
+                                                    }
+                                                >
+                                                    <IconX size={10} />
+                                                </ActionIcon>
+                                            ) : undefined
+                                        }
+                                    >
+                                        {att.filename}
+                                    </Badge>
+                                ))}
+                            </Group>
+                        ) : null}
+                        <Group gap="xs" align="flex-end">
+                            {onAttachFile ? (
+                                <>
+                                    <input
+                                        ref={fileInputRef}
+                                        type="file"
+                                        hidden
+                                        accept=".csv,.tsv,.json,.txt,.md,.png,.jpg,.jpeg"
+                                        onChange={handleFileSelect}
+                                    />
+                                    <Tooltip label="Adjuntar archivo (CSV, JSON, MD, TXT, PNG)">
+                                        <ActionIcon
+                                            aria-label="Adjuntar archivo"
+                                            size="lg"
+                                            variant="light"
+                                            color="gray"
+                                            onClick={() =>
+                                                fileInputRef.current?.click()
+                                            }
+                                        >
+                                            <IconPaperclip size={16} />
+                                        </ActionIcon>
+                                    </Tooltip>
+                                </>
+                            ) : null}
+                            <Textarea
+                                aria-label={inputAriaLabel}
+                                placeholder={inputPlaceholder}
+                                value={draft}
+                                autosize
+                                minRows={1}
+                                maxRows={4}
+                                flex={1}
+                                onChange={(event) =>
+                                    handleChange(event.currentTarget.value)
                                 }
-                            }}
-                        />
-                        {streaming ? (
-                            <Button
-                                color="red"
-                                variant="light"
-                                leftSection={<IconPlayerStop size={15} />}
-                                onClick={onStop}
-                            >
-                                Detener
-                            </Button>
-                        ) : (
-                            <Button
-                                color="indigo"
-                                variant="filled"
-                                leftSection={<IconSend size={14} />}
-                                onClick={onSend}
-                            >
-                                {sendLabel}
-                            </Button>
-                        )}
-                    </Group>
+                                onKeyDown={(event) => {
+                                    if (
+                                        event.key === 'Enter' &&
+                                        !event.shiftKey
+                                    ) {
+                                        event.preventDefault();
+                                        onSend();
+                                    }
+                                }}
+                            />
+                            {streaming ? (
+                                <Button
+                                    color="red"
+                                    variant="light"
+                                    leftSection={<IconPlayerStop size={15} />}
+                                    onClick={onStop}
+                                >
+                                    Detener
+                                </Button>
+                            ) : (
+                                <Button
+                                    color="indigo"
+                                    variant="filled"
+                                    leftSection={<IconSend size={14} />}
+                                    onClick={onSend}
+                                >
+                                    {sendLabel}
+                                </Button>
+                            )}
+                        </Group>
+                    </Stack>
                 </Popover.Target>
                 <Popover.Dropdown p="xs">
                     <Stack gap={4}>

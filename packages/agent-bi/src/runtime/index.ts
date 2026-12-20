@@ -63,6 +63,7 @@ export {
 export {
     buildSystemPrompt,
     escapeUntrusted,
+    type OrchestratorAttachment,
     type OrchestratorKnowledgeDoc,
     type OrchestratorPersona,
     type OrchestratorSkill,
@@ -73,6 +74,7 @@ export {
 export {
     runAgentTurn,
     type ApprovalRequester,
+    type ExternalToolBinding,
     type OrchestratorDeps,
     type OrchestratorEvent,
     type OrchestratorOutcome,
@@ -112,3 +114,19 @@ export {
     runDeepResearchWorkflow,
     type EvalJudgement,
 } from './wave3Workflows';
+export {
+    computeNextRunAt,
+    isCronDue,
+} from './cronSchedule';
+export {
+    compactThreadHistory,
+    type CompactionOptions,
+    type CompactionResult,
+} from './threadCompaction';
+export {
+    createWave4Store,
+    type ExternalMcpRuntimeConfig,
+    type ScheduledDeliveryTarget,
+    type ThreadAttachmentRecord,
+    type Wave4Store,
+} from './wave4Repository';

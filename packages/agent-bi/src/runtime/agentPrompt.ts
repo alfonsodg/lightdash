@@ -40,6 +40,11 @@ export interface OrchestratorKnowledgeDoc {
     title: string;
 }
 
+export interface OrchestratorAttachment {
+    extractedText: string;
+    filename: string;
+}
+
 const UNTRUSTED_OPEN = '<untrusted';
 const UNTRUSTED_CLOSE = '</untrusted>';
 
@@ -51,6 +56,7 @@ export const escapeUntrusted = (value: string): string =>
         .join('<untrusted-blocked');
 
 export interface PromptContext {
+    attachments?: OrchestratorAttachment[];
     catalogMatches: CatalogDocument[];
     knowledgeDocs?: OrchestratorKnowledgeDoc[];
     memories?: string[];
@@ -144,6 +150,21 @@ export const buildSystemPrompt = (context: PromptContext): string => {
             .join('\n\n');
         lines.push(
             `Project reference documents:\n<untrusted source="knowledge-docs">\n${renderedDocs}\n</untrusted>`,
+        );
+    }
+    if (
+        context.attachments !== undefined &&
+        context.attachments.length > 0
+    ) {
+        const renderedAttachments = context.attachments
+            .slice(0, 4)
+            .map(
+                (att) =>
+                    `### ${escapeUntrusted(att.filename)}\n${escapeUntrusted(att.extractedText.slice(0, 3000))}`,
+            )
+            .join('\n\n');
+        lines.push(
+            `Thread uploaded file previews:\n<untrusted source="attachment">\n${renderedAttachments}\n</untrusted>`,
         );
     }
     if (context.skills.length > 0) {

@@ -1,7 +1,10 @@
 import { MantineProvider } from '@mantine/core';
 import { render, screen, waitFor } from '@testing-library/react';
+import { MemoryRouter } from 'react-router';
 import { describe, expect, it, vi } from 'vitest';
 import { AgentBiEnterpriseSuiteModal } from './AgentBiEnterpriseSuiteModal';
+import { AgentBiRichComposer } from './AgentBiRichComposer';
+import { MitGlobalAiLauncher } from './MitGlobalAiLauncher';
 
 vi.mock('../apiWave3', () => ({
     addEvalPrompt: vi.fn(),
@@ -58,5 +61,51 @@ describe('AgentBiEnterpriseSuiteModal (#11 Wave 3 UI)', () => {
         expect(screen.getByText('Deep Research')).toBeInTheDocument();
         expect(screen.getByText('Resúmenes')).toBeInTheDocument();
         expect(screen.getByText('MCP Externo')).toBeInTheDocument();
+    });
+
+    it('renders thread attachment chips and global MIT floating launcher on dashboards (#15, #16)', () => {
+        render(
+            <MantineProvider env="test">
+                <MemoryRouter
+                    initialEntries={[
+                        '/projects/11111111-1111-4111-8111-111111111111/dashboards',
+                    ]}
+                >
+                    <AgentBiRichComposer
+                        attachments={[
+                            {
+                                attachmentUuid: 'att-1',
+                                createdAt: '2026-12-20T00:00:00Z',
+                                filename: 'export.csv',
+                                mimeType: 'text/csv',
+                                sizeBytes: 120,
+                                threadUuid: 'thr-1',
+                            },
+                        ]}
+                        draft=""
+                        explores={[]}
+                        inputAriaLabel="Prompt"
+                        inputPlaceholder="Pregunta"
+                        onAttachFile={vi.fn()}
+                        onChangeDraft={vi.fn()}
+                        onDeleteAttachment={vi.fn()}
+                        onSend={vi.fn()}
+                        onSendPrompt={vi.fn()}
+                        onStop={vi.fn()}
+                        personas={[]}
+                        selectedPersonaUuid={null}
+                        sendLabel="Enviar"
+                        skills={[]}
+                        streaming={false}
+                        suggestions={[]}
+                    />
+                    <MitGlobalAiLauncher />
+                </MemoryRouter>
+            </MantineProvider>,
+        );
+
+        expect(screen.getByText('export.csv')).toBeInTheDocument();
+        expect(screen.getByLabelText('Adjuntar archivo')).toBeInTheDocument();
+        expect(screen.getByText('Asistente IA')).toBeInTheDocument();
     });
 });
