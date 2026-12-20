@@ -1,6 +1,6 @@
 export const AGENT_EXT_SCHEMA = 'agent_ext';
 
-export const AGENT_EXT_MIGRATION_VERSION = '0003_agent_ext_project_scope';
+export const AGENT_EXT_MIGRATION_VERSION = '0004_agent_ext_views_and_templates';
 
 export const CATALOG_EMBEDDING_DIMENSIONS = 1536;
 
@@ -10,6 +10,9 @@ export const AGENT_EXT_TABLES = {
     skills: 'skills',
     auditLogs: 'audit_logs',
     catalogIndex: 'catalog_index',
+    viewConfigs: 'view_configs',
+    templates: 'templates',
+    templateFavorites: 'template_favorites',
     migrations: 'migrations',
 } as const;
 

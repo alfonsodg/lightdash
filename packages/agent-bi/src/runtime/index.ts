@@ -29,6 +29,15 @@ export {
     type SkillStore,
 } from './skillRepository';
 export {
+    createViewConfigStore,
+    ViewConfigStoreError,
+    type SavedTemplateRecord,
+    type TemplateVisibility,
+    type ViewConfigQueryClient,
+    type ViewConfigRecord,
+    type ViewConfigStore,
+} from './viewConfigRepository';
+export {
     buildSystemPrompt,
     escapeUntrusted,
     type OrchestratorSkill,

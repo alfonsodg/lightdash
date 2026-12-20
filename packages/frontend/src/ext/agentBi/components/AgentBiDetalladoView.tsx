@@ -14,6 +14,11 @@ import {
 } from '@mantine/core';
 import { IconDownload, IconSettings, IconSparkles } from '@tabler/icons-react';
 import { useEffect, useMemo, useState, type FC } from 'react';
+import {
+    deleteRemoteViewConfig,
+    fetchRemoteViewConfig,
+    saveRemoteViewConfig,
+} from '../api';
 import { useGoldProjectUuid } from '../hooks/useGoldProjectUuid';
 import classes from './AgentBiDetalladoView.module.css';
 import {
@@ -92,6 +97,33 @@ export const AgentBiDetalladoView: FC<Props> = ({
         setConfig((prev) =>
             JSON.stringify(prev) === JSON.stringify(next) ? prev : next,
         );
+        let cancelled = false;
+        void fetchRemoteViewConfig<Partial<DetalladoGoldConfig>>(
+            projectUuid,
+            'detallado',
+        ).then((remote) => {
+            if (cancelled || !remote) return;
+            const merged: DetalladoGoldConfig = {
+                ...next,
+                ...remote,
+                classification: {
+                    ...next.classification,
+                    ...(remote.classification ?? {}),
+                },
+                fields: {
+                    ...next.fields,
+                    ...(remote.fields ?? {}),
+                },
+                thresholds: {
+                    ...next.thresholds,
+                    ...(remote.thresholds ?? {}),
+                },
+            };
+            setConfig(merged);
+        });
+        return () => {
+            cancelled = true;
+        };
     }, [preset?.detallado, projectUuid]);
 
     useEffect(() => {
@@ -1382,14 +1414,20 @@ export const AgentBiDetalladoView: FC<Props> = ({
                 explores={stableExplores}
                 opened={configOpen}
                 onClose={() => setConfigOpen(false)}
-                onReset={() =>
+                onReset={() => {
                     setConfig(
                         resetDetalladoConfig(projectUuid, preset?.detallado),
-                    )
-                }
+                    );
+                    void deleteRemoteViewConfig(projectUuid, 'detallado');
+                }}
                 onSave={(next) => {
                     saveDetalladoConfig(projectUuid, next);
                     setConfig(next);
+                    void saveRemoteViewConfig(
+                        projectUuid,
+                        'detallado',
+                        next as unknown as Record<string, unknown>,
+                    );
                 }}
             />
         </div>

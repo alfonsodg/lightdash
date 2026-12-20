@@ -14,6 +14,7 @@ import { createTtsExtRouter } from './agentBiTtsRouter';
 import { createMcpExtRouter } from './mcpExtRouter';
 import { createSkillsExtRouter } from './skillsExtRouter';
 import { createThreadsExtRouter } from './threadsExtRouter';
+import { createViewConfigsExtRouter } from './viewConfigsExtRouter';
 
 export const agentBiRouter: Router = express.Router({ mergeParams: true });
 
@@ -32,6 +33,8 @@ agentBiRouter.use('/projects/:projectUuid/skills', createSkillsExtRouter());
 agentBiRouter.use('/projects/:projectUuid/tts', createTtsExtRouter());
 
 agentBiRouter.use('/projects/:projectUuid', createCatalogExtRouter());
+
+agentBiRouter.use('/projects/:projectUuid', createViewConfigsExtRouter());
 
 // Returns optional external view/domain presets matched to the active project
 // (loaded from AGENT_BI_PRESETS_PATH when configured; null when unset).

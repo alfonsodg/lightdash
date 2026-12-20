@@ -26,13 +26,16 @@ describe('buildForwardStatements', () => {
             'skills',
             'audit_logs',
             'catalog_index',
+            'view_configs',
+            'templates',
+            'template_favorites',
             'migrations',
         ]) {
             expect(sql).toContain(
                 `CREATE TABLE IF NOT EXISTS "agent_ext"."${table}"`,
             );
         }
-        expect(sql.match(/PRIMARY KEY/g)?.length).toBeGreaterThanOrEqual(6);
+        expect(sql.match(/PRIMARY KEY/g)?.length).toBeGreaterThanOrEqual(9);
     });
 
     it('gives catalog_index vector and tsvector columns with indexes', () => {
@@ -63,7 +66,7 @@ describe('buildForwardStatements', () => {
     it('records the migration in the isolated ledger', () => {
         const sql = joined(buildForwardStatements());
         expect(sql).toContain(
-            `INSERT INTO "agent_ext"."migrations" (version) VALUES ('0003_agent_ext_project_scope') ON CONFLICT (version) DO NOTHING`,
+            `INSERT INTO "agent_ext"."migrations" (version) VALUES ('0004_agent_ext_views_and_templates') ON CONFLICT (version) DO NOTHING`,
         );
     });
 
@@ -89,6 +92,9 @@ describe('buildRollbackStatements', () => {
         const statements = buildRollbackStatements();
         const drops = statements.filter((s) => s.startsWith('DROP TABLE'));
         expect(drops).toEqual([
+            'DROP TABLE IF EXISTS "agent_ext"."template_favorites"',
+            'DROP TABLE IF EXISTS "agent_ext"."templates"',
+            'DROP TABLE IF EXISTS "agent_ext"."view_configs"',
             'DROP TABLE IF EXISTS "agent_ext"."catalog_index"',
             'DROP TABLE IF EXISTS "agent_ext"."audit_logs"',
             'DROP TABLE IF EXISTS "agent_ext"."skills"',
@@ -100,7 +106,7 @@ describe('buildRollbackStatements', () => {
     it('clears the ledger row and keeps the ledger table', () => {
         const sql = joined(buildRollbackStatements());
         expect(sql).toContain(
-            `DELETE FROM "agent_ext"."migrations" WHERE version = '0003_agent_ext_project_scope'`,
+            `DELETE FROM "agent_ext"."migrations" WHERE version = '0004_agent_ext_views_and_templates'`,
         );
         expect(sql).not.toContain(
             'DROP TABLE IF EXISTS "agent_ext"."migrations"',

@@ -27,7 +27,14 @@ import {
 } from '@tabler/icons-react';
 import EChartsReact from 'echarts-for-react';
 import { useEffect, useMemo, useState, type FC } from 'react';
-import { fetchMetricPreview, type AgentBiExploreSummary } from '../api';
+import {
+    createRemoteTemplate,
+    fetchMetricPreview,
+    fetchRemoteFavorites,
+    fetchRemoteTemplates,
+    setRemoteFavorite,
+    type AgentBiExploreSummary,
+} from '../api';
 import { useAgentBiPresets } from '../hooks/useAgentBiPresets';
 import classes from './AgentBiDetalladoView.module.css';
 import {
@@ -242,6 +249,42 @@ export const AgentBiPersonalizadoView: FC<Props> = ({
         pConfig?.sourceLabel ?? targetExplore?.name ?? 'Warehouse';
 
     useEffect(() => {
+        if (!goldProjectUuid) return;
+        let cancelled = false;
+        void Promise.all([
+            fetchRemoteTemplates(goldProjectUuid),
+            fetchRemoteFavorites(goldProjectUuid),
+        ]).then(([remoteTpls, remoteFavs]) => {
+            if (cancelled) return;
+            if (remoteTpls && remoteTpls.length > 0) {
+                setCustomTemplates(
+                    remoteTpls.map((t) => ({
+                        author:
+                            t.visibility === 'project'
+                                ? 'Compartida en proyecto'
+                                : 'por Mi usuario',
+                        badge: t.badge,
+                        category: t.category,
+                        description: t.description,
+                        favorites: 1,
+                        forks: 0,
+                        id: t.templateUuid,
+                        spec: t.specJson,
+                        tags: t.tags,
+                        title: t.title,
+                    })),
+                );
+            }
+            if (remoteFavs && remoteFavs.length > 0) {
+                setFavIds(remoteFavs);
+            }
+        });
+        return () => {
+            cancelled = true;
+        };
+    }, [goldProjectUuid]);
+
+    useEffect(() => {
         if (!goldProjectUuid || !targetExplore || !spec.metric || !spec.xAxis) {
             return;
         }
@@ -391,12 +434,31 @@ export const AgentBiPersonalizadoView: FC<Props> = ({
         } catch {
             // ignore
         }
+        void createRemoteTemplate(goldProjectUuid, {
+            badge: next.badge,
+            category: next.category,
+            description: next.description,
+            spec: next.spec,
+            tags: next.tags,
+            title: next.title,
+            visibility: 'personal',
+        }).then((saved) => {
+            if (!saved) return;
+            setCustomTemplates((prev) =>
+                prev.map((item) =>
+                    item.id === next.id
+                        ? { ...item, id: saved.templateUuid }
+                        : item,
+                ),
+            );
+        });
     };
 
     const toggleFav = (id: string) => {
-        const next = favIds.includes(id)
-            ? favIds.filter((f) => f !== id)
-            : [...favIds, id];
+        const isAdding = !favIds.includes(id);
+        const next = isAdding
+            ? [...favIds, id]
+            : favIds.filter((f) => f !== id);
         setFavIds(next);
         try {
             localStorage.setItem(
@@ -406,6 +468,7 @@ export const AgentBiPersonalizadoView: FC<Props> = ({
         } catch {
             // ignore
         }
+        void setRemoteFavorite(goldProjectUuid, id, isAdding);
     };
 
     const allTemplates = useMemo(

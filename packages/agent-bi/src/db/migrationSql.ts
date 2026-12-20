@@ -80,6 +80,42 @@ export function buildForwardStatements(schema?: string): string[] {
         `CREATE INDEX IF NOT EXISTS threads_project_uuid_idx ON "${s}"."${AGENT_EXT_TABLES.threads}" (project_uuid)`,
         `ALTER TABLE "${s}"."${AGENT_EXT_TABLES.skills}" ADD COLUMN IF NOT EXISTS project_uuid uuid`,
         `CREATE INDEX IF NOT EXISTS skills_project_uuid_idx ON "${s}"."${AGENT_EXT_TABLES.skills}" (project_uuid)`,
+        `CREATE TABLE IF NOT EXISTS "${s}"."${AGENT_EXT_TABLES.viewConfigs}" (
+    config_uuid uuid PRIMARY KEY DEFAULT uuid_generate_v4(),
+    organization_uuid uuid NOT NULL,
+    project_uuid uuid NOT NULL,
+    scope text NOT NULL,
+    config_json jsonb NOT NULL DEFAULT '{}'::jsonb,
+    updated_by uuid,
+    updated_at timestamptz NOT NULL DEFAULT now(),
+    UNIQUE (project_uuid, scope)
+)`,
+        `CREATE INDEX IF NOT EXISTS view_configs_project_idx ON "${s}"."${AGENT_EXT_TABLES.viewConfigs}" (project_uuid)`,
+        `CREATE TABLE IF NOT EXISTS "${s}"."${AGENT_EXT_TABLES.templates}" (
+    template_uuid uuid PRIMARY KEY DEFAULT uuid_generate_v4(),
+    organization_uuid uuid NOT NULL,
+    project_uuid uuid NOT NULL,
+    created_by uuid NOT NULL,
+    visibility text NOT NULL CHECK (visibility IN ('personal', 'project')) DEFAULT 'personal',
+    title text NOT NULL,
+    category text NOT NULL DEFAULT 'mine',
+    badge text NOT NULL DEFAULT 'Personal',
+    description text NOT NULL DEFAULT '',
+    tags jsonb NOT NULL DEFAULT '[]'::jsonb,
+    spec_json jsonb NOT NULL DEFAULT '{}'::jsonb,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now()
+)`,
+        `CREATE INDEX IF NOT EXISTS templates_project_idx ON "${s}"."${AGENT_EXT_TABLES.templates}" (project_uuid)`,
+        `CREATE INDEX IF NOT EXISTS templates_creator_idx ON "${s}"."${AGENT_EXT_TABLES.templates}" (created_by)`,
+        `CREATE TABLE IF NOT EXISTS "${s}"."${AGENT_EXT_TABLES.templateFavorites}" (
+    user_uuid uuid NOT NULL,
+    project_uuid uuid NOT NULL,
+    template_id text NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (user_uuid, project_uuid, template_id)
+)`,
+        `CREATE INDEX IF NOT EXISTS template_favorites_project_user_idx ON "${s}"."${AGENT_EXT_TABLES.templateFavorites}" (project_uuid, user_uuid)`,
         `INSERT INTO "${s}"."${AGENT_EXT_TABLES.migrations}" (version) VALUES ('${AGENT_EXT_MIGRATION_VERSION}') ON CONFLICT (version) DO NOTHING`,
     ];
 }
@@ -91,6 +127,9 @@ export function buildRollbackStatements(schema?: string): string[] {
     return [
         `SET LOCAL lock_timeout = '60s'`,
         `DELETE FROM "${s}"."${AGENT_EXT_TABLES.migrations}" WHERE version = '${AGENT_EXT_MIGRATION_VERSION}'`,
+        `DROP TABLE IF EXISTS "${s}"."${AGENT_EXT_TABLES.templateFavorites}"`,
+        `DROP TABLE IF EXISTS "${s}"."${AGENT_EXT_TABLES.templates}"`,
+        `DROP TABLE IF EXISTS "${s}"."${AGENT_EXT_TABLES.viewConfigs}"`,
         `DROP TABLE IF EXISTS "${s}"."${AGENT_EXT_TABLES.catalogIndex}"`,
         `DROP TABLE IF EXISTS "${s}"."${AGENT_EXT_TABLES.auditLogs}"`,
         `DROP TABLE IF EXISTS "${s}"."${AGENT_EXT_TABLES.skills}"`,
