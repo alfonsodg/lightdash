@@ -328,6 +328,7 @@ export const runAgentTurn = async (
         // Sequential: each turn depends on the previous tool results.
         // eslint-disable-next-line no-await-in-loop
         const catalogContext = await refreshCatalogContext();
+        let streamedTextInTurn = false;
         // eslint-disable-next-line no-await-in-loop
         const result = await input.llm.complete({
             messages: [
@@ -340,6 +341,10 @@ export const runAgentTurn = async (
                 ...history,
             ],
             model: input.model,
+            onTextDelta: (delta) => {
+                streamedTextInTurn = true;
+                emit({ text: delta, type: 'text_delta' });
+            },
             tools: llmTools.map((tool) => ({
                 description: tool.description,
                 inputSchema: tool.inputSchema,
@@ -353,7 +358,7 @@ export const runAgentTurn = async (
         trackUsage(result.usage);
         if (result.toolCalls.length === 0) {
             text = result.content;
-            if (text !== null) {
+            if (!streamedTextInTurn && text !== null) {
                 emit({ text, type: 'text_delta' });
             }
             emit({

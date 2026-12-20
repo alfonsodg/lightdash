@@ -430,4 +430,41 @@ describe('openai chat client', () => {
             }),
         ).rejects.toThrow(/context budget/i);
     });
+
+    it('streams incremental text deltas when onTextDelta is provided and suppresses raw tool_call JSON', async () => {
+        const sseBody = [
+            'data: {"id":"cmpl-1","object":"chat.completion.chunk","created":1,"model":"gpt-test","choices":[{"index":0,"delta":{"role":"assistant","content":"Hello "},"finish_reason":null}]}\n\n',
+            'data: {"id":"cmpl-1","object":"chat.completion.chunk","created":1,"model":"gpt-test","choices":[{"index":0,"delta":{"content":"world!"},"finish_reason":null}]}\n\n',
+            'data: {"id":"cmpl-1","object":"chat.completion.chunk","created":1,"model":"gpt-test","choices":[{"index":0,"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":12,"completion_tokens":4}}\n\n',
+            'data: [DONE]\n\n',
+        ].join('');
+
+        let capturedStreamFlag: boolean | undefined;
+        const client = createOpenAiChatClient({
+            apiKey: 'test-key',
+            baseUrl: 'http://127.0.0.1:9999/v1',
+            fetchImpl: async (_url, init) => {
+                const parsed = JSON.parse(String(init?.body ?? '{}')) as {
+                    stream?: boolean;
+                };
+                capturedStreamFlag = parsed.stream;
+                return new Response(sseBody, {
+                    headers: { 'content-type': 'text/event-stream' },
+                    status: 200,
+                });
+            },
+            model: 'gpt-test',
+        });
+
+        const deltas: string[] = [];
+        const result = await client.complete({
+            messages: [{ content: 'Say hello', role: 'user' }],
+            onTextDelta: (chunk) => deltas.push(chunk),
+        });
+
+        expect(capturedStreamFlag).toBe(true);
+        expect(deltas).toEqual(['Hello ', 'world!']);
+        expect(result.content).toBe('Hello world!');
+        expect(result.finishReason).toBe('stop');
+    });
 });

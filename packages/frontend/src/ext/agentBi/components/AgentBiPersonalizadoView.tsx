@@ -34,6 +34,7 @@ import {
     parseAgentBiQueryPreview,
     type AgentBiQueryPreview,
 } from './agentBiQueryArtifact';
+import { SaveToLightdashModal } from './SaveToLightdashModal';
 
 export type BuilderSpec = {
     title: string;
@@ -210,6 +211,7 @@ export const AgentBiPersonalizadoView: FC<Props> = ({
     );
     const [naturalPrompt, setNaturalPrompt] = useState('');
     const [pinnedBoard, setPinnedBoard] = useState<PinnedBoardChart[]>([]);
+    const [saveChartOpen, setSaveChartOpen] = useState(false);
 
     const [galTab, setGalTab] = useState<string>('org');
     const [galSearch, setGalSearch] = useState('');
@@ -592,6 +594,14 @@ export const AgentBiPersonalizadoView: FC<Props> = ({
                                 onClick={saveAsTemplate}
                             >
                                 Guardar como plantilla
+                            </Button>
+                            <Button
+                                color="indigo"
+                                size="xs"
+                                variant="light"
+                                onClick={() => setSaveChartOpen(true)}
+                            >
+                                Guardar en Lightdash
                             </Button>
                         </Group>
                     </Group>
@@ -1033,6 +1043,17 @@ export const AgentBiPersonalizadoView: FC<Props> = ({
                     })}
                 </SimpleGrid>
             </Paper>
+
+            <SaveToLightdashModal
+                chartType={spec.chartType}
+                defaultName={spec.title || 'Gráfico Agent BI'}
+                dimensions={[activeDims.x, activeDims.s].filter(Boolean)}
+                exploreName={targetExplore?.name ?? ''}
+                metrics={activeDims.m ? [activeDims.m] : []}
+                opened={saveChartOpen}
+                projectUuid={goldProjectUuid}
+                onClose={() => setSaveChartOpen(false)}
+            />
         </div>
     );
 };

@@ -596,4 +596,34 @@ describe('runAgentTurn', () => {
         expect(artifacts[0]?.preview?.dimensions).toEqual(['front_name']);
         expect(artifacts[0]?.preview?.metrics).toEqual(['total_minutes']);
     });
+
+    it('forwards incremental LLM text_delta chunks without duplicating final text', async () => {
+        const { deps } = baseDeps([]);
+        const textDeltas: string[] = [];
+        const outcome = await runAgentTurn({
+            ...deps,
+            llm: {
+                complete: async (input) => {
+                    input.onTextDelta?.('Part 1 ');
+                    input.onTextDelta?.('Part 2');
+                    return {
+                        content: 'Part 1 Part 2',
+                        finishReason: 'stop',
+                        toolCalls: [],
+                        usage: { completionTokens: 5, promptTokens: 10 },
+                    };
+                },
+            },
+            onEvent: (event) => {
+                if (event.type === 'text_delta') {
+                    textDeltas.push(event.text);
+                }
+            },
+            userText: 'Stream please',
+        });
+
+        expect(outcome.status).toBe('completed');
+        expect(outcome.text).toBe('Part 1 Part 2');
+        expect(textDeltas).toEqual(['Part 1 ', 'Part 2']);
+    });
 });

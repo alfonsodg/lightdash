@@ -12,6 +12,7 @@ import {
 } from './agentBiPreflight';
 import { createTtsExtRouter } from './agentBiTtsRouter';
 import { createMcpExtRouter } from './mcpExtRouter';
+import { createSavedChartsExtRouter } from './savedChartsExtRouter';
 import { createSkillsExtRouter } from './skillsExtRouter';
 import { createThreadsExtRouter } from './threadsExtRouter';
 
@@ -32,6 +33,8 @@ agentBiRouter.use('/projects/:projectUuid/skills', createSkillsExtRouter());
 agentBiRouter.use('/projects/:projectUuid/tts', createTtsExtRouter());
 
 agentBiRouter.use('/projects/:projectUuid', createCatalogExtRouter());
+
+agentBiRouter.use('/projects/:projectUuid', createSavedChartsExtRouter());
 
 // Returns optional external view/domain presets matched to the active project
 // (loaded from AGENT_BI_PRESETS_PATH when configured; null when unset).
