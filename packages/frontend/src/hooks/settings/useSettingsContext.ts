@@ -167,9 +167,11 @@ export const useSettingsContext = (): SettingsContext => {
             subject('Organization', { organizationUuid }),
         ) ??
             false);
-    // The page only exists for an organization with a contract in force.
+    // The page only exists for an organization with an enterprise contract in force.
     const { data: aiCreditUsage, isInitialLoading: isAiCreditUsageLoading } =
-        useAiCreditUsage({ enabled: isOrganizationAdmin });
+        useAiCreditUsage({
+            enabled: isOrganizationAdmin && isEnterpriseLicensed,
+        });
     const canAccessAiCredits = aiCreditUsage?.canShowCredits === true;
     const canManageOrgAiAgent =
         user?.ability?.can(

@@ -12,6 +12,7 @@ export type AgentBiStreamEvent =
     | { data: unknown; type: 'error' };
 
 export type StreamInput = {
+    model?: string;
     pinnedContext?: { kind: 'chart' | 'dashboard'; slug: string } | null;
     projectUuid: string;
     resumeApproved?: {
@@ -26,6 +27,7 @@ export type StreamInput = {
         filters?: Record<string, unknown>;
         locale?: 'es' | 'en';
         parameters?: Record<string, unknown>;
+        personaUuid?: string;
     } | null;
     threadUuid: string;
     userText?: string;
@@ -77,6 +79,7 @@ export const streamThreadTurn = async (
         `/api/ext/v1/projects/${input.projectUuid}/threads/${input.threadUuid}/messages/stream`,
         {
             body: JSON.stringify({
+                ...(input.model ? { model: input.model } : {}),
                 pinnedContext: input.pinnedContext,
                 resumeApproved: input.resumeApproved,
                 runtimeOverrides: input.runtimeOverrides,

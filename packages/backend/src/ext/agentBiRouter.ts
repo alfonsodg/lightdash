@@ -11,10 +11,13 @@ import {
     resolvePreflightPrincipal,
 } from './agentBiPreflight';
 import { createTtsExtRouter } from './agentBiTtsRouter';
+import { createGovernanceExtRouter } from './governanceExtRouter';
 import { createMcpExtRouter } from './mcpExtRouter';
+import { createPersonasExtRouter } from './personasExtRouter';
 import { createSavedChartsExtRouter } from './savedChartsExtRouter';
 import { createSkillsExtRouter } from './skillsExtRouter';
 import { createThreadsExtRouter } from './threadsExtRouter';
+import { createVerifiedAnswersExtRouter } from './verifiedAnswersExtRouter';
 import { createViewConfigsExtRouter } from './viewConfigsExtRouter';
 
 export const agentBiRouter: Router = express.Router({ mergeParams: true });
@@ -38,6 +41,12 @@ agentBiRouter.use('/projects/:projectUuid', createCatalogExtRouter());
 agentBiRouter.use('/projects/:projectUuid', createViewConfigsExtRouter());
 
 agentBiRouter.use('/projects/:projectUuid', createSavedChartsExtRouter());
+
+agentBiRouter.use('/projects/:projectUuid', createVerifiedAnswersExtRouter());
+
+agentBiRouter.use('/projects/:projectUuid', createPersonasExtRouter());
+
+agentBiRouter.use('/projects/:projectUuid', createGovernanceExtRouter());
 // Returns optional external view/domain presets matched to the active project
 // (loaded from AGENT_BI_PRESETS_PATH when configured; null when unset).
 agentBiRouter.get(

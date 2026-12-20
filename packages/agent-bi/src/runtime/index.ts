@@ -38,9 +38,34 @@ export {
     type ViewConfigStore,
 } from './viewConfigRepository';
 export {
+    createVerifiedAnswerStore,
+    type VerifiedAnswerQueryClient,
+    type VerifiedAnswerRecord,
+    type VerifiedAnswerStore,
+} from './verifiedAnswerRepository';
+export {
+    createAgentPersonaStore,
+    type AgentInstructionVersionRecord,
+    type AgentPersonaRecord,
+    type AgentPersonaStore,
+    type PersonaQueryClient,
+} from './agentPersonaRepository';
+export {
+    createGovernanceStore,
+    type AdminFeedbackViewRecord,
+    type AuditLogViewRecord,
+    type GovernanceQueryClient,
+    type GovernanceStore,
+    type OrgGovernanceSettings,
+    type ThreadShareRecord,
+    type UsageSummaryRecord,
+} from './governanceRepository';
+export {
     buildSystemPrompt,
     escapeUntrusted,
+    type OrchestratorPersona,
     type OrchestratorSkill,
+    type OrchestratorVerifiedAnswer,
     type RuntimePinnedContext,
     type RuntimeOverrides,
 } from './agentPrompt';

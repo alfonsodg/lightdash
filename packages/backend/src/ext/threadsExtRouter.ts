@@ -125,6 +125,7 @@ const turnContextSchema = z.object({
             filters: z.record(z.string(), z.unknown()).optional(),
             locale: z.enum(['es', 'en']).optional(),
             parameters: z.record(z.string(), z.unknown()).optional(),
+            personaUuid: z.string().uuid().optional(),
         })
         .strict()
         .nullish(),
@@ -403,6 +404,97 @@ export const createThreadsExtRouter = (): Router => {
         },
     );
 
+    router.post('/:threadUuid/shares', async (req, res, next) => {
+        try {
+            const { projectUuid, threadUuid } = req.params as {
+                projectUuid: string;
+                threadUuid: string;
+            };
+            const { access, principal } = await resolveAccess(req, projectUuid);
+            const service = getService(req);
+            const existing = await service
+                .getThreadStore()
+                .getThread(threadUuid, access);
+            if (existing === null || existing.projectUuid !== projectUuid) {
+                throw new NotFoundError('Thread was not found.');
+            }
+            const share = await service.getGovernanceStore().createThreadShare({
+                createdBy: principal.userUuid,
+                organizationUuid: access.organizationUuid,
+                projectUuid,
+                threadUuid,
+            });
+            res.status(201).json({ results: share, status: 'ok' });
+        } catch (error) {
+            next(toHttpError(error));
+        }
+    });
+
+    router.delete('/:threadUuid/shares/:shareToken', async (req, res, next) => {
+        try {
+            const { projectUuid, shareToken, threadUuid } = req.params as {
+                projectUuid: string;
+                shareToken: string;
+                threadUuid: string;
+            };
+            const { access } = await resolveAccess(req, projectUuid);
+            const service = getService(req);
+            const existing = await service
+                .getThreadStore()
+                .getThread(threadUuid, access);
+            if (existing === null || existing.projectUuid !== projectUuid) {
+                throw new NotFoundError('Thread was not found.');
+            }
+            await service
+                .getGovernanceStore()
+                .revokeThreadShare(access.organizationUuid, shareToken);
+            res.status(200).json({
+                results: { revoked: true },
+                status: 'ok',
+            });
+        } catch (error) {
+            next(toHttpError(error));
+        }
+    });
+
+    router.post('/:threadUuid/clone', async (req, res, next) => {
+        try {
+            const { projectUuid, threadUuid } = req.params as {
+                projectUuid: string;
+                threadUuid: string;
+            };
+            const { access, principal } = await resolveAccess(req, projectUuid);
+            const service = getService(req);
+            const store = service.getThreadStore();
+            const source = await store.getThread(threadUuid, access);
+            if (source === null || source.projectUuid !== projectUuid) {
+                throw new NotFoundError('Thread was not found.');
+            }
+            const messages = await store.listMessages(threadUuid, access);
+            const cloned = await store.createThread({
+                createdBy: principal.userUuid,
+                organizationUuid: access.organizationUuid,
+                projectUuid,
+                title: `${source.title || 'Workspace'} (copia)`.slice(0, 140),
+            });
+            for (const msg of messages) {
+                // eslint-disable-next-line no-await-in-loop
+                await store.createMessage(
+                    {
+                        content: msg.content,
+                        metadata: msg.metadata,
+                        role: msg.role,
+                        threadUuid: cloned.threadUuid,
+                    },
+                    access,
+                );
+            }
+            res.status(201).json({ results: cloned, status: 'ok' });
+        } catch (error) {
+            next(toHttpError(error));
+        }
+    });
+
     router.get('/:threadUuid/messages', async (req, res, next) => {
         try {
             const { projectUuid, threadUuid } = req.params as {
@@ -432,7 +524,8 @@ export const createThreadsExtRouter = (): Router => {
                 projectUuid: string;
                 threadUuid: string;
             };
-            const { userText, resumeApproved } = req.body as {
+            const { model, userText, resumeApproved } = req.body as {
+                model?: unknown;
                 resumeApproved?: {
                     approvalUuid: string;
                     input: unknown;
@@ -590,6 +683,10 @@ export const createThreadsExtRouter = (): Router => {
                 authorizeContext,
                 headers,
                 getCatalogVisibility,
+                model:
+                    typeof model === 'string' && model.trim().length > 0
+                        ? model.trim().slice(0, 120)
+                        : undefined,
                 onEvent,
                 principal: {
                     ...principal,

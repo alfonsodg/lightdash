@@ -2,6 +2,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback } from 'react';
 import {
+    cloneThread,
     createThread,
     deleteThread,
     fetchThreads,
@@ -59,5 +60,13 @@ export const useAgentBiThreads = (projectUuid: string) => {
         },
         [invalidate, projectUuid],
     );
-    return { ...query, create, remove, rename, togglePin };
+    const clone = useCallback(
+        async (threadUuid: string) => {
+            const cloned = await cloneThread(projectUuid, threadUuid);
+            await invalidate();
+            return cloned;
+        },
+        [invalidate, projectUuid],
+    );
+    return { ...query, clone, create, remove, rename, togglePin };
 };

@@ -1,30 +1,38 @@
 // Slice 2-3: full-page thread workspace with SSE streaming chat.
 import {
     ActionIcon,
+    Alert,
     Button,
     Group,
     Paper,
     SegmentedControl,
     Stack,
     Text,
-    TextInput,
     ThemeIcon,
 } from '@mantine/core';
 import {
     IconLayoutSidebarRightCollapse,
     IconLayoutSidebarRightExpand,
-    IconPlayerStop,
     IconPlus,
+    IconRobot,
+    IconShieldCog,
     IconSparkles,
 } from '@tabler/icons-react';
 import { useEffect, useRef, useState, type FC } from 'react';
 import { type Layout } from 'react-grid-layout';
 import { useParams } from 'react-router';
 import {
+    createThreadShare,
     decideApproval,
+    fetchPersonas,
     fetchProjectSchemas,
+    fetchPromptSuggestions,
+    fetchSkills,
     fetchThreadFeedback,
     submitMessageFeedback,
+    type AgentBiPersona,
+    type AgentBiSkill,
+    type AgentBiSuggestionChip,
 } from '../api';
 import AgentBiApprovalCard from '../components/AgentBiApprovalCard';
 import AgentBiCanvasBoard, {
@@ -40,12 +48,14 @@ import AgentBiFocusedView, {
     type ExplainerMessage,
     type FocusedCardTarget,
 } from '../components/AgentBiFocusedView';
+import { AgentBiGovernanceModal } from '../components/AgentBiGovernanceModal';
 import AgentBiLeftSidebar from '../components/AgentBiLeftSidebar';
 import AgentBiMetricBuilderModal from '../components/AgentBiMetricBuilderModal';
 import AgentBiOverviewBoard, {
     type OverviewCardItem,
 } from '../components/AgentBiOverviewBoard';
 import { AgentBiPersonalizadoView } from '../components/AgentBiPersonalizadoView';
+import { AgentBiPersonasModal } from '../components/AgentBiPersonasModal';
 import {
     deriveChartTitle,
     parseAgentBiQueryPreview,
@@ -53,6 +63,7 @@ import {
     type AgentBiChartViewMode,
     type AgentBiQueryPreview,
 } from '../components/agentBiQueryArtifact';
+import { AgentBiRichComposer } from '../components/AgentBiRichComposer';
 import { type AgentBiToolStep } from '../components/AgentBiToolActivityCard';
 import ProjectSkillsModal from '../components/ProjectSkillsModal';
 import { useAgentBiMessages } from '../hooks/useAgentBiMessages';
@@ -199,6 +210,7 @@ const AgentBiWorkspacePage: FC<Props> = ({ dashboardContext = null }) => {
         data: threads,
         isLoading,
         error,
+        clone: cloneThreadById,
         create,
         remove: removeThread,
         rename: renameThreadById,
@@ -216,6 +228,15 @@ const AgentBiWorkspacePage: FC<Props> = ({ dashboardContext = null }) => {
     const [feedbackByMessage, setFeedbackByMessage] = useState<
         Record<string, 'down' | 'up'>
     >({});
+    const [personasOpen, setPersonasOpen] = useState(false);
+    const [governanceOpen, setGovernanceOpen] = useState(false);
+    const [personas, setPersonas] = useState<AgentBiPersona[]>([]);
+    const [selectedPersonaUuid, setSelectedPersonaUuid] = useState<
+        string | null
+    >(null);
+    const [suggestions, setSuggestions] = useState<AgentBiSuggestionChip[]>([]);
+    const [projectSkills, setProjectSkills] = useState<AgentBiSkill[]>([]);
+    const [shareNotice, setShareNotice] = useState<string | null>(null);
     const [title, setTitle] = useState('');
     const [draft, setDraft] = useState('');
     const [lines, setLines] = useState<ChatLine[]>([]);
@@ -273,6 +294,29 @@ const AgentBiWorkspacePage: FC<Props> = ({ dashboardContext = null }) => {
                     setAvailableSchemas([]);
                 }
             });
+        return () => {
+            cancelled = true;
+        };
+    }, [activeProjectUuid]);
+
+    useEffect(() => {
+        if (!activeProjectUuid) {
+            setPersonas([]);
+            setSuggestions([]);
+            setProjectSkills([]);
+            return;
+        }
+        let cancelled = false;
+        void Promise.all([
+            fetchPersonas(activeProjectUuid),
+            fetchPromptSuggestions(activeProjectUuid),
+            fetchSkills(activeProjectUuid).catch(() => [] as AgentBiSkill[]),
+        ]).then(([pList, sugList, skList]) => {
+            if (cancelled) return;
+            setPersonas(pList);
+            setSuggestions(sugList);
+            setProjectSkills(skList);
+        });
         return () => {
             cancelled = true;
         };
@@ -707,6 +751,7 @@ const AgentBiWorkspacePage: FC<Props> = ({ dashboardContext = null }) => {
               : undefined;
         const allowedSchemas =
             selectedSchemas.length > 0 ? selectedSchemas : undefined;
+        const personaOverride = selectedPersonaUuid ?? undefined;
         const context: TurnContext = pinnedContext
             ? {
                   pinnedContext,
@@ -719,12 +764,18 @@ const AgentBiWorkspacePage: FC<Props> = ({ dashboardContext = null }) => {
                           : undefined,
                       locale,
                       parameters: dashboardContext?.parameters,
+                      ...(personaOverride
+                          ? { personaUuid: personaOverride }
+                          : {}),
                   },
               }
             : {
                   runtimeOverrides: {
                       ...(allowedSchemas ? { allowedSchemas } : {}),
                       locale,
+                      ...(personaOverride
+                          ? { personaUuid: personaOverride }
+                          : {}),
                   },
               };
         setStreaming(true);
@@ -985,6 +1036,24 @@ const AgentBiWorkspacePage: FC<Props> = ({ dashboardContext = null }) => {
                 <Group gap="xs" wrap="nowrap">
                     <Button
                         size="xs"
+                        color="indigo"
+                        variant="light"
+                        leftSection={<IconRobot size={14} />}
+                        onClick={() => setPersonasOpen(true)}
+                    >
+                        Agentes y Golden SQL
+                    </Button>
+                    <Button
+                        size="xs"
+                        color="gray"
+                        variant="light"
+                        leftSection={<IconShieldCog size={14} />}
+                        onClick={() => setGovernanceOpen(true)}
+                    >
+                        Gobernanza
+                    </Button>
+                    <Button
+                        size="xs"
                         color="teal"
                         variant="light"
                         leftSection={<IconPlus size={14} />}
@@ -1113,6 +1182,14 @@ const AgentBiWorkspacePage: FC<Props> = ({ dashboardContext = null }) => {
                         isLoadingThreads={isLoading}
                         onChangeSelectedSchemas={handleChangeSelectedSchemas}
                         onChangeThreadTitle={setTitle}
+                        onCloneThread={(threadUuid) => {
+                            void cloneThreadById?.(threadUuid).then(
+                                (cloned) => {
+                                    setSelectedThread(cloned.threadUuid);
+                                    setLines([]);
+                                },
+                            );
+                        }}
                         onCreateThread={() => void handleCreate()}
                         onDeleteThread={(threadUuid) => {
                             void removeThread?.(threadUuid).then(() => {
@@ -1130,6 +1207,23 @@ const AgentBiWorkspacePage: FC<Props> = ({ dashboardContext = null }) => {
                         onSelectThread={(threadUuid) => {
                             setSelectedThread(threadUuid);
                             setLines([]);
+                        }}
+                        onShareThread={(threadUuid) => {
+                            void createThreadShare(
+                                activeProjectUuid,
+                                threadUuid,
+                            ).then((share) => {
+                                const msg = `Token de enlace compartido: ${share.shareToken}`;
+                                setShareNotice(msg);
+                                if (
+                                    typeof navigator !== 'undefined' &&
+                                    navigator.clipboard
+                                ) {
+                                    void navigator.clipboard.writeText(
+                                        share.shareToken,
+                                    );
+                                }
+                            });
                         }}
                         onToggleCollapse={() =>
                             setLeftSidebarCollapsed((prev) => !prev)
@@ -1477,44 +1571,37 @@ const AgentBiWorkspacePage: FC<Props> = ({ dashboardContext = null }) => {
                                         />
                                     ) : null}
                                 </Stack>
-                                <Group gap="sm" className={classes.promptBar}>
-                                    <TextInput
-                                        aria-label={t('rightSidebar.inputAria')}
-                                        placeholder={t(
-                                            'rightSidebar.inputPlaceholder',
-                                        )}
-                                        value={draft}
-                                        flex={1}
-                                        onChange={(event) =>
-                                            setDraft(event.currentTarget.value)
-                                        }
-                                        onKeyDown={(event) => {
-                                            if (event.key === 'Enter') {
-                                                void handleSend();
-                                            }
-                                        }}
-                                    />
-                                    {streaming ? (
-                                        <Button
-                                            color="red"
-                                            variant="light"
-                                            leftSection={
-                                                <IconPlayerStop size={15} />
-                                            }
-                                            onClick={handleStopStream}
-                                        >
-                                            Detener
-                                        </Button>
-                                    ) : (
-                                        <Button
-                                            color="indigo"
-                                            variant="filled"
-                                            onClick={() => void handleSend()}
-                                        >
-                                            {t('rightSidebar.send')}
-                                        </Button>
+                                {shareNotice ? (
+                                    <Alert
+                                        color="indigo"
+                                        fz="xs"
+                                        withCloseButton
+                                        onClose={() => setShareNotice(null)}
+                                    >
+                                        {shareNotice}
+                                    </Alert>
+                                ) : null}
+                                <AgentBiRichComposer
+                                    draft={draft}
+                                    explores={goldExplores.map((e) => e.name)}
+                                    inputAriaLabel={t('rightSidebar.inputAria')}
+                                    inputPlaceholder={t(
+                                        'rightSidebar.inputPlaceholder',
                                     )}
-                                </Group>
+                                    onChangeDraft={setDraft}
+                                    onSelectPersona={setSelectedPersonaUuid}
+                                    onSend={() => void handleSend()}
+                                    onSendPrompt={(prompt) =>
+                                        void sendPromptText(prompt)
+                                    }
+                                    onStop={handleStopStream}
+                                    personas={personas}
+                                    selectedPersonaUuid={selectedPersonaUuid}
+                                    sendLabel={t('rightSidebar.send')}
+                                    skills={projectSkills}
+                                    streaming={streaming}
+                                    suggestions={suggestions}
+                                />
                             </>
                         )}
                     </Stack>
@@ -1523,6 +1610,18 @@ const AgentBiWorkspacePage: FC<Props> = ({ dashboardContext = null }) => {
             <ProjectSkillsModal
                 opened={skillsOpen}
                 onClose={() => setSkillsOpen(false)}
+                projectUuid={goldProjectUuid}
+            />
+            <AgentBiPersonasModal
+                opened={personasOpen}
+                onClose={() => setPersonasOpen(false)}
+                projectUuid={goldProjectUuid}
+                availableExplores={goldExplores.map((e) => e.name)}
+                onPersonasUpdated={setPersonas}
+            />
+            <AgentBiGovernanceModal
+                opened={governanceOpen}
+                onClose={() => setGovernanceOpen(false)}
                 projectUuid={goldProjectUuid}
             />
             <AgentBiMetricBuilderModal

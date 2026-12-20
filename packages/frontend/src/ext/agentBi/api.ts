@@ -647,3 +647,268 @@ export const saveChartToLightdash = async (
     const json = (await res.json()) as { results: AgentBiSavedChartResult };
     return json.results;
 };
+
+export interface AgentBiVerifiedAnswer {
+    answerSummary: string;
+    chartConfigJson: Record<string, unknown>;
+    compiledSql: string | null;
+    createdAt: string;
+    exploreName: string | null;
+    metricQueryJson: Record<string, unknown>;
+    projectUuid: string;
+    question: string;
+    updatedAt: string;
+    verifiedBy: string;
+    verifiedUuid: string;
+}
+
+export interface AgentBiPersona {
+    agentUuid: string;
+    allowedExplores: string[];
+    createdAt: string;
+    description: string;
+    instructions: string;
+    isDefault: boolean;
+    name: string;
+    projectUuid: string;
+    slug: string;
+    updatedAt: string;
+    version: number;
+}
+
+export interface AgentBiSuggestionChip {
+    label: string;
+    prompt: string;
+}
+
+export interface AgentBiGovernanceSummary {
+    auditLogs: Array<{
+        action: string;
+        actorUuid: string | null;
+        auditLogId: number;
+        createdAt: string;
+        entityType: string;
+    }>;
+    feedback: Array<{
+        comment: string;
+        createdAt: string;
+        messageContent: string;
+        messageUuid: string;
+        rating: 'down' | 'up';
+        threadTitle: string;
+        threadUuid: string;
+    }>;
+    settings: {
+        capabilityToggles: Record<string, boolean>;
+        defaultModel: string | null;
+        llmEndpoint: string | null;
+    } | null;
+    usage: Array<{
+        completionTokens: number;
+        model: string;
+        promptTokens: number;
+        turns: number;
+    }>;
+}
+
+/** Lists project Verified Answers / Golden SQL examples (#8). */
+export const fetchVerifiedAnswers = async (
+    projectUuid: string,
+): Promise<AgentBiVerifiedAnswer[]> => {
+    try {
+        const res = await fetch(
+            `${base}/projects/${projectUuid}/verified-answers`,
+        );
+        if (!res.ok) return [];
+        const json = (await res.json()) as ExtResponse<AgentBiVerifiedAnswer[]>;
+        return Array.isArray(json.results) ? json.results : [];
+    } catch {
+        return [];
+    }
+};
+
+/** Promotes a verified query/chart result into Golden SQL (`agent_ext.verified_answers`). */
+export const createVerifiedAnswer = async (
+    projectUuid: string,
+    payload: {
+        answerSummary?: string;
+        chartConfigJson?: Record<string, unknown>;
+        compiledSql?: string | null;
+        exploreName?: string | null;
+        metricQueryJson?: Record<string, unknown>;
+        question: string;
+    },
+): Promise<AgentBiVerifiedAnswer> => {
+    const res = await fetch(
+        `${base}/projects/${projectUuid}/verified-answers`,
+        {
+            body: JSON.stringify(payload),
+            headers: { 'content-type': 'application/json' },
+            method: 'POST',
+        },
+    );
+    const body = await parseBody<ExtResponse<AgentBiVerifiedAnswer>>(res);
+    return body.results;
+};
+
+/** Deletes a Verified Answer (#8). */
+export const deleteVerifiedAnswer = async (
+    projectUuid: string,
+    verifiedUuid: string,
+): Promise<void> => {
+    const res = await fetch(
+        `${base}/projects/${projectUuid}/verified-answers/${verifiedUuid}`,
+        { method: 'DELETE' },
+    );
+    await parseBody<ExtResponse<{ deleted: boolean }>>(res);
+};
+
+/** Lists configured multi-agent personas for a project (#9). */
+export const fetchPersonas = async (
+    projectUuid: string,
+): Promise<AgentBiPersona[]> => {
+    try {
+        const res = await fetch(`${base}/projects/${projectUuid}/personas`);
+        if (!res.ok) return [];
+        const json = (await res.json()) as ExtResponse<AgentBiPersona[]>;
+        return Array.isArray(json.results) ? json.results : [];
+    } catch {
+        return [];
+    }
+};
+
+/** Creates a project persona (#9). */
+export const createPersona = async (
+    projectUuid: string,
+    payload: {
+        allowedExplores?: string[];
+        description?: string;
+        instructions: string;
+        isDefault?: boolean;
+        name: string;
+    },
+): Promise<AgentBiPersona> => {
+    const res = await fetch(`${base}/projects/${projectUuid}/personas`, {
+        body: JSON.stringify(payload),
+        headers: { 'content-type': 'application/json' },
+        method: 'POST',
+    });
+    const body = await parseBody<ExtResponse<AgentBiPersona>>(res);
+    return body.results;
+};
+
+/** Updates an existing project persona (#9). */
+export const updatePersona = async (
+    projectUuid: string,
+    agentUuid: string,
+    payload: {
+        allowedExplores?: string[];
+        description?: string;
+        instructions?: string;
+        isDefault?: boolean;
+        name?: string;
+    },
+): Promise<AgentBiPersona> => {
+    const res = await fetch(
+        `${base}/projects/${projectUuid}/personas/${agentUuid}`,
+        {
+            body: JSON.stringify(payload),
+            headers: { 'content-type': 'application/json' },
+            method: 'PATCH',
+        },
+    );
+    const body = await parseBody<ExtResponse<AgentBiPersona>>(res);
+    return body.results;
+};
+
+/** Deletes a project persona (#9). */
+export const deletePersona = async (
+    projectUuid: string,
+    agentUuid: string,
+): Promise<void> => {
+    const res = await fetch(
+        `${base}/projects/${projectUuid}/personas/${agentUuid}`,
+        { method: 'DELETE' },
+    );
+    await parseBody<ExtResponse<{ deleted: boolean }>>(res);
+};
+
+/** Creates a shareable snapshot token for a thread (#10). */
+export const createThreadShare = async (
+    projectUuid: string,
+    threadUuid: string,
+): Promise<{ shareToken: string }> => {
+    const res = await fetch(
+        `${base}/projects/${projectUuid}/threads/${threadUuid}/shares`,
+        { method: 'POST' },
+    );
+    const body = await parseBody<ExtResponse<{ shareToken: string }>>(res);
+    return body.results;
+};
+
+/** Clones an existing thread and its messages for the current user (#10). */
+export const cloneThread = async (
+    projectUuid: string,
+    threadUuid: string,
+): Promise<AgentBiThread> => {
+    const res = await fetch(
+        `${base}/projects/${projectUuid}/threads/${threadUuid}/clone`,
+        { method: 'POST' },
+    );
+    const body = await parseBody<ExtResponse<AgentBiThread>>(res);
+    return body.results;
+};
+
+/** Fetches contextual prompt suggestion chips for a project (#10). */
+export const fetchPromptSuggestions = async (
+    projectUuid: string,
+): Promise<AgentBiSuggestionChip[]> => {
+    try {
+        const res = await fetch(`${base}/projects/${projectUuid}/suggestions`);
+        if (!res.ok) return [];
+        const json = (await res.json()) as ExtResponse<AgentBiSuggestionChip[]>;
+        return Array.isArray(json.results) ? json.results : [];
+    } catch {
+        return [];
+    }
+};
+
+/** Fetches admin governance summary (usage, audit logs, feedback, settings) (#10). */
+export const fetchGovernanceSummary = async (
+    projectUuid: string,
+): Promise<AgentBiGovernanceSummary> => {
+    const res = await fetch(
+        `${base}/projects/${projectUuid}/governance/summary`,
+    );
+    const body = await parseBody<ExtResponse<AgentBiGovernanceSummary>>(res);
+    return body.results;
+};
+
+/** Saves org governance settings (capability toggles, default model) (#10). */
+export const saveGovernanceSettings = async (
+    projectUuid: string,
+    payload: {
+        capabilityToggles: Record<string, boolean>;
+        defaultModel?: string | null;
+        llmEndpoint?: string | null;
+    },
+): Promise<{
+    capabilityToggles: Record<string, boolean>;
+    defaultModel: string | null;
+}> => {
+    const res = await fetch(
+        `${base}/projects/${projectUuid}/governance/settings`,
+        {
+            body: JSON.stringify(payload),
+            headers: { 'content-type': 'application/json' },
+            method: 'PUT',
+        },
+    );
+    const body = await parseBody<
+        ExtResponse<{
+            capabilityToggles: Record<string, boolean>;
+            defaultModel: string | null;
+        }>
+    >(res);
+    return body.results;
+};

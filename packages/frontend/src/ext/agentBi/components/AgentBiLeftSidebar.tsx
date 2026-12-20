@@ -15,6 +15,7 @@ import {
     IconBook2,
     IconCheck,
     IconCompass,
+    IconCopy,
     IconDatabase,
     IconLayoutDashboard,
     IconLayoutSidebarLeftCollapse,
@@ -23,6 +24,7 @@ import {
     IconPin,
     IconPinFilled,
     IconSearch,
+    IconShare,
     IconTrash,
 } from '@tabler/icons-react';
 import { useState, type FC } from 'react';
@@ -39,12 +41,14 @@ type Props = {
     isLoadingThreads: boolean;
     onChangeSelectedSchemas: (schemas: string[]) => void;
     onChangeThreadTitle: (title: string) => void;
+    onCloneThread?: (threadUuid: string) => void;
     onCreateThread: () => void;
     onDeleteThread?: (threadUuid: string) => void;
     onOpenLiveContext: () => void;
     onOpenSkills: () => void;
     onRenameThread?: (threadUuid: string, nextTitle: string) => void;
     onSelectThread: (threadUuid: string) => void;
+    onShareThread?: (threadUuid: string) => void;
     onToggleCollapse: () => void;
     onTogglePinThread?: (threadUuid: string, pinned: boolean) => void;
     selectedSchemas: string[];
@@ -60,12 +64,14 @@ const AgentBiLeftSidebar: FC<Props> = ({
     isLoadingThreads,
     onChangeSelectedSchemas,
     onChangeThreadTitle,
+    onCloneThread,
     onCreateThread,
     onDeleteThread,
     onOpenLiveContext,
     onOpenSkills,
     onRenameThread,
     onSelectThread,
+    onShareThread,
     onToggleCollapse,
     onTogglePinThread,
     selectedSchemas,
@@ -341,6 +347,36 @@ const AgentBiLeftSidebar: FC<Props> = ({
                                                     ) : (
                                                         <IconPin size={12} />
                                                     )}
+                                                </ActionIcon>
+                                            ) : null}
+                                            {onCloneThread ? (
+                                                <ActionIcon
+                                                    size="xs"
+                                                    variant="subtle"
+                                                    color="gray"
+                                                    aria-label="Clonar hilo"
+                                                    onClick={() =>
+                                                        onCloneThread(
+                                                            thread.threadUuid,
+                                                        )
+                                                    }
+                                                >
+                                                    <IconCopy size={12} />
+                                                </ActionIcon>
+                                            ) : null}
+                                            {onShareThread ? (
+                                                <ActionIcon
+                                                    size="xs"
+                                                    variant="subtle"
+                                                    color="gray"
+                                                    aria-label="Compartir hilo"
+                                                    onClick={() =>
+                                                        onShareThread(
+                                                            thread.threadUuid,
+                                                        )
+                                                    }
+                                                >
+                                                    <IconShare size={12} />
                                                 </ActionIcon>
                                             ) : null}
                                             {onRenameThread ? (

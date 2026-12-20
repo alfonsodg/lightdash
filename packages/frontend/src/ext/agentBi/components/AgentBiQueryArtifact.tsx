@@ -23,9 +23,10 @@ import {
     IconPencil,
     IconPhotoDown,
     IconPin,
+    IconShieldCheck,
 } from '@tabler/icons-react';
 import { useRef, useState, type FC } from 'react';
-import { type SaveChartType } from '../api';
+import { createVerifiedAnswer, type SaveChartType } from '../api';
 import { useAgentBiLocale } from '../i18n/agentBiLocale';
 import AgentBiChartRenderer from './AgentBiChartRenderer';
 import {
@@ -120,6 +121,8 @@ const AgentBiQueryArtifact: FC<Props> = ({
     const [sqlModalOpen, setSqlModalOpen] = useState(false);
     const [sqlCopied, setSqlCopied] = useState(false);
     const [saveModalOpen, setSaveModalOpen] = useState(false);
+    const [verifiedSaved, setVerifiedSaved] = useState(false);
+    const [verifying, setVerifying] = useState(false);
     const canSwitchChart =
         preview.dimensions.length > 0 && preview.metrics.length > 0;
     const canOpenInExplore = Boolean(projectUuid && preview.exploreName);
@@ -143,6 +146,30 @@ const AgentBiQueryArtifact: FC<Props> = ({
             void navigator.clipboard.writeText(preview.compiledSql);
             setSqlCopied(true);
             window.setTimeout(() => setSqlCopied(false), 1800);
+        }
+    };
+
+    const handleVerifyAnswer = async () => {
+        if (!projectUuid || verifying) return;
+        setVerifying(true);
+        try {
+            await createVerifiedAnswer(projectUuid, {
+                answerSummary: `${resolvedTitle} (${preview.rows.length} filas)`,
+                chartConfigJson: { metadata, mode },
+                compiledSql: preview.compiledSql ?? null,
+                exploreName: preview.exploreName ?? null,
+                metricQueryJson: {
+                    dimensions: preview.dimensions,
+                    filters: preview.filters ?? {},
+                    metrics: preview.metrics,
+                },
+                question: resolvedTitle,
+            });
+            setVerifiedSaved(true);
+        } catch {
+            // Editor permission required; non-blocking failure.
+        } finally {
+            setVerifying(false);
         }
     };
 
@@ -278,6 +305,23 @@ const AgentBiQueryArtifact: FC<Props> = ({
                             onClick={() => setSaveModalOpen(true)}
                         >
                             <IconDeviceFloppy size={15} />
+                        </ActionIcon>
+                    ) : null}
+                    {projectUuid ? (
+                        <ActionIcon
+                            variant={verifiedSaved ? 'filled' : 'light'}
+                            color={verifiedSaved ? 'teal' : 'green'}
+                            size="sm"
+                            loading={verifying}
+                            aria-label="Verificar como Golden SQL"
+                            title={
+                                verifiedSaved
+                                    ? 'Verificada en Golden SQL'
+                                    : 'Verificar como Golden SQL'
+                            }
+                            onClick={() => void handleVerifyAnswer()}
+                        >
+                            <IconShieldCheck size={15} />
                         </ActionIcon>
                     ) : null}
                     {primaryOutput.kind === 'echarts' ? (
