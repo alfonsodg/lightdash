@@ -1023,6 +1023,9 @@ describe('agent connections flag-off baseline', () => {
                 ].sort(),
             );
             expect(normalizeDom(result.container)).toEqual(flagOffBaseline.dom);
+            expect(observed.requests).not.toContain(
+                'GET /api/v1/aiAgents/settings',
+            );
             result.unmount();
             expect(observed.pending()).toBe(0);
         },
@@ -1063,6 +1066,7 @@ describe('agent connections flag-off baseline', () => {
             });
         nock(BASE_API_URL)
             .get('/api/v1/aiAgents/settings')
+            .optionally()
             .reply(200, {
                 status: 'ok',
                 results: { isCopilotEnabled: false, isTrial: false },
@@ -1100,6 +1104,9 @@ describe('agent connections flag-off baseline', () => {
                     ),
                 ),
         ).toEqual([]);
+        expect(observed.requests).not.toContain(
+            'GET /api/v1/aiAgents/settings',
+        );
         result.unmount();
         expect(observed.pending()).toBe(0);
     });

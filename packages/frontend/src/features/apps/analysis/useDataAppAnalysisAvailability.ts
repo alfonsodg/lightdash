@@ -42,7 +42,12 @@ export const UNAVAILABLE_SETTINGS_PATH: Record<
  * analysis is only offered inside data apps, which have their own gate.
  */
 export const useAnalysisAvailability = (): DataAppAnalysisAvailability => {
-    const { data: aiSettings, isInitialLoading } = useAiOrganizationSettings();
+    const { health } = useApp();
+    const isEnterpriseLicensed =
+        health.data !== undefined && health.data.license?.valid !== false;
+    const { data: aiSettings, isInitialLoading } = useAiOrganizationSettings({
+        enabled: isEnterpriseLicensed,
+    });
 
     if (isInitialLoading) {
         return { status: 'loading' };

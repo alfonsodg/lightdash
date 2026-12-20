@@ -16,15 +16,17 @@ vi.mock('../../hooks/useProjectRoute', () => ({
     useOptionalProjectRoute: () => ({ projectUrlIdentifier: 'jaffle-shop' }),
 }));
 
-let mockHealthLicense: { hasLicenseKey: boolean; valid: boolean } | undefined;
+let mockHealthData:
+    | {
+          headway: { enabled: boolean };
+          license?: { hasLicenseKey: boolean; valid: boolean };
+      }
+    | undefined = { headway: { enabled: false } };
 
 vi.mock('../../providers/App/useApp', () => ({
     default: () => ({
         health: {
-            data: {
-                headway: { enabled: false },
-                ...(mockHealthLicense ? { license: mockHealthLicense } : {}),
-            },
+            data: mockHealthData,
         },
     }),
 }));
@@ -64,7 +66,7 @@ vi.mock('./NavBarLogo', () => ({ NavBarLogo: () => null }));
 
 describe('MainNavBarContent compact navigation', () => {
     it('keeps project and account controls in the navigation drawer', async () => {
-        mockHealthLicense = undefined;
+        mockHealthData = { headway: { enabled: false } };
         render(
             <MantineProvider env="test">
                 <MemoryRouter>
@@ -98,8 +100,31 @@ describe('MainNavBarContent compact navigation', () => {
         expect(screen.getByRole('button', { name: 'Account' })).toBeVisible();
     });
 
+    it('skips EE Ask AI button while health is still loading', () => {
+        mockHealthData = undefined;
+        render(
+            <MantineProvider env="test">
+                <MemoryRouter>
+                    <div id="navbar-header">
+                        <MainNavBarContent
+                            activeProjectUuid="project-1"
+                            activeProjectUrlIdentifier="jaffle-shop"
+                            isLoadingActiveProject={false}
+                        />
+                    </div>
+                </MemoryRouter>
+            </MantineProvider>,
+        );
+
+        expect(screen.getByRole('button', { name: 'Search' })).toBeVisible();
+        expect(screen.queryByRole('button', { name: 'Ask AI' })).toBeNull();
+    });
+
     it('skips EE Ask AI button when MIT deployment reports invalid license', () => {
-        mockHealthLicense = { hasLicenseKey: false, valid: false };
+        mockHealthData = {
+            headway: { enabled: false },
+            license: { hasLicenseKey: false, valid: false },
+        };
         render(
             <MantineProvider env="test">
                 <MemoryRouter>

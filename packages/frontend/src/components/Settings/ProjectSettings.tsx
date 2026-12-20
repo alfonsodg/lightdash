@@ -101,7 +101,8 @@ const ProjectSettings: FC<{
     const { data: organization } = useOrganization();
 
     const isSoftDeleteEnabled = health.data?.softDelete?.enabled ?? false;
-    const isEnterpriseLicensed = health.data?.license?.valid !== false;
+    const isEnterpriseLicensed =
+        health.data !== undefined && health.data.license?.valid !== false;
     const aiOrganizationSettingsQuery = useAiOrganizationSettings({
         enabled: isEnterpriseLicensed,
     });
