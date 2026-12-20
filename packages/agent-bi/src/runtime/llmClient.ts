@@ -51,6 +51,7 @@ export interface LlmChatClient {
         messages: LlmChatMessage[];
         model?: string;
         onTextDelta?: (delta: string) => void;
+        onThinkingDelta?: (delta: string) => void;
         signal?: AbortSignal | null;
         tools?: LlmChatTool[];
     }): Promise<LlmChatResult>;
@@ -474,6 +475,23 @@ export const createOpenAiChatClient = (options: {
                             finishReason = choice.finish_reason;
                         }
                         const { delta } = choice;
+                        const reasoning =
+                            delta !== undefined &&
+                            delta !== null &&
+                            'reasoning_content' in delta
+                                ? (
+                                      delta as {
+                                          reasoning_content?: unknown;
+                                      }
+                                  ).reasoning_content
+                                : undefined;
+                        if (
+                            typeof reasoning === 'string' &&
+                            reasoning.length > 0 &&
+                            input.onThinkingDelta !== undefined
+                        ) {
+                            input.onThinkingDelta(reasoning);
+                        }
                         if (delta?.tool_calls && delta.tool_calls.length > 0) {
                             for (const tc of delta.tool_calls) {
                                 const prev = toolCallMap.get(tc.index) ?? {

@@ -2,6 +2,7 @@
 // POSTs to /messages/stream and yields parsed events.
 export type AgentBiStreamEvent =
     | { data: unknown; type: 'status' }
+    | { data: unknown; type: 'thinking_delta' }
     | { data: unknown; type: 'tool_call' }
     | { data: unknown; type: 'tool_result' }
     | { data: unknown; type: 'chart_artifact' }
@@ -57,6 +58,7 @@ const parseEvent = (block: string): AgentBiStreamEvent | null => {
         'error',
         'status',
         'text_delta',
+        'thinking_delta',
         'tool_call',
         'tool_result',
     ];

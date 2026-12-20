@@ -1,15 +1,31 @@
 import {
     ActionIcon,
+    Box,
+    Button,
+    Code,
     Group,
+    Modal,
     Popover,
+    ScrollArea,
     SegmentedControl,
     Select,
     Stack,
     Switch,
     TextInput,
 } from '@mantine/core';
-import { IconDownload, IconPencil, IconPin } from '@tabler/icons-react';
-import { useState, type FC } from 'react';
+import {
+    IconCheck,
+    IconCode,
+    IconCopy,
+    IconDeviceFloppy,
+    IconDownload,
+    IconExternalLink,
+    IconPencil,
+    IconPhotoDown,
+    IconPin,
+} from '@tabler/icons-react';
+import { useRef, useState, type FC } from 'react';
+import { type SaveChartType } from '../api';
 import { useAgentBiLocale } from '../i18n/agentBiLocale';
 import AgentBiChartRenderer from './AgentBiChartRenderer';
 import {
@@ -21,6 +37,7 @@ import {
     type AgentBiPaletteKey,
     type AgentBiQueryPreview,
 } from './agentBiQueryArtifact';
+import { SaveToLightdashModal } from './SaveToLightdashModal';
 
 type Props = {
     initialMetadata?: AgentBiChartMetadata;
@@ -33,6 +50,7 @@ type Props = {
         preview: AgentBiQueryPreview;
     }) => void;
     preview: AgentBiQueryPreview;
+    projectUuid?: string;
 };
 
 const QUICK_MODES: AgentBiChartViewMode[] = [
@@ -68,6 +86,22 @@ const PALETTE_KEYS: AgentBiPaletteKey[] = [
     'contrast',
 ];
 
+const toSaveChartType = (mode: AgentBiChartViewMode): SaveChartType => {
+    const allowed: SaveChartType[] = [
+        'bar',
+        'horizontal_bar',
+        'line',
+        'area',
+        'pie',
+        'donut',
+        'scatter',
+        'table',
+    ];
+    return allowed.includes(mode as SaveChartType)
+        ? (mode as SaveChartType)
+        : 'bar';
+};
+
 const AgentBiQueryArtifact: FC<Props> = ({
     initialMetadata,
     initialMode = 'auto',
@@ -75,14 +109,46 @@ const AgentBiQueryArtifact: FC<Props> = ({
     onModeChange,
     onPinToTab,
     preview,
+    projectUuid,
 }) => {
     const { locale, t } = useAgentBiLocale();
+    const chartContainerRef = useRef<HTMLDivElement>(null);
     const [mode, setMode] = useState<AgentBiChartViewMode>(initialMode);
     const [metadata, setMetadata] = useState<AgentBiChartMetadata>(
         initialMetadata ?? {},
     );
+    const [sqlModalOpen, setSqlModalOpen] = useState(false);
+    const [sqlCopied, setSqlCopied] = useState(false);
+    const [saveModalOpen, setSaveModalOpen] = useState(false);
     const canSwitchChart =
         preview.dimensions.length > 0 && preview.metrics.length > 0;
+    const canOpenInExplore = Boolean(projectUuid && preview.exploreName);
+    const canSaveChart = Boolean(
+        projectUuid && preview.exploreName && preview.metrics.length > 0,
+    );
+
+    const handleDownloadPng = () => {
+        const canvas = chartContainerRef.current?.querySelector('canvas');
+        if (!canvas) return;
+        const dataUrl = canvas.toDataURL('image/png');
+        const link = document.createElement('a');
+        link.href = dataUrl;
+        link.download = `${resolvedTitle.toLowerCase().replace(/[^a-z0-9]+/gi, '-')}.png`;
+        link.click();
+    };
+
+    const handleCopySql = () => {
+        if (!preview.compiledSql) return;
+        if (typeof navigator !== 'undefined' && navigator.clipboard) {
+            void navigator.clipboard.writeText(preview.compiledSql);
+            setSqlCopied(true);
+            window.setTimeout(() => setSqlCopied(false), 1800);
+        }
+    };
+
+    const exploreUrl = canOpenInExplore
+        ? `/projects/${projectUuid}/tables/${encodeURIComponent(preview.exploreName!)}`
+        : undefined;
 
     const updateMetadata = (patch: Partial<AgentBiChartMetadata>) => {
         const next = { ...metadata, ...patch };
@@ -175,6 +241,57 @@ const AgentBiQueryArtifact: FC<Props> = ({
                     <span />
                 )}
                 <Group gap={4}>
+                    {exploreUrl ? (
+                        <ActionIcon
+                            component="a"
+                            href={exploreUrl}
+                            target="_blank"
+                            rel="noreferrer"
+                            variant="light"
+                            color="violet"
+                            size="sm"
+                            aria-label="Abrir en Explore"
+                            title="Abrir en Explore"
+                        >
+                            <IconExternalLink size={15} />
+                        </ActionIcon>
+                    ) : null}
+                    {preview.compiledSql ? (
+                        <ActionIcon
+                            variant="light"
+                            color="gray"
+                            size="sm"
+                            aria-label="Ver SQL"
+                            title="Ver SQL"
+                            onClick={() => setSqlModalOpen(true)}
+                        >
+                            <IconCode size={15} />
+                        </ActionIcon>
+                    ) : null}
+                    {canSaveChart ? (
+                        <ActionIcon
+                            variant="light"
+                            color="teal"
+                            size="sm"
+                            aria-label="Guardar en Lightdash"
+                            title="Guardar en Lightdash"
+                            onClick={() => setSaveModalOpen(true)}
+                        >
+                            <IconDeviceFloppy size={15} />
+                        </ActionIcon>
+                    ) : null}
+                    {primaryOutput.kind === 'echarts' ? (
+                        <ActionIcon
+                            variant="light"
+                            color="cyan"
+                            size="sm"
+                            aria-label="Descargar PNG"
+                            title="Descargar PNG"
+                            onClick={handleDownloadPng}
+                        >
+                            <IconPhotoDown size={15} />
+                        </ActionIcon>
+                    ) : null}
                     <ActionIcon
                         variant="light"
                         color="blue"
@@ -324,12 +441,57 @@ const AgentBiQueryArtifact: FC<Props> = ({
                     ) : null}
                 </Group>
             </Group>
-            <AgentBiChartRenderer
-                output={primaryOutput}
-                secondaryTableOutput={secondaryTableOutput}
-                subtitle={subtitleParts.join(' · ')}
-                title={resolvedTitle}
-            />
+            <Box ref={chartContainerRef}>
+                <AgentBiChartRenderer
+                    output={primaryOutput}
+                    secondaryTableOutput={secondaryTableOutput}
+                    subtitle={subtitleParts.join(' · ')}
+                    title={resolvedTitle}
+                />
+            </Box>
+            {preview.compiledSql ? (
+                <Modal
+                    opened={sqlModalOpen}
+                    onClose={() => setSqlModalOpen(false)}
+                    title="SQL compilado"
+                    size="lg"
+                >
+                    <Stack gap="sm">
+                        <ScrollArea.Autosize mah={380}>
+                            <Code block>{preview.compiledSql}</Code>
+                        </ScrollArea.Autosize>
+                        <Group justify="flex-end">
+                            <Button
+                                size="xs"
+                                variant="light"
+                                leftSection={
+                                    sqlCopied ? (
+                                        <IconCheck size={14} />
+                                    ) : (
+                                        <IconCopy size={14} />
+                                    )
+                                }
+                                onClick={handleCopySql}
+                            >
+                                {sqlCopied ? 'Copiado' : 'Copiar SQL'}
+                            </Button>
+                        </Group>
+                    </Stack>
+                </Modal>
+            ) : null}
+            {canSaveChart ? (
+                <SaveToLightdashModal
+                    opened={saveModalOpen}
+                    onClose={() => setSaveModalOpen(false)}
+                    projectUuid={projectUuid!}
+                    exploreName={preview.exploreName!}
+                    dimensions={preview.dimensions}
+                    metrics={preview.metrics}
+                    filters={preview.filters}
+                    chartType={toSaveChartType(mode)}
+                    defaultName={resolvedTitle}
+                />
+            ) : null}
         </Stack>
     );
 };

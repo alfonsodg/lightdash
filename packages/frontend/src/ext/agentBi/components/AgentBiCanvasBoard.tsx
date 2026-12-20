@@ -55,6 +55,7 @@ type Props = {
         mode: AgentBiChartViewMode,
     ) => void;
     onUpdateLayouts: (tabId: string, layouts: Layout[]) => void;
+    projectUuid?: string;
     tabs: CanvasTab[];
 };
 
@@ -70,6 +71,7 @@ const AgentBiCanvasBoard: FC<Props> = ({
     onUpdateCardMetadata,
     onUpdateCardMode,
     onUpdateLayouts,
+    projectUuid,
     tabs,
 }) => {
     const { t } = useAgentBiLocale();
@@ -231,6 +233,7 @@ const AgentBiCanvasBoard: FC<Props> = ({
                                 </Group>
                                 <AgentBiQueryArtifact
                                     preview={card.preview}
+                                    projectUuid={projectUuid}
                                     initialMode={card.mode}
                                     initialMetadata={card.metadata}
                                     onModeChange={(nextMode) =>

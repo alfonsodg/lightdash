@@ -23,6 +23,7 @@ describe('buildForwardStatements', () => {
         for (const table of [
             'threads',
             'messages',
+            'message_feedback',
             'skills',
             'audit_logs',
             'catalog_index',
@@ -35,7 +36,11 @@ describe('buildForwardStatements', () => {
                 `CREATE TABLE IF NOT EXISTS "agent_ext"."${table}"`,
             );
         }
-        expect(sql.match(/PRIMARY KEY/g)?.length).toBeGreaterThanOrEqual(9);
+        expect(sql.match(/PRIMARY KEY/g)?.length).toBeGreaterThanOrEqual(10);
+        expect(sql).toContain('ADD COLUMN IF NOT EXISTS pinned_at timestamptz');
+        expect(sql).toContain(
+            `ADD COLUMN IF NOT EXISTS metadata jsonb NOT NULL DEFAULT '{}'::jsonb`,
+        );
     });
 
     it('gives catalog_index vector and tsvector columns with indexes', () => {
@@ -66,7 +71,7 @@ describe('buildForwardStatements', () => {
     it('records the migration in the isolated ledger', () => {
         const sql = joined(buildForwardStatements());
         expect(sql).toContain(
-            `INSERT INTO "agent_ext"."migrations" (version) VALUES ('0004_agent_ext_views_and_templates') ON CONFLICT (version) DO NOTHING`,
+            `INSERT INTO "agent_ext"."migrations" (version) VALUES ('0005_agent_ext_ux_feedback_and_metadata') ON CONFLICT (version) DO NOTHING`,
         );
     });
 
@@ -92,6 +97,7 @@ describe('buildRollbackStatements', () => {
         const statements = buildRollbackStatements();
         const drops = statements.filter((s) => s.startsWith('DROP TABLE'));
         expect(drops).toEqual([
+            'DROP TABLE IF EXISTS "agent_ext"."message_feedback"',
             'DROP TABLE IF EXISTS "agent_ext"."template_favorites"',
             'DROP TABLE IF EXISTS "agent_ext"."templates"',
             'DROP TABLE IF EXISTS "agent_ext"."view_configs"',
@@ -106,7 +112,7 @@ describe('buildRollbackStatements', () => {
     it('clears the ledger row and keeps the ledger table', () => {
         const sql = joined(buildRollbackStatements());
         expect(sql).toContain(
-            `DELETE FROM "agent_ext"."migrations" WHERE version = '0004_agent_ext_views_and_templates'`,
+            `DELETE FROM "agent_ext"."migrations" WHERE version = '0005_agent_ext_ux_feedback_and_metadata'`,
         );
         expect(sql).not.toContain(
             'DROP TABLE IF EXISTS "agent_ext"."migrations"',

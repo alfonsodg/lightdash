@@ -13,18 +13,25 @@ import {
 import {
     IconLayoutSidebarRightCollapse,
     IconLayoutSidebarRightExpand,
+    IconPlayerStop,
     IconPlus,
     IconSparkles,
 } from '@tabler/icons-react';
 import { useEffect, useRef, useState, type FC } from 'react';
 import { type Layout } from 'react-grid-layout';
 import { useParams } from 'react-router';
-import { decideApproval, fetchProjectSchemas } from '../api';
+import {
+    decideApproval,
+    fetchProjectSchemas,
+    fetchThreadFeedback,
+    submitMessageFeedback,
+} from '../api';
 import AgentBiApprovalCard from '../components/AgentBiApprovalCard';
 import AgentBiCanvasBoard, {
     type CanvasCard,
     type CanvasTab,
 } from '../components/AgentBiCanvasBoard';
+import { AgentBiChatMessage } from '../components/AgentBiChatMessage';
 import AgentBiContextualDrawer, {
     type AgentBiDrawerContext,
 } from '../components/AgentBiContextualDrawer';
@@ -46,6 +53,7 @@ import {
     type AgentBiChartViewMode,
     type AgentBiQueryPreview,
 } from '../components/agentBiQueryArtifact';
+import { type AgentBiToolStep } from '../components/AgentBiToolActivityCard';
 import ProjectSkillsModal from '../components/ProjectSkillsModal';
 import { useAgentBiMessages } from '../hooks/useAgentBiMessages';
 import {
@@ -68,7 +76,18 @@ type PendingApproval = {
 type TurnContext = Pick<StreamInput, 'pinnedContext' | 'runtimeOverrides'>;
 
 type ChatLine =
-    | { id: string; kind: 'message'; role: string; text: string }
+    | {
+          id: string;
+          isStreaming?: boolean;
+          kind: 'message';
+          messageUuid?: string;
+          promptText?: string;
+          role: string;
+          statusMessage?: string;
+          text: string;
+          thinking?: string;
+          toolSteps?: AgentBiToolStep[];
+      }
     | { id: string; kind: 'query-artifact'; preview: AgentBiQueryPreview };
 
 type Props = {
@@ -181,6 +200,9 @@ const AgentBiWorkspacePage: FC<Props> = ({ dashboardContext = null }) => {
         isLoading,
         error,
         create,
+        remove: removeThread,
+        rename: renameThreadById,
+        togglePin: togglePinThreadById,
     } = useAgentBiThreads(activeProjectUuid);
     const [selectedThread, setSelectedThread] = useState<string | null>(null);
     const { data: storedMessages } = useAgentBiMessages(
@@ -188,6 +210,12 @@ const AgentBiWorkspacePage: FC<Props> = ({ dashboardContext = null }) => {
         selectedThread,
     );
     const turnHasArtifactRef = useRef(false);
+    const streamAbortRef = useRef<AbortController | null>(null);
+    const activeAssistantLineIdRef = useRef<string | null>(null);
+    const lastUserPromptRef = useRef<string>('');
+    const [feedbackByMessage, setFeedbackByMessage] = useState<
+        Record<string, 'down' | 'up'>
+    >({});
     const [title, setTitle] = useState('');
     const [draft, setDraft] = useState('');
     const [lines, setLines] = useState<ChatLine[]>([]);
@@ -252,7 +280,27 @@ const AgentBiWorkspacePage: FC<Props> = ({ dashboardContext = null }) => {
 
     useEffect(() => {
         setSelectedSchemas(loadSavedSchemas(projectUuid, activeThread));
-    }, [projectUuid, activeThread]);
+        if (!activeProjectUuid || !activeThread) {
+            setFeedbackByMessage({});
+            return;
+        }
+        let cancelled = false;
+        void fetchThreadFeedback(activeProjectUuid, activeThread)
+            .then((items) => {
+                if (cancelled) return;
+                const map: Record<string, 'down' | 'up'> = {};
+                for (const item of items) {
+                    map[item.messageUuid] = item.rating;
+                }
+                setFeedbackByMessage(map);
+            })
+            .catch(() => {
+                if (!cancelled) setFeedbackByMessage({});
+            });
+        return () => {
+            cancelled = true;
+        };
+    }, [projectUuid, activeProjectUuid, activeThread]);
 
     const handleChangeSelectedSchemas = (schemas: string[]) => {
         setSelectedSchemas(schemas);
@@ -413,19 +461,120 @@ const AgentBiWorkspacePage: FC<Props> = ({ dashboardContext = null }) => {
     const appendLine = (role: string, text: string) => {
         setLines((current) => [
             ...current,
-            { id: `line-${current.length}`, kind: 'message', role, text },
+            {
+                id: `line-${Date.now()}-${current.length}`,
+                kind: 'message',
+                role,
+                text,
+            },
         ]);
     };
 
+    const ensureStreamingAssistantLine = (
+        updater: (
+            line: Extract<ChatLine, { kind: 'message' }>,
+        ) => Extract<ChatLine, { kind: 'message' }>,
+    ) => {
+        setLines((current) => {
+            const targetId = activeAssistantLineIdRef.current;
+            if (targetId !== null) {
+                const idx = current.findIndex(
+                    (l) => l.kind === 'message' && l.id === targetId,
+                );
+                if (idx >= 0) {
+                    const existing = current[idx] as Extract<
+                        ChatLine,
+                        { kind: 'message' }
+                    >;
+                    const next = [...current];
+                    next[idx] = updater(existing);
+                    return next;
+                }
+            }
+            const id = `assistant-${Date.now()}-${current.length}`;
+            activeAssistantLineIdRef.current = id;
+            const created = updater({
+                id,
+                isStreaming: true,
+                kind: 'message',
+                promptText: lastUserPromptRef.current || undefined,
+                role: 'assistant',
+                text: '',
+            });
+            return [...current, created];
+        });
+    };
+
     const handleEvent = (event: AgentBiStreamEvent, context: TurnContext) => {
-        if (event.type === 'text_delta') {
+        if (event.type === 'status') {
+            const msg =
+                typeof event.data === 'object' &&
+                event.data !== null &&
+                'message' in event.data
+                    ? String((event.data as { message: unknown }).message)
+                    : '';
+            if (msg) {
+                ensureStreamingAssistantLine((line) => ({
+                    ...line,
+                    statusMessage: msg,
+                }));
+            }
+        } else if (event.type === 'thinking_delta') {
+            const delta =
+                typeof event.data === 'object' &&
+                event.data !== null &&
+                'text' in event.data
+                    ? String((event.data as { text: unknown }).text)
+                    : '';
+            if (delta) {
+                ensureStreamingAssistantLine((line) => ({
+                    ...line,
+                    thinking: `${line.thinking ?? ''}${delta}`,
+                }));
+            }
+        } else if (event.type === 'tool_call') {
+            const data = event.data as { id?: string; tool?: string } | null;
+            const stepId = String(data?.id ?? `tool-${Date.now()}`);
+            const toolName = String(data?.tool ?? 'tool');
+            ensureStreamingAssistantLine((line) => ({
+                ...line,
+                toolSteps: [
+                    ...(line.toolSteps ?? []),
+                    { id: stepId, tool: toolName },
+                ],
+            }));
+        } else if (event.type === 'tool_result') {
+            const data = event.data as {
+                durationMs?: number;
+                error?: string;
+                id?: string;
+                ok?: boolean;
+                tool?: string;
+            } | null;
+            ensureStreamingAssistantLine((line) => ({
+                ...line,
+                toolSteps: (line.toolSteps ?? []).map((step) =>
+                    step.id === data?.id
+                        ? {
+                              ...step,
+                              durationMs: data?.durationMs,
+                              error: data?.error,
+                              ok: data?.ok ?? true,
+                          }
+                        : step,
+                ),
+            }));
+        } else if (event.type === 'text_delta') {
             const text =
                 typeof event.data === 'object' &&
                 event.data !== null &&
                 'text' in event.data
                     ? String((event.data as { text: unknown }).text)
                     : '';
-            appendLine('assistant', text);
+            ensureStreamingAssistantLine((line) => ({
+                ...line,
+                text: `${line.text}${text}`,
+            }));
         } else if (event.type === 'approval_required') {
             const data = event.data as {
                 approvalUuid?: string;
@@ -451,7 +600,7 @@ const AgentBiWorkspacePage: FC<Props> = ({ dashboardContext = null }) => {
                 setLines((current) => [
                     ...current,
                     {
-                        id: `line-${current.length}`,
+                        id: `line-${Date.now()}-${current.length}`,
                         kind: 'query-artifact',
                         preview,
                     },
@@ -464,6 +613,19 @@ const AgentBiWorkspacePage: FC<Props> = ({ dashboardContext = null }) => {
                     ? (event.data as Record<string, unknown>)
                     : null;
             const finalText = typeof data?.text === 'string' ? data.text : '';
+            const messageUuid =
+                typeof data?.messageUuid === 'string'
+                    ? data.messageUuid
+                    : undefined;
+            if (activeAssistantLineIdRef.current !== null || finalText) {
+                ensureStreamingAssistantLine((line) => ({
+                    ...line,
+                    isStreaming: false,
+                    ...(messageUuid ? { messageUuid } : {}),
+                    text: line.text.length > 0 ? line.text : finalText,
+                }));
+            }
+            activeAssistantLineIdRef.current = null;
             if (!turnHasArtifactRef.current && finalText.length > 0) {
                 const mdPreview = parseMarkdownTableToPreview(finalText);
                 if (mdPreview !== null) {
@@ -471,7 +633,7 @@ const AgentBiWorkspacePage: FC<Props> = ({ dashboardContext = null }) => {
                     setLines((current) => [
                         ...current,
                         {
-                            id: `line-${current.length}`,
+                            id: `line-${Date.now()}-${current.length}`,
                             kind: 'query-artifact',
                             preview: mdPreview,
                         },
@@ -480,8 +642,41 @@ const AgentBiWorkspacePage: FC<Props> = ({ dashboardContext = null }) => {
                 }
             }
         } else if (event.type === 'error') {
+            if (activeAssistantLineIdRef.current !== null) {
+                ensureStreamingAssistantLine((line) => ({
+                    ...line,
+                    isStreaming: false,
+                }));
+                activeAssistantLineIdRef.current = null;
+            }
             appendLine('error', t('rightSidebar.turnFailed'));
         }
+    };
+
+    const handleStopStream = () => {
+        streamAbortRef.current?.abort();
+        streamAbortRef.current = null;
+        if (activeAssistantLineIdRef.current !== null) {
+            ensureStreamingAssistantLine((line) => ({
+                ...line,
+                isStreaming: false,
+            }));
+            activeAssistantLineIdRef.current = null;
+        }
+        setStreaming(false);
+    };
+
+    const handleFeedback = (messageUuid: string, rating: 'down' | 'up') => {
+        if (!goldProjectUuid || !activeThread) return;
+        setFeedbackByMessage((prev) => ({ ...prev, [messageUuid]: rating }));
+        void submitMessageFeedback(
+            goldProjectUuid,
+            activeThread,
+            messageUuid,
+            rating,
+        ).catch(() => {
+            // Keep optimistic UI state; network failure is non-blocking.
+        });
     };
 
     const sendPromptText = async (rawText: string) => {
@@ -534,7 +729,11 @@ const AgentBiWorkspacePage: FC<Props> = ({ dashboardContext = null }) => {
               };
         setStreaming(true);
         turnHasArtifactRef.current = false;
+        activeAssistantLineIdRef.current = null;
+        lastUserPromptRef.current = text;
         appendLine('user', text);
+        const controller = new AbortController();
+        streamAbortRef.current = controller;
         try {
             await streamThreadTurn(
                 {
@@ -544,8 +743,21 @@ const AgentBiWorkspacePage: FC<Props> = ({ dashboardContext = null }) => {
                     ...context,
                 },
                 (event) => handleEvent(event, context),
+                controller.signal,
             );
+        } catch (err) {
+            if (!(err instanceof DOMException && err.name === 'AbortError')) {
+                appendLine('error', t('rightSidebar.turnFailed'));
+            }
         } finally {
+            if (activeAssistantLineIdRef.current !== null) {
+                ensureStreamingAssistantLine((line) => ({
+                    ...line,
+                    isStreaming: false,
+                }));
+                activeAssistantLineIdRef.current = null;
+            }
+            streamAbortRef.current = null;
             setStreaming(false);
         }
     };
@@ -573,6 +785,8 @@ const AgentBiWorkspacePage: FC<Props> = ({ dashboardContext = null }) => {
         setPending(null);
         if (decision === 'approved') {
             setStreaming(true);
+            const controller = new AbortController();
+            streamAbortRef.current = controller;
             try {
                 await streamThreadTurn(
                     {
@@ -586,14 +800,14 @@ const AgentBiWorkspacePage: FC<Props> = ({ dashboardContext = null }) => {
                         ...approved.context,
                     },
                     (event) => handleEvent(event, approved.context),
+                    controller.signal,
                 );
             } finally {
+                streamAbortRef.current = null;
                 setStreaming(false);
             }
         }
     };
-
-    const persisted = (storedMessages ?? []).map((message) => message.content);
 
     const handleFocusCard = (card: OverviewCardItem) => {
         setFocusedCard({
@@ -900,8 +1114,19 @@ const AgentBiWorkspacePage: FC<Props> = ({ dashboardContext = null }) => {
                         onChangeSelectedSchemas={handleChangeSelectedSchemas}
                         onChangeThreadTitle={setTitle}
                         onCreateThread={() => void handleCreate()}
+                        onDeleteThread={(threadUuid) => {
+                            void removeThread?.(threadUuid).then(() => {
+                                if (selectedThread === threadUuid) {
+                                    setSelectedThread(null);
+                                    setLines([]);
+                                }
+                            });
+                        }}
                         onOpenLiveContext={() => setDrawerOpen(true)}
                         onOpenSkills={() => setSkillsOpen(true)}
+                        onRenameThread={(threadUuid, nextTitle) => {
+                            void renameThreadById?.(threadUuid, nextTitle);
+                        }}
                         onSelectThread={(threadUuid) => {
                             setSelectedThread(threadUuid);
                             setLines([]);
@@ -909,6 +1134,9 @@ const AgentBiWorkspacePage: FC<Props> = ({ dashboardContext = null }) => {
                         onToggleCollapse={() =>
                             setLeftSidebarCollapsed((prev) => !prev)
                         }
+                        onTogglePinThread={(threadUuid, pinned) => {
+                            void togglePinThreadById?.(threadUuid, pinned);
+                        }}
                         selectedSchemas={selectedSchemas}
                         threads={threads ?? []}
                         threadsError={error}
@@ -918,6 +1146,7 @@ const AgentBiWorkspacePage: FC<Props> = ({ dashboardContext = null }) => {
                         <AgentBiCanvasBoard
                             tabs={tabs}
                             activeTabId={activeTabId}
+                            projectUuid={goldProjectUuid}
                             onSelectTab={setActiveTabId}
                             onAddTab={handleAddTab}
                             onRemoveTab={handleRemoveTab}
@@ -1012,19 +1241,140 @@ const AgentBiWorkspacePage: FC<Props> = ({ dashboardContext = null }) => {
                                     gap="sm"
                                     className={classes.messagesPane}
                                 >
-                                    {persisted.length > 0 ? (
+                                    {(storedMessages ?? []).length > 0 ? (
                                         <Stack gap="xs">
-                                            {persisted.map((content, index) => (
-                                                <Paper
-                                                    key={index}
-                                                    p="sm"
-                                                    withBorder
-                                                >
-                                                    <Text fz="sm">
-                                                        {content}
-                                                    </Text>
-                                                </Paper>
-                                            ))}
+                                            {(storedMessages ?? []).map(
+                                                (message) => {
+                                                    const meta =
+                                                        message.metadata;
+                                                    const persistedSteps =
+                                                        Array.isArray(
+                                                            meta?.toolSteps,
+                                                        )
+                                                            ? (meta.toolSteps as AgentBiToolStep[])
+                                                            : undefined;
+                                                    const persistedThinking =
+                                                        typeof meta?.thinking ===
+                                                        'string'
+                                                            ? meta.thinking
+                                                            : undefined;
+                                                    const persistedArtifacts =
+                                                        Array.isArray(
+                                                            meta?.artifacts,
+                                                        )
+                                                            ? meta.artifacts
+                                                                  .map((a) =>
+                                                                      parseAgentBiQueryPreview(
+                                                                          a,
+                                                                      ),
+                                                                  )
+                                                                  .filter(
+                                                                      (
+                                                                          p,
+                                                                      ): p is AgentBiQueryPreview =>
+                                                                          p !==
+                                                                          null,
+                                                                  )
+                                                            : [];
+                                                    return (
+                                                        <Stack
+                                                            key={
+                                                                message.messageUuid
+                                                            }
+                                                            gap={6}
+                                                        >
+                                                            <AgentBiChatMessage
+                                                                className={
+                                                                    message.role ===
+                                                                    'user'
+                                                                        ? classes.msgUser
+                                                                        : classes.msgAssistant
+                                                                }
+                                                                feedback={
+                                                                    feedbackByMessage[
+                                                                        message
+                                                                            .messageUuid
+                                                                    ]
+                                                                }
+                                                                messageUuid={
+                                                                    message.messageUuid
+                                                                }
+                                                                onFeedback={
+                                                                    handleFeedback
+                                                                }
+                                                                senderRole={
+                                                                    message.role
+                                                                }
+                                                                roleLabel={
+                                                                    message.role ===
+                                                                    'user'
+                                                                        ? t(
+                                                                              'rightSidebar.role.user',
+                                                                          )
+                                                                        : t(
+                                                                              'rightSidebar.role.assistant',
+                                                                          )
+                                                                }
+                                                                text={
+                                                                    message.content
+                                                                }
+                                                                thinking={
+                                                                    persistedThinking
+                                                                }
+                                                                toolSteps={
+                                                                    persistedSteps
+                                                                }
+                                                            />
+                                                            {persistedArtifacts.map(
+                                                                (
+                                                                    preview,
+                                                                    idx,
+                                                                ) => (
+                                                                    <Paper
+                                                                        key={`${message.messageUuid}-art-${idx}`}
+                                                                        p="xs"
+                                                                        withBorder
+                                                                    >
+                                                                        <Group
+                                                                            justify="space-between"
+                                                                            wrap="nowrap"
+                                                                        >
+                                                                            <Text
+                                                                                fz="xs"
+                                                                                fw={
+                                                                                    500
+                                                                                }
+                                                                                truncate
+                                                                            >
+                                                                                {deriveChartTitle(
+                                                                                    preview,
+                                                                                    locale,
+                                                                                )}
+                                                                            </Text>
+                                                                            <Button
+                                                                                size="compact-xs"
+                                                                                color="teal"
+                                                                                variant="light"
+                                                                                onClick={() =>
+                                                                                    pinCardToTab(
+                                                                                        {
+                                                                                            preview,
+                                                                                        },
+                                                                                    )
+                                                                                }
+                                                                            >
+                                                                                {t(
+                                                                                    'chart.pinToTab',
+                                                                                )}
+                                                                            </Button>
+                                                                        </Group>
+                                                                    </Paper>
+                                                                ),
+                                                            )}
+                                                        </Stack>
+                                                    );
+                                                },
+                                            )}
                                         </Stack>
                                     ) : null}
                                     {lines.map((line) =>
@@ -1064,10 +1414,8 @@ const AgentBiWorkspacePage: FC<Props> = ({ dashboardContext = null }) => {
                                                 </Group>
                                             </Paper>
                                         ) : (
-                                            <Paper
+                                            <AgentBiChatMessage
                                                 key={line.id}
-                                                p="sm"
-                                                withBorder
                                                 className={
                                                     line.role === 'user'
                                                         ? classes.msgUser
@@ -1075,20 +1423,29 @@ const AgentBiWorkspacePage: FC<Props> = ({ dashboardContext = null }) => {
                                                           ? classes.msgError
                                                           : classes.msgAssistant
                                                 }
-                                            >
-                                                <Text
-                                                    fz="xs"
-                                                    fw={700}
-                                                    c={
-                                                        line.role === 'user'
-                                                            ? 'indigo.7'
-                                                            : line.role ===
-                                                                'error'
-                                                              ? 'red.7'
-                                                              : 'blue.7'
-                                                    }
-                                                >
-                                                    {line.role === 'user'
+                                                feedback={
+                                                    line.messageUuid
+                                                        ? feedbackByMessage[
+                                                              line.messageUuid
+                                                          ]
+                                                        : undefined
+                                                }
+                                                isStreaming={line.isStreaming}
+                                                messageUuid={line.messageUuid}
+                                                onFeedback={handleFeedback}
+                                                onRetry={
+                                                    line.role === 'assistant' &&
+                                                    line.promptText
+                                                        ? () => {
+                                                              void sendPromptText(
+                                                                  line.promptText!,
+                                                              );
+                                                          }
+                                                        : undefined
+                                                }
+                                                senderRole={line.role}
+                                                roleLabel={
+                                                    line.role === 'user'
                                                         ? t(
                                                               'rightSidebar.role.user',
                                                           )
@@ -1098,10 +1455,15 @@ const AgentBiWorkspacePage: FC<Props> = ({ dashboardContext = null }) => {
                                                             )
                                                           : t(
                                                                 'rightSidebar.role.assistant',
-                                                            )}
-                                                </Text>
-                                                <Text fz="sm">{line.text}</Text>
-                                            </Paper>
+                                                            )
+                                                }
+                                                statusMessage={
+                                                    line.statusMessage
+                                                }
+                                                text={line.text}
+                                                thinking={line.thinking}
+                                                toolSteps={line.toolSteps}
+                                            />
                                         ),
                                     )}
                                     {pending !== null ? (
@@ -1132,14 +1494,26 @@ const AgentBiWorkspacePage: FC<Props> = ({ dashboardContext = null }) => {
                                             }
                                         }}
                                     />
-                                    <Button
-                                        color="indigo"
-                                        variant="filled"
-                                        onClick={() => void handleSend()}
-                                        loading={streaming}
-                                    >
-                                        {t('rightSidebar.send')}
-                                    </Button>
+                                    {streaming ? (
+                                        <Button
+                                            color="red"
+                                            variant="light"
+                                            leftSection={
+                                                <IconPlayerStop size={15} />
+                                            }
+                                            onClick={handleStopStream}
+                                        >
+                                            Detener
+                                        </Button>
+                                    ) : (
+                                        <Button
+                                            color="indigo"
+                                            variant="filled"
+                                            onClick={() => void handleSend()}
+                                        >
+                                            {t('rightSidebar.send')}
+                                        </Button>
+                                    )}
                                 </Group>
                             </>
                         )}

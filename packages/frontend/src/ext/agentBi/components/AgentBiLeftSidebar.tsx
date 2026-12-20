@@ -13,13 +13,19 @@ import {
 } from '@mantine/core';
 import {
     IconBook2,
+    IconCheck,
     IconCompass,
     IconDatabase,
     IconLayoutDashboard,
     IconLayoutSidebarLeftCollapse,
     IconLayoutSidebarLeftExpand,
+    IconPencil,
+    IconPin,
+    IconPinFilled,
+    IconSearch,
+    IconTrash,
 } from '@tabler/icons-react';
-import { type FC } from 'react';
+import { useState, type FC } from 'react';
 import EmptyStateLoader from '../../../components/common/EmptyStateLoader';
 import InlineErrorState from '../../../components/common/InlineErrorState';
 import { type AgentBiThread } from '../api';
@@ -34,10 +40,13 @@ type Props = {
     onChangeSelectedSchemas: (schemas: string[]) => void;
     onChangeThreadTitle: (title: string) => void;
     onCreateThread: () => void;
+    onDeleteThread?: (threadUuid: string) => void;
     onOpenLiveContext: () => void;
     onOpenSkills: () => void;
+    onRenameThread?: (threadUuid: string, nextTitle: string) => void;
     onSelectThread: (threadUuid: string) => void;
     onToggleCollapse: () => void;
+    onTogglePinThread?: (threadUuid: string, pinned: boolean) => void;
     selectedSchemas: string[];
     threads: AgentBiThread[];
     threadsError: unknown;
@@ -52,16 +61,32 @@ const AgentBiLeftSidebar: FC<Props> = ({
     onChangeSelectedSchemas,
     onChangeThreadTitle,
     onCreateThread,
+    onDeleteThread,
     onOpenLiveContext,
     onOpenSkills,
+    onRenameThread,
     onSelectThread,
     onToggleCollapse,
+    onTogglePinThread,
     selectedSchemas,
     threads,
     threadsError,
     threadTitle,
 }) => {
     const { t } = useAgentBiLocale();
+    const [searchQuery, setSearchQuery] = useState('');
+    const [editingThreadUuid, setEditingThreadUuid] = useState<string | null>(
+        null,
+    );
+    const [editingTitle, setEditingTitle] = useState('');
+
+    const filteredThreads = searchQuery.trim()
+        ? threads.filter((thread) =>
+              (thread.title || '')
+                  .toLowerCase()
+                  .includes(searchQuery.trim().toLowerCase()),
+          )
+        : threads;
     if (collapsed) {
         return (
             <Stack
@@ -161,6 +186,19 @@ const AgentBiLeftSidebar: FC<Props> = ({
                 </Button>
             </Group>
 
+            {threads.length > 3 ? (
+                <TextInput
+                    size="xs"
+                    leftSection={<IconSearch size={13} />}
+                    placeholder="Buscar hilo..."
+                    aria-label="Buscar hilo"
+                    value={searchQuery}
+                    onChange={(event) =>
+                        setSearchQuery(event.currentTarget.value)
+                    }
+                />
+            ) : null}
+
             <Stack gap={6} className={classes.threadList}>
                 {isLoadingThreads ? (
                     <EmptyStateLoader
@@ -168,43 +206,182 @@ const AgentBiLeftSidebar: FC<Props> = ({
                     />
                 ) : threadsError !== null && threadsError !== undefined ? (
                     <InlineErrorState message={t('leftSidebar.loadError')} />
-                ) : threads.length === 0 ? (
+                ) : filteredThreads.length === 0 ? (
                     <Paper variant="dotted" p="xs">
                         <Text c="dimmed" fz="xs" ta="center">
                             {t('leftSidebar.emptyWorkspaces')}
                         </Text>
                     </Paper>
                 ) : (
-                    threads.map((thread) => (
-                        <Paper
-                            key={thread.threadUuid}
-                            p="xs"
-                            withBorder
-                            onClick={() => onSelectThread(thread.threadUuid)}
-                            className={
-                                thread.threadUuid === activeThread
-                                    ? `${classes.threadItemActive} is-active`
-                                    : classes.threadItem
-                            }
-                        >
-                            <Text
-                                fw={
+                    filteredThreads.map((thread) => {
+                        const isPinned = Boolean(thread.pinnedAt);
+                        const isEditing =
+                            editingThreadUuid === thread.threadUuid;
+                        return (
+                            <Paper
+                                key={thread.threadUuid}
+                                p="xs"
+                                withBorder
+                                onClick={() => {
+                                    if (!isEditing) {
+                                        onSelectThread(thread.threadUuid);
+                                    }
+                                }}
+                                className={
                                     thread.threadUuid === activeThread
-                                        ? 600
-                                        : 500
+                                        ? `${classes.threadItemActive} is-active`
+                                        : classes.threadItem
                                 }
-                                fz="xs"
-                                c={
-                                    thread.threadUuid === activeThread
-                                        ? 'indigo.9'
-                                        : undefined
-                                }
-                                truncate
                             >
-                                {thread.title || t('leftSidebar.untitled')}
-                            </Text>
-                        </Paper>
-                    ))
+                                {isEditing ? (
+                                    <Group
+                                        gap={4}
+                                        wrap="nowrap"
+                                        onClick={(e) => e.stopPropagation()}
+                                    >
+                                        <TextInput
+                                            size="xs"
+                                            flex={1}
+                                            aria-label="Editar título del hilo"
+                                            value={editingTitle}
+                                            onChange={(e) =>
+                                                setEditingTitle(
+                                                    e.currentTarget.value,
+                                                )
+                                            }
+                                            onKeyDown={(e) => {
+                                                if (
+                                                    e.key === 'Enter' &&
+                                                    editingTitle.trim()
+                                                ) {
+                                                    onRenameThread?.(
+                                                        thread.threadUuid,
+                                                        editingTitle.trim(),
+                                                    );
+                                                    setEditingThreadUuid(null);
+                                                } else if (e.key === 'Escape') {
+                                                    setEditingThreadUuid(null);
+                                                }
+                                            }}
+                                        />
+                                        <ActionIcon
+                                            size="xs"
+                                            variant="filled"
+                                            color="indigo"
+                                            aria-label="Guardar nombre"
+                                            onClick={() => {
+                                                if (editingTitle.trim()) {
+                                                    onRenameThread?.(
+                                                        thread.threadUuid,
+                                                        editingTitle.trim(),
+                                                    );
+                                                }
+                                                setEditingThreadUuid(null);
+                                            }}
+                                        >
+                                            <IconCheck size={12} />
+                                        </ActionIcon>
+                                    </Group>
+                                ) : (
+                                    <Group
+                                        justify="space-between"
+                                        gap={4}
+                                        wrap="nowrap"
+                                    >
+                                        <Text
+                                            fw={
+                                                thread.threadUuid ===
+                                                activeThread
+                                                    ? 600
+                                                    : 500
+                                            }
+                                            fz="xs"
+                                            c={
+                                                thread.threadUuid ===
+                                                activeThread
+                                                    ? 'indigo.9'
+                                                    : undefined
+                                            }
+                                            truncate
+                                            flex={1}
+                                        >
+                                            {thread.title ||
+                                                t('leftSidebar.untitled')}
+                                        </Text>
+                                        <Group
+                                            gap={2}
+                                            wrap="nowrap"
+                                            onClick={(e) => e.stopPropagation()}
+                                        >
+                                            {onTogglePinThread ? (
+                                                <ActionIcon
+                                                    size="xs"
+                                                    variant="subtle"
+                                                    color={
+                                                        isPinned
+                                                            ? 'indigo'
+                                                            : 'gray'
+                                                    }
+                                                    aria-label={
+                                                        isPinned
+                                                            ? 'Desfijar hilo'
+                                                            : 'Fijar hilo'
+                                                    }
+                                                    onClick={() =>
+                                                        onTogglePinThread(
+                                                            thread.threadUuid,
+                                                            !isPinned,
+                                                        )
+                                                    }
+                                                >
+                                                    {isPinned ? (
+                                                        <IconPinFilled
+                                                            size={12}
+                                                        />
+                                                    ) : (
+                                                        <IconPin size={12} />
+                                                    )}
+                                                </ActionIcon>
+                                            ) : null}
+                                            {onRenameThread ? (
+                                                <ActionIcon
+                                                    size="xs"
+                                                    variant="subtle"
+                                                    color="gray"
+                                                    aria-label="Renombrar hilo"
+                                                    onClick={() => {
+                                                        setEditingThreadUuid(
+                                                            thread.threadUuid,
+                                                        );
+                                                        setEditingTitle(
+                                                            thread.title || '',
+                                                        );
+                                                    }}
+                                                >
+                                                    <IconPencil size={12} />
+                                                </ActionIcon>
+                                            ) : null}
+                                            {onDeleteThread ? (
+                                                <ActionIcon
+                                                    size="xs"
+                                                    variant="subtle"
+                                                    color="red"
+                                                    aria-label="Eliminar hilo"
+                                                    onClick={() =>
+                                                        onDeleteThread(
+                                                            thread.threadUuid,
+                                                        )
+                                                    }
+                                                >
+                                                    <IconTrash size={12} />
+                                                </ActionIcon>
+                                            ) : null}
+                                        </Group>
+                                    </Group>
+                                )}
+                            </Paper>
+                        );
+                    })
                 )}
             </Stack>
 

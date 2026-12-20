@@ -9,6 +9,7 @@ export interface AgentBiThread {
     createdAt: string;
     createdBy: string;
     organizationUuid: string;
+    pinnedAt?: string | null;
     projectUuid: string;
     threadUuid: string;
     title: string;
@@ -19,8 +20,18 @@ export interface AgentBiMessage {
     content: string;
     createdAt: string;
     messageUuid: string;
+    metadata?: Record<string, unknown>;
     role: 'assistant' | 'system' | 'tool' | 'user';
     threadUuid: string;
+}
+
+export interface AgentBiMessageFeedback {
+    comment: string;
+    createdAt: string;
+    messageUuid: string;
+    rating: 'down' | 'up';
+    updatedAt: string;
+    userUuid: string;
 }
 
 export interface AgentBiSkill {
@@ -511,22 +522,118 @@ export const fetchProjectSpaces = async (
     }
 };
 
+export type SaveChartType =
+    | 'bar'
+    | 'stack'
+    | 'horizontal_bar'
+    | 'line'
+    | 'area'
+    | 'pie'
+    | 'donut'
+    | 'scatter'
+    | 'table'
+    | 'kpi';
+
+/** Renames an existing Agent BI thread. */
+export const renameThread = async (
+    projectUuid: string,
+    threadUuid: string,
+    title: string,
+): Promise<AgentBiThread> => {
+    const response = await fetch(
+        `${base}/projects/${projectUuid}/threads/${threadUuid}`,
+        {
+            body: JSON.stringify({ title }),
+            headers: { 'content-type': 'application/json' },
+            method: 'PATCH',
+        },
+    );
+    const body = await parseBody<ExtResponse<AgentBiThread>>(response);
+    return body.results;
+};
+
+/** Deletes an existing Agent BI thread and its messages. */
+export const deleteThread = async (
+    projectUuid: string,
+    threadUuid: string,
+): Promise<void> => {
+    const response = await fetch(
+        `${base}/projects/${projectUuid}/threads/${threadUuid}`,
+        { method: 'DELETE' },
+    );
+    await parseBody<ExtResponse<{ deleted: boolean }>>(response);
+};
+
+/** Pins or unpins an Agent BI thread so pinned workspaces sort first. */
+export const setThreadPinned = async (
+    projectUuid: string,
+    threadUuid: string,
+    pinned: boolean,
+): Promise<AgentBiThread> => {
+    const response = await fetch(
+        `${base}/projects/${projectUuid}/threads/${threadUuid}/pin`,
+        { method: pinned ? 'PUT' : 'DELETE' },
+    );
+    const body = await parseBody<ExtResponse<AgentBiThread>>(response);
+    return body.results;
+};
+
+/** Fetches the current user's thumbs-up/down feedback for messages in a thread. */
+export const fetchThreadFeedback = async (
+    projectUuid: string,
+    threadUuid: string,
+): Promise<AgentBiMessageFeedback[]> => {
+    try {
+        const response = await fetch(
+            `${base}/projects/${projectUuid}/threads/${threadUuid}/feedback`,
+        );
+        if (!response.ok) return [];
+        const body = (await response.json()) as ExtResponse<
+            AgentBiMessageFeedback[]
+        >;
+        return Array.isArray(body.results) ? body.results : [];
+    } catch {
+        return [];
+    }
+};
+
+/** Saves thumbs-up/down feedback on an assistant message. */
+export const submitMessageFeedback = async (
+    projectUuid: string,
+    threadUuid: string,
+    messageUuid: string,
+    rating: 'down' | 'up',
+    comment?: string,
+): Promise<AgentBiMessageFeedback> => {
+    const response = await fetch(
+        `${base}/projects/${projectUuid}/threads/${threadUuid}/messages/${messageUuid}/feedback`,
+        {
+            body: JSON.stringify({ comment, rating }),
+            headers: { 'content-type': 'application/json' },
+            method: 'PATCH',
+        },
+    );
+    const body = await parseBody<ExtResponse<AgentBiMessageFeedback>>(response);
+    return body.results;
+};
+
 /** Saves a Personalizado builder or AI query visualization as a Lightdash Saved Chart. */
 export const saveChartToLightdash = async (
     projectUuid: string,
     payload: {
-        chartType: 'bar' | 'stack' | 'line' | 'table' | 'kpi';
+        chartType: SaveChartType;
         description?: string;
         dimensions: string[];
         exploreName: string;
+        filters?: Record<string, unknown>;
         limit?: number;
         metrics: string[];
         name: string;
         spaceUuid: string;
     },
-    base = '/api/ext/v1',
+    apiBase = '/api/ext/v1',
 ): Promise<AgentBiSavedChartResult> => {
-    const res = await fetch(`${base}/projects/${projectUuid}/saved-charts`, {
+    const res = await fetch(`${apiBase}/projects/${projectUuid}/saved-charts`, {
         body: JSON.stringify(payload),
         headers: { 'content-type': 'application/json' },
         method: 'POST',

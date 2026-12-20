@@ -432,6 +432,7 @@ export class AgentBiService extends BaseService {
         projectUuid: string;
         resumeApproved?: { approvalUuid: string; input: unknown; tool: string };
         runtimeOverrides?: RuntimeOverrides | null;
+        signal?: AbortSignal;
         threadUuid: string;
         userText?: string;
     }): Promise<OrchestratorOutcome & { threadUuid: string }> {
@@ -494,18 +495,32 @@ export class AgentBiService extends BaseService {
             const cachedTurn = this.turnResponseCache.get(turnCacheKey);
             if (cachedTurn && cachedTurn.expiresAt > Date.now()) {
                 await input.getCatalogVisibility?.();
-                for (const ev of cachedTurn.events) {
-                    input.onEvent(ev);
-                }
+                let savedMessageUuid: string | undefined;
                 if (cachedTurn.text !== null) {
-                    await store.createMessage(
+                    const cachedArtifacts = cachedTurn.events
+                        .filter((e) => e.type === 'chart_artifact')
+                        .map((e) => e.preview)
+                        .filter((p) => p !== undefined);
+                    const saved = await store.createMessage(
                         {
                             content: cachedTurn.text,
+                            metadata:
+                                cachedArtifacts.length > 0
+                                    ? { artifacts: cachedArtifacts }
+                                    : {},
                             role: 'assistant',
                             threadUuid: thread.threadUuid,
                         },
                         access,
                     );
+                    savedMessageUuid = saved.messageUuid;
+                }
+                for (const ev of cachedTurn.events) {
+                    if (ev.type === 'done' && savedMessageUuid !== undefined) {
+                        input.onEvent({ ...ev, messageUuid: savedMessageUuid });
+                    } else {
+                        input.onEvent(ev);
+                    }
                 }
                 return {
                     status: 'completed',
@@ -580,6 +595,19 @@ export class AgentBiService extends BaseService {
             this.buildToolDeps(input.headers ?? {}),
         );
         const recordedEvents: OrchestratorEvent[] = [];
+        const toolSteps: Array<{
+            durationMs?: number;
+            error?: string;
+            id: string;
+            ok?: boolean;
+            tool: string;
+        }> = [];
+        const persistedArtifacts: unknown[] = [];
+        const thinkingChunks: string[] = [];
+        let deferredDoneEvent: Extract<
+            OrchestratorEvent,
+            { type: 'done' }
+        > | null = null;
         const outcome = await runAgentTurn({
             approvals: {
                 requestApproval: (tool, toolInput) =>
@@ -605,6 +633,7 @@ export class AgentBiService extends BaseService {
             projectUuid: input.projectUuid,
             resumeApproved: input.resumeApproved ?? null,
             runtimeOverrides: input.runtimeOverrides ?? null,
+            signal: input.signal,
             skills,
             tools: {
                 execute: (tool, toolInput, principal, options) =>
@@ -613,6 +642,23 @@ export class AgentBiService extends BaseService {
             getCatalogContext,
             userText: input.userText ?? '',
             onEvent: (event) => {
+                if (event.type === 'tool_call') {
+                    toolSteps.push({ id: event.id, tool: event.tool });
+                } else if (event.type === 'tool_result') {
+                    const step = toolSteps.find((s) => s.id === event.id);
+                    if (step) {
+                        step.ok = event.ok;
+                        step.durationMs = event.durationMs;
+                        step.error = event.error;
+                    }
+                } else if (event.type === 'thinking_delta') {
+                    thinkingChunks.push(event.text);
+                } else if (
+                    event.type === 'chart_artifact' &&
+                    event.preview !== undefined
+                ) {
+                    persistedArtifacts.push(event.preview);
+                }
                 if (
                     turnCacheKey !== null &&
                     (event.type === 'chart_artifact' ||
@@ -621,9 +667,14 @@ export class AgentBiService extends BaseService {
                 ) {
                     recordedEvents.push(event);
                 }
+                if (event.type === 'done') {
+                    deferredDoneEvent = event;
+                    return;
+                }
                 input.onEvent(event);
             },
         });
+        let savedMessageUuid: string | undefined;
         if (outcome.status === 'completed' && outcome.text !== null) {
             if (turnCacheKey !== null) {
                 if (this.turnResponseCache.size >= 100) {
@@ -639,14 +690,39 @@ export class AgentBiService extends BaseService {
                     expiresAt: Date.now() + 5 * 60 * 1000,
                 });
             }
-            await store.createMessage(
+            const turnMetadata: Record<string, unknown> = {};
+            if (persistedArtifacts.length > 0) {
+                turnMetadata.artifacts = persistedArtifacts;
+            }
+            if (toolSteps.length > 0) {
+                turnMetadata.toolSteps = toolSteps;
+            }
+            if (thinkingChunks.length > 0) {
+                turnMetadata.thinking = thinkingChunks.join('');
+            }
+            const savedMessage = await store.createMessage(
                 {
                     content: outcome.text,
+                    metadata: turnMetadata,
                     role: 'assistant',
                     threadUuid: thread.threadUuid,
                 },
                 access,
             );
+            savedMessageUuid = savedMessage.messageUuid;
+        }
+        if (deferredDoneEvent !== null) {
+            const donePayload: Extract<OrchestratorEvent, { type: 'done' }> =
+                savedMessageUuid !== undefined
+                    ? {
+                          ...(deferredDoneEvent as Extract<
+                              OrchestratorEvent,
+                              { type: 'done' }
+                          >),
+                          messageUuid: savedMessageUuid,
+                      }
+                    : deferredDoneEvent;
+            input.onEvent(donePayload);
         }
         return { ...outcome, threadUuid: thread.threadUuid };
     }

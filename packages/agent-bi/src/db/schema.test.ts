@@ -31,6 +31,7 @@ describe('resolveSchemaName', () => {
             [
                 'audit_logs',
                 'catalog_index',
+                'message_feedback',
                 'messages',
                 'migrations',
                 'skills',
@@ -41,7 +42,7 @@ describe('resolveSchemaName', () => {
             ].sort(),
         );
         expect(AGENT_EXT_MIGRATION_VERSION).toBe(
-            '0004_agent_ext_views_and_templates',
+            '0005_agent_ext_ux_feedback_and_metadata',
         );
     });
 });

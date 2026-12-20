@@ -23,7 +23,10 @@ export type AgentBiQueryColumn = {
 
 export type AgentBiQueryPreview = {
     columns: Record<string, AgentBiQueryColumn>;
+    compiledSql?: string;
     dimensions: string[];
+    exploreName?: string;
+    filters?: Record<string, unknown>;
     metrics: string[];
     rows: Array<Record<string, unknown>>;
 };
@@ -126,11 +129,30 @@ export const parseAgentBiQueryPreview = (
     ) {
         return null;
     }
+    const compiledSql =
+        typeof candidate.compiledSql === 'string' &&
+        candidate.compiledSql.trim().length > 0
+            ? candidate.compiledSql
+            : undefined;
+    const exploreName =
+        typeof candidate.exploreName === 'string' &&
+        candidate.exploreName.trim().length > 0
+            ? candidate.exploreName
+            : undefined;
+    const filters =
+        typeof candidate.filters === 'object' &&
+        candidate.filters !== null &&
+        !Array.isArray(candidate.filters)
+            ? (candidate.filters as Record<string, unknown>)
+            : undefined;
     return {
         columns: candidate.columns as Record<string, AgentBiQueryColumn>,
+        ...(compiledSql !== undefined ? { compiledSql } : {}),
         dimensions: candidate.dimensions.filter(
             (item): item is string => typeof item === 'string',
         ),
+        ...(exploreName !== undefined ? { exploreName } : {}),
+        ...(filters !== undefined ? { filters } : {}),
         metrics: candidate.metrics.filter(
             (item): item is string => typeof item === 'string',
         ),
