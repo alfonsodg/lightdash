@@ -959,6 +959,14 @@ export const AgentBiDetalladoView: FC<Props> = ({
                                         </Table.Tbody>
                                     </Table>
                                 </div>
+                                <Text c="dimmed" size="xs">
+                                    Mostrando{' '}
+                                    {Math.min(30, filteredCrews.length)} de{' '}
+                                    {filteredCrews.length} cuadrillas en S
+                                    {String(w0).padStart(2, '0')}–S
+                                    {String(w1).padStart(2, '0')} · Descargar
+                                    CSV para ver el listado completo.
+                                </Text>
 
                                 <SimpleGrid cols={{ base: 1, md: 2 }}>
                                     <Paper p="sm" withBorder>
@@ -990,11 +998,11 @@ export const AgentBiDetalladoView: FC<Props> = ({
                         )}
                     </Paper>
 
-                    {/* SELECTOR DE PERÍODO PARA BLOQUES 2 Y 3 */}
+                    {/* SELECTOR DE PERÍODO PARA BLOQUES 1, 2 Y 3 */}
                     <Paper p="sm" radius="md" withBorder>
                         <Group gap="sm" wrap="wrap">
                             <Text fw={700} size="xs">
-                                Período de los bloques 2 y 3:
+                                Período de análisis (Bloques 1, 2 y 3):
                             </Text>
                             <Select
                                 data={weeks.map((w) => ({

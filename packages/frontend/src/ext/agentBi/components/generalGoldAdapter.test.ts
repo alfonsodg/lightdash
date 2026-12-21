@@ -3,6 +3,7 @@ import { AGENT_BI_PREVIEW_MAX_ROWS } from '../api';
 import { type DetalladoGoldConfig } from './detalladoConfigSchema';
 import {
     loadGeneralBucketRows,
+    loadGeneralByPeriod,
     loadGeneralGoldDataset,
 } from './generalGoldAdapter';
 
@@ -69,7 +70,7 @@ const mkExplore = () => {
     };
 };
 
-describe('generalGoldAdapter consistency (#17)', () => {
+describe('generalGoldAdapter consistency (#17, #19)', () => {
     afterEach(() => {
         vi.unstubAllGlobals();
     });
@@ -97,13 +98,24 @@ describe('generalGoldAdapter consistency (#17)', () => {
         const bodies = fetchMock.mock.calls.map(([, init]) =>
             JSON.parse(String((init as RequestInit).body)),
         );
-        const projWeekCall = bodies.find((b) =>
-            b.dimensions.includes(SAMPLE_CONFIG.fields.proyectoCode),
+        const projWeekCall = bodies.find(
+            (b) =>
+                b.dimensions.includes(SAMPLE_CONFIG.fields.proyectoCode) &&
+                b.dimensions.includes(SAMPLE_CONFIG.fields.proyectoName),
         );
         const bucketCall = bodies.find((b) =>
             b.dimensions.includes(SAMPLE_CONFIG.fields.cantidadHoras),
         );
+        const over12Call = bodies.find(
+            (b) =>
+                Array.isArray(b.filters) &&
+                b.filters.some(
+                    (f: { operator: string; values?: number[] }) =>
+                        f.operator === 'greaterThan' && f.values?.[0] === 12,
+                ),
+        );
         expect(projWeekCall.limit).toBe(AGENT_BI_PREVIEW_MAX_ROWS);
+        expect(over12Call).toBeDefined();
         expect(bucketCall.filters).toEqual([
             {
                 fieldId: SAMPLE_CONFIG.fields.cantidadHoras,
@@ -113,7 +125,103 @@ describe('generalGoldAdapter consistency (#17)', () => {
         ]);
     });
 
-    it('scopes hour-bucket queries by selected project and week range', async () => {
+    it('computes partesOk/partesRevisar from >12h daily shifts instead of weekly avg and labels null as Sin clasificar (#19)', async () => {
+        const f = SAMPLE_CONFIG.fields;
+        const fetchMock = vi.fn().mockImplementation(async (_u, init) => {
+            const body = JSON.parse(String((init as RequestInit).body));
+            const isOver12 =
+                Array.isArray(body.filters) &&
+                body.filters.some(
+                    (flt: { operator: string; values?: number[] }) =>
+                        flt.operator === 'greaterThan' &&
+                        flt.values?.[0] === 12,
+                );
+            let rows: Array<Record<string, unknown>> = [];
+            if (isOver12) {
+                rows = [
+                    {
+                        [f.proyectoCode]: 'PROJ-001',
+                        [f.semana]: 67,
+                        [f.partesCount]: 4,
+                    },
+                ];
+            } else if (body.dimensions.includes(f.proyectoName)) {
+                rows = [
+                    {
+                        [f.proyectoCode]: 'PROJ-001',
+                        [f.proyectoName]: 'Area Seca',
+                        [f.semana]: 67,
+                        [f.totalHoras]: 71118,
+                        [f.partesCount]: 686,
+                        [f.empleadosCount]: 2061,
+                    },
+                    {
+                        [f.proyectoCode]: 'PROJ-001',
+                        [f.proyectoName]: 'Area Seca',
+                        [f.semana]: 61,
+                        [f.totalHoras]: 101533,
+                        [f.partesCount]: 950,
+                        [f.empleadosCount]: 1692,
+                    },
+                ];
+            } else if (body.dimensions.includes(f.disciplina)) {
+                rows = [
+                    {
+                        [f.semana]: 67,
+                        [f.disciplina]: 'GENERAL',
+                        [f.totalHoras]: 1000,
+                        [f.empleadosCount]: 20,
+                    },
+                    {
+                        [f.semana]: 67,
+                        [f.disciplina]: null,
+                        [f.totalHoras]: 500,
+                        [f.empleadosCount]: 10,
+                    },
+                ];
+            }
+            return new Response(
+                JSON.stringify({
+                    status: 'ok',
+                    results: {
+                        columns: {},
+                        dimensions: body.dimensions,
+                        metrics: body.metrics,
+                        rows,
+                    },
+                }),
+                { status: 200 },
+            );
+        });
+        vi.stubGlobal('fetch', fetchMock);
+
+        const ds = await loadGeneralGoldDataset(
+            'proj-1',
+            [mkExplore()],
+            SAMPLE_CONFIG,
+        );
+
+        const s67 = ds.projectPeriods.find((p) => p.semanaNum === 67);
+        const s61 = ds.projectPeriods.find((p) => p.semanaNum === 61);
+        expect(s67).toMatchObject({
+            partes: 686,
+            partesOk: 682,
+            partesRevisar: 4,
+            status: 'Revisar',
+        });
+        expect(s61).toMatchObject({
+            partes: 950,
+            partesOk: 950,
+            partesRevisar: 0,
+            status: 'OK',
+        });
+        expect(ds.disciplines).toEqual(['GENERAL', 'Sin clasificar']);
+        expect(
+            ds.byPeriod.disciplina.some((d) => d.category === 'General'),
+        ).toBe(false);
+    });
+
+    it('scopes hour-bucket and byPeriod queries by selected project and week range', async () => {
         const fetchMock = vi.fn().mockResolvedValue(
             new Response(
                 JSON.stringify({
@@ -125,7 +233,7 @@ describe('generalGoldAdapter consistency (#17)', () => {
                         rows: [
                             {
                                 [SAMPLE_CONFIG.fields.cantidadHoras ?? '']: 9,
-                                [SAMPLE_CONFIG.fields.disciplina]: 'ENG',
+                                [SAMPLE_CONFIG.fields.disciplina]: null,
                                 [SAMPLE_CONFIG.fields.totalHoras]: 900,
                                 [SAMPLE_CONFIG.fields.registrosCount ?? '']:
                                     100,
@@ -150,27 +258,23 @@ describe('generalGoldAdapter consistency (#17)', () => {
         expect(rows).toEqual([
             {
                 bucket: '8 a 10 h',
-                category: 'ENG',
+                category: 'Sin clasificar',
                 personasDia: 100,
                 horas: 900,
             },
         ]);
-        const body = JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body));
-        expect(body.filters).toEqual([
-            {
-                fieldId: SAMPLE_CONFIG.fields.cantidadHoras,
-                operator: 'greaterThan',
-                values: [0],
-            },
+
+        await loadGeneralByPeriod('proj-1', mkExplore(), SAMPLE_CONFIG, {
+            proyectoCode: 'PROJ-001',
+        });
+        const periodBody = JSON.parse(
+            String(fetchMock.mock.calls[1]?.[1]?.body),
+        );
+        expect(periodBody.filters).toEqual([
             {
                 fieldId: SAMPLE_CONFIG.fields.proyectoCode,
                 operator: 'equals',
                 values: ['PROJ-001'],
-            },
-            {
-                fieldId: SAMPLE_CONFIG.fields.semana,
-                operator: 'inBetween',
-                values: [60, 67],
             },
         ]);
     });

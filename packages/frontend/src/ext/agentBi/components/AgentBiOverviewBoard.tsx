@@ -26,13 +26,19 @@ import {
 import { loadDetalladoConfig } from './detalladoConfigSchema';
 import {
     loadGeneralBucketRows,
+    loadGeneralByPeriod,
     loadGeneralGoldDataset,
     type GeneralBreakBy,
     type GeneralBucketRow,
     type GeneralGoldDataset,
     type GeneralHourBucket,
+    type GeneralSeriesPoint,
 } from './generalGoldAdapter';
 import { GeneralStackedBarChart } from './GeneralGoldCharts';
+import {
+    computeGeneralKpis,
+    groupTopCategoriesWithOther,
+} from './generalOverviewHelpers';
 
 export type OverviewSubTab =
     | 'tracking'
@@ -104,6 +110,10 @@ const AgentBiOverviewBoard: FC<Props> = ({
     const [scopedBuckets, setScopedBuckets] = useState<
         GeneralBucketRow[] | null
     >(null);
+    const [scopedByPeriod, setScopedByPeriod] = useState<Record<
+        GeneralBreakBy,
+        GeneralSeriesPoint[]
+    > | null>(null);
     const [loadingData, setLoadingData] = useState(false);
     const [refreshTick, setRefreshTick] = useState(0);
 
@@ -199,6 +209,38 @@ const AgentBiOverviewBoard: FC<Props> = ({
         [w0, w1, weeks],
     );
 
+    useEffect(() => {
+        if (
+            loadingExplores ||
+            stableExplores.length === 0 ||
+            !goldProjectUuid ||
+            !selectedCr
+        ) {
+            setScopedByPeriod(null);
+            return;
+        }
+        const explore = activeConfig.exploreName
+            ? stableExplores.find((e) => e.name === activeConfig.exploreName)
+            : undefined;
+        if (!explore) return;
+        let cancelled = false;
+        void loadGeneralByPeriod(goldProjectUuid, explore, activeConfig, {
+            proyectoCode: selectedCr,
+        }).then((res) => {
+            if (!cancelled) setScopedByPeriod(res);
+        });
+        return () => {
+            cancelled = true;
+        };
+    }, [
+        activeConfig,
+        goldProjectUuid,
+        loadingExplores,
+        refreshTick,
+        selectedCr,
+        stableExplores,
+    ]);
+
     const filteredProjectPeriods = useMemo(() => {
         return (dataset?.projectPeriods ?? []).filter(
             (r) =>
@@ -208,39 +250,14 @@ const AgentBiOverviewBoard: FC<Props> = ({
         );
     }, [dataset, selectedCr, w0, w1]);
 
-    const kpis = useMemo(() => {
-        const hh = filteredProjectPeriods.reduce((s, r) => s + r.horas, 0);
-        const partes = filteredProjectPeriods.reduce((s, r) => s + r.partes, 0);
-        const okCount = filteredProjectPeriods
-            .filter((r) => r.status === 'OK')
-            .reduce((s, r) => s + r.partes, 0);
-        const pendCount = filteredProjectPeriods
-            .filter((r) => r.status === 'Pendiente')
-            .reduce((s, r) => s + r.partes, 0);
-        const revCount = filteredProjectPeriods
-            .filter((r) => r.status === 'Revisar')
-            .reduce((s, r) => s + r.partes, 0);
-        const emps = filteredProjectPeriods.map((r) => r.empleados);
-        const avgPersonas =
-            emps.length > 0 ? emps.reduce((a, b) => a + b, 0) / emps.length : 0;
-        const peakPersonas = emps.length > 0 ? Math.max(...emps) : 0;
-        return {
-            hh,
-            partes,
-            okPct: partes > 0 ? (okCount / partes) * 100 : 0,
-            okCount,
-            pendCount,
-            revCount,
-            avgPersonas,
-            peakPersonas,
-            nProjects: new Set(
-                filteredProjectPeriods.map((r) => r.proyectoCode),
-            ).size,
-        };
-    }, [filteredProjectPeriods]);
+    const kpis = useMemo(
+        () => computeGeneralKpis(filteredProjectPeriods),
+        [filteredProjectPeriods],
+    );
 
     const periodChartData = useMemo(() => {
-        const pts = (dataset?.byPeriod[breakBy] ?? []).filter(
+        const activeSeries = scopedByPeriod ?? dataset?.byPeriod;
+        const pts = (activeSeries?.[breakBy] ?? []).filter(
             (p) =>
                 p.periodNum >= w0 &&
                 p.periodNum <= w1 &&
@@ -255,28 +272,40 @@ const AgentBiOverviewBoard: FC<Props> = ({
                 (catTotals.get(p.category) ?? 0) + p.horas,
             );
         });
-        const topCats = Array.from(catTotals.entries())
-            .sort((a, b) => b[1] - a[1])
-            .slice(0, 6)
-            .map(([c]) => c);
+        const grouped = groupTopCategoriesWithOther(catTotals, 6);
 
         const labels = visibleWeeks.map((w) => `S${w}`);
         const hhValues: Record<string, number[]> = {};
         const perValues: Record<string, number[]> = {};
-        topCats.forEach((cat) => {
+        grouped.categories.forEach((cat) => {
+            const matchesCat = (rowCat: string) =>
+                cat === 'Otras' ? grouped.isOther(rowCat) : rowCat === cat;
             hhValues[cat] = visibleWeeks.map((w) =>
                 pts
-                    .filter((p) => p.periodNum === w && p.category === cat)
+                    .filter((p) => p.periodNum === w && matchesCat(p.category))
                     .reduce((s, p) => s + p.horas, 0),
             );
             perValues[cat] = visibleWeeks.map((w) =>
                 pts
-                    .filter((p) => p.periodNum === w && p.category === cat)
+                    .filter((p) => p.periodNum === w && matchesCat(p.category))
                     .reduce((s, p) => s + p.personas, 0),
             );
         });
-        return { labels, categories: topCats, hhValues, perValues };
-    }, [breakBy, dataset, disciplineFilter, visibleWeeks, w0, w1]);
+        return {
+            labels,
+            categories: grouped.categories,
+            hhValues,
+            perValues,
+        };
+    }, [
+        breakBy,
+        dataset,
+        disciplineFilter,
+        scopedByPeriod,
+        visibleWeeks,
+        w0,
+        w1,
+    ]);
 
     const bucketChartData = useMemo(() => {
         const rows = (scopedBuckets ?? dataset?.buckets ?? []).filter(
@@ -289,22 +318,21 @@ const AgentBiOverviewBoard: FC<Props> = ({
                 (catTotals.get(r.category) ?? 0) + r.horas,
             );
         });
-        const topCats = Array.from(catTotals.entries())
-            .sort((a, b) => b[1] - a[1])
-            .slice(0, 6)
-            .map(([c]) => c);
+        const grouped = groupTopCategoriesWithOther(catTotals, 6);
 
         const persValues: Record<string, number[]> = {};
         const hhValues: Record<string, number[]> = {};
-        topCats.forEach((cat) => {
+        grouped.categories.forEach((cat) => {
+            const matchesCat = (rowCat: string) =>
+                cat === 'Otras' ? grouped.isOther(rowCat) : rowCat === cat;
             persValues[cat] = BUCKETS.map((b) =>
                 rows
-                    .filter((r) => r.bucket === b && r.category === cat)
+                    .filter((r) => r.bucket === b && matchesCat(r.category))
                     .reduce((s, r) => s + r.personasDia, 0),
             );
             hhValues[cat] = BUCKETS.map((b) =>
                 rows
-                    .filter((r) => r.bucket === b && r.category === cat)
+                    .filter((r) => r.bucket === b && matchesCat(r.category))
                     .reduce((s, r) => s + r.horas, 0),
             );
         });
@@ -313,7 +341,7 @@ const AgentBiOverviewBoard: FC<Props> = ({
             .filter((r) => r.bucket === '> 12 h')
             .reduce((s, r) => s + r.personasDia, 0);
         return {
-            categories: topCats,
+            categories: grouped.categories,
             persValues,
             hhValues,
             totalPersDia,

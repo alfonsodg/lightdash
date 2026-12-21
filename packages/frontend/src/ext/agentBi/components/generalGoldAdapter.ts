@@ -19,6 +19,8 @@ export type GeneralProjectPeriodRow = {
     semanaLabel: string;
     horas: number;
     partes: number;
+    partesOk: number;
+    partesRevisar: number;
     empleados: number;
     status: 'OK' | 'Revisar' | 'Pendiente';
 };
@@ -49,6 +51,8 @@ export type GeneralGoldDataset = {
     disciplines: string[];
 };
 
+const NULL_CATEGORY_LABEL = 'Sin clasificar';
+
 const parseWeekNum = (v: unknown): number => {
     const s = String(v ?? '').replace(/[^\d]/g, '');
     const n = Number(s);
@@ -61,6 +65,26 @@ const toHourBucket = (h: number): GeneralHourBucket => {
     if (h <= 12) return '10 a 12 h';
     return '> 12 h';
 };
+
+const mapSeriesRows = (
+    rows: Array<Record<string, unknown>>,
+    semanaField: string,
+    catField: string,
+    totalHorasField: string,
+    empleadosField: string,
+): GeneralSeriesPoint[] =>
+    rows
+        .map((r) => {
+            const periodNum = parseWeekNum(r[semanaField]);
+            return {
+                periodNum,
+                periodLabel: `S${periodNum}`,
+                category: toGoldStr(r[catField], NULL_CATEGORY_LABEL),
+                horas: toGoldNum(r[totalHorasField]),
+                personas: toGoldNum(r[empleadosField]),
+            };
+        })
+        .filter((r) => r.periodNum > 0);
 
 /**
  * Loads worked-hour distribution buckets (`> 0` worked hours) scoped by
@@ -97,10 +121,75 @@ export async function loadGeneralBucketRows(
 
     return bucketRows.map((r) => ({
         bucket: toHourBucket(toGoldNum(r[bucketDim])),
-        category: toGoldStr(r[f.disciplina], 'General'),
+        category: toGoldStr(r[f.disciplina], NULL_CATEGORY_LABEL),
         personasDia: toGoldNum(bucketMetric ? r[bucketMetric] : 0),
         horas: toGoldNum(r[f.totalHoras]),
     }));
+}
+
+/**
+ * Loads period breakdowns (`disciplina`, `cargo`, `frente`) scoped optionally
+ * to a single project code.
+ */
+export async function loadGeneralByPeriod(
+    projectUuid: string,
+    explore: AgentBiExploreSummary,
+    config: DetalladoGoldConfig,
+    scope: { proyectoCode?: string } = {},
+): Promise<Record<GeneralBreakBy, GeneralSeriesPoint[]>> {
+    const f = config.fields;
+    const filters = buildGoldScopeFilters(explore, f, {
+        proyectoCode: scope.proyectoCode,
+    });
+    const [discRows, cargoRows, frenteRows] = await Promise.all([
+        runGoldMetricQuery(
+            projectUuid,
+            explore,
+            [f.semana, f.disciplina],
+            [f.totalHoras, f.empleadosCount],
+            AGENT_BI_PREVIEW_MAX_ROWS,
+            filters,
+        ),
+        runGoldMetricQuery(
+            projectUuid,
+            explore,
+            [f.semana, f.categoriaObrero],
+            [f.totalHoras, f.empleadosCount],
+            AGENT_BI_PREVIEW_MAX_ROWS,
+            filters,
+        ),
+        runGoldMetricQuery(
+            projectUuid,
+            explore,
+            [f.semana, f.frente],
+            [f.totalHoras, f.empleadosCount],
+            AGENT_BI_PREVIEW_MAX_ROWS,
+            filters,
+        ),
+    ]);
+    return {
+        disciplina: mapSeriesRows(
+            discRows,
+            f.semana,
+            f.disciplina,
+            f.totalHoras,
+            f.empleadosCount,
+        ),
+        cargo: mapSeriesRows(
+            cargoRows,
+            f.semana,
+            f.categoriaObrero,
+            f.totalHoras,
+            f.empleadosCount,
+        ),
+        frente: mapSeriesRows(
+            frenteRows,
+            f.semana,
+            f.frente,
+            f.totalHoras,
+            f.empleadosCount,
+        ),
+    };
 }
 
 /**
@@ -127,80 +216,85 @@ export async function loadGeneralGoldDataset(
     }
 
     const f = config.fields;
-    const [projWeekRows, discRows, cargoRows, frenteRows, buckets] =
-        await Promise.all([
-            runGoldMetricQuery(
-                projectUuid,
-                explore,
-                [f.proyectoCode, f.proyectoName, f.semana],
-                [f.totalHoras, f.partesCount, f.empleadosCount],
-                AGENT_BI_PREVIEW_MAX_ROWS,
-            ),
-            runGoldMetricQuery(
-                projectUuid,
-                explore,
-                [f.semana, f.disciplina],
-                [f.totalHoras, f.empleadosCount],
-                AGENT_BI_PREVIEW_MAX_ROWS,
-            ),
-            runGoldMetricQuery(
-                projectUuid,
-                explore,
-                [f.semana, f.categoriaObrero],
-                [f.totalHoras, f.empleadosCount],
-                AGENT_BI_PREVIEW_MAX_ROWS,
-            ),
-            runGoldMetricQuery(
-                projectUuid,
-                explore,
-                [f.semana, f.frente],
-                [f.totalHoras, f.empleadosCount],
-                AGENT_BI_PREVIEW_MAX_ROWS,
-            ),
-            loadGeneralBucketRows(projectUuid, explore, config),
-        ]);
+    const bucketDim = f.cantidadHoras?.trim() ?? '';
+    const validDims = new Set(explore.dimensions.map((d) => d.id));
+    const canQueryOver12 = Boolean(bucketDim && validDims.has(bucketDim));
+
+    const [projWeekRows, over12Rows, byPeriod, buckets] = await Promise.all([
+        runGoldMetricQuery(
+            projectUuid,
+            explore,
+            [f.proyectoCode, f.proyectoName, f.semana],
+            [f.totalHoras, f.partesCount, f.empleadosCount],
+            AGENT_BI_PREVIEW_MAX_ROWS,
+        ),
+        canQueryOver12
+            ? runGoldMetricQuery(
+                  projectUuid,
+                  explore,
+                  [f.proyectoCode, f.semana],
+                  [f.partesCount],
+                  AGENT_BI_PREVIEW_MAX_ROWS,
+                  [
+                      {
+                          fieldId: bucketDim,
+                          operator: 'greaterThan',
+                          values: [12],
+                      },
+                  ],
+              )
+            : Promise.resolve([]),
+        loadGeneralByPeriod(projectUuid, explore, config),
+        loadGeneralBucketRows(projectUuid, explore, config),
+    ]);
+
+    const over12ByProjWeek = new Map<string, number>();
+    for (const r of over12Rows) {
+        const code = toGoldStr(r[f.proyectoCode], 'N/A');
+        const week = parseWeekNum(r[f.semana]);
+        if (week > 0) {
+            over12ByProjWeek.set(
+                `${code}::${week}`,
+                toGoldNum(r[f.partesCount]),
+            );
+        }
+    }
 
     const projectPeriods: GeneralProjectPeriodRow[] = projWeekRows
         .map((r) => {
+            const proyectoCode = toGoldStr(r[f.proyectoCode], 'N/A');
             const semanaNum = parseWeekNum(r[f.semana]);
             const horas = toGoldNum(r[f.totalHoras]);
             const partes = toGoldNum(r[f.partesCount]);
             const empleados = toGoldNum(r[f.empleadosCount]);
+            const partesRevisar = canQueryOver12
+                ? Math.min(
+                      partes,
+                      over12ByProjWeek.get(`${proyectoCode}::${semanaNum}`) ??
+                          0,
+                  )
+                : 0;
+            const partesOk = Math.max(0, partes - partesRevisar);
             const status: 'OK' | 'Revisar' | 'Pendiente' =
                 partes === 0
                     ? 'Pendiente'
-                    : empleados > 0 && horas / empleados > 12
+                    : partesRevisar > 0
                       ? 'Revisar'
                       : 'OK';
             return {
-                proyectoCode: toGoldStr(r[f.proyectoCode], 'N/A'),
+                proyectoCode,
                 proyectoName: toGoldStr(r[f.proyectoName], 'Proyecto'),
                 semanaNum,
                 semanaLabel: `S${semanaNum}`,
                 horas,
                 partes,
+                partesOk,
+                partesRevisar,
                 empleados,
                 status,
             };
         })
         .filter((r) => r.semanaNum > 0);
-
-    const mapSeries = (
-        rows: Array<Record<string, unknown>>,
-        catField: string,
-    ): GeneralSeriesPoint[] =>
-        rows
-            .map((r) => {
-                const periodNum = parseWeekNum(r[f.semana]);
-                return {
-                    periodNum,
-                    periodLabel: `S${periodNum}`,
-                    category: toGoldStr(r[catField], 'General'),
-                    horas: toGoldNum(r[f.totalHoras]),
-                    personas: toGoldNum(r[f.empleadosCount]),
-                };
-            })
-            .filter((r) => r.periodNum > 0);
 
     const weeks = Array.from(
         new Set(projectPeriods.map((p) => p.semanaNum)),
@@ -218,16 +312,12 @@ export async function loadGeneralGoldDataset(
     }));
 
     const disciplines = Array.from(
-        new Set(discRows.map((r) => toGoldStr(r[f.disciplina], 'General'))),
+        new Set(byPeriod.disciplina.map((p) => p.category)),
     ).sort();
 
     return {
         projectPeriods,
-        byPeriod: {
-            disciplina: mapSeries(discRows, f.disciplina),
-            cargo: mapSeries(cargoRows, f.categoriaObrero),
-            frente: mapSeries(frenteRows, f.frente),
-        },
+        byPeriod,
         buckets,
         weeks,
         projects,
