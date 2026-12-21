@@ -38,9 +38,11 @@ import {
 } from './detalladoConfigSchema';
 import {
     loadDetalladoBlock1Summary,
+    loadDetalladoBlock1Weekly,
     loadDetalladoCrewRows,
     loadDetalladoGoldDataset,
     type DetalladoBlock1Summary,
+    type DetalladoBlock1WeekBar,
     type DetalladoCrewRow,
     type DetalladoGoldDataset,
     type DetalladoWeekObreras,
@@ -92,6 +94,9 @@ export const AgentBiDetalladoView: FC<Props> = ({
         null,
     );
     const [b1Summary, setB1Summary] = useState<DetalladoBlock1Summary | null>(
+        null,
+    );
+    const [b1Weekly, setB1Weekly] = useState<DetalladoBlock1WeekBar[] | null>(
         null,
     );
 
@@ -242,30 +247,44 @@ export const AgentBiDetalladoView: FC<Props> = ({
     const hasClientCrewFilter = Boolean(b1Status || b1Search.trim());
 
     useEffect(() => {
-        if (!activeExplore || weeks.length === 0 || !selectedCr) {
+        if (!activeExplore || weeks.length === 0) {
             setB1Summary(null);
+            setB1Weekly(null);
             return;
         }
         if (hasClientCrewFilter && filteredCrews.length === 0) {
             setB1Summary({ horas: 0, empleados: 0, partes: 0 });
+            setB1Weekly([]);
             return;
         }
         const cuadrillas = hasClientCrewFilter
             ? Array.from(new Set(filteredCrews.map((c) => c.cuadrilla)))
             : undefined;
+        const scope = {
+            cuadrillas,
+            disciplina: b1Esp || undefined,
+            proyectoCode: selectedCr || undefined,
+            weekRange: [w0, w1] as [number, number],
+        };
         let cancelled = false;
-        void loadDetalladoBlock1Summary(
-            goldProjectUuid,
-            activeExplore,
-            config,
-            {
-                cuadrillas,
-                disciplina: b1Esp || undefined,
-                proyectoCode: selectedCr,
-                weekRange: [w0, w1],
-            },
-        ).then((summary) => {
-            if (!cancelled) setB1Summary(summary);
+        void Promise.all([
+            loadDetalladoBlock1Summary(
+                goldProjectUuid,
+                activeExplore,
+                config,
+                scope,
+            ),
+            loadDetalladoBlock1Weekly(
+                goldProjectUuid,
+                activeExplore,
+                config,
+                scope,
+            ),
+        ]).then(([summary, weekly]) => {
+            if (!cancelled) {
+                setB1Summary(summary);
+                setB1Weekly(weekly);
+            }
         });
         return () => {
             cancelled = true;
@@ -982,15 +1001,18 @@ export const AgentBiDetalladoView: FC<Props> = ({
                                             HH del proyecto · últimas semanas
                                         </Text>
                                         <WeeklyStatusBarChart
-                                            weeks={obrerasWeekly.map((w) => ({
-                                                label: w.semanaLabel,
-                                                horas: w.tot,
-                                                status:
-                                                    w.tot > 0 &&
-                                                    w.directos / w.tot < 0.6
-                                                        ? 'Revisar'
-                                                        : 'OK',
-                                            }))}
+                                            weeks={
+                                                b1Weekly ??
+                                                obrerasWeekly.map((w) => ({
+                                                    label: w.semanaLabel,
+                                                    horas: w.tot,
+                                                    status:
+                                                        w.tot > 0 &&
+                                                        w.directos / w.tot < 0.6
+                                                            ? 'Revisar'
+                                                            : 'OK',
+                                                }))
+                                            }
                                         />
                                     </Paper>
                                 </SimpleGrid>

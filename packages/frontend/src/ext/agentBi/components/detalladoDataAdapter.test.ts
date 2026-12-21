@@ -9,6 +9,7 @@ import {
     classifyFlowType,
     classifyObreraCategory,
     loadDetalladoBlock1Summary,
+    loadDetalladoBlock1Weekly,
     loadDetalladoGoldDataset,
 } from './detalladoDataAdapter';
 
@@ -269,5 +270,83 @@ describe('detalladoDataAdapter query bounds', () => {
                 values: ['CREW-A', 'CREW-B'],
             },
         ]);
+    });
+
+    it('loads weekly Block 1 bar chart scoped by Block 1 filters including Sin clasificar (#20)', async () => {
+        const cfg = SAMPLE_PRESET_CONFIG;
+        const field = (id: string) => ({
+            id,
+            label: id,
+            table: 't',
+            type: 'string',
+        });
+        const explore = {
+            baseTable: 'fact_worklogs',
+            name: 'fact_worklogs',
+            label: 'fact_worklogs',
+            dimensions: [
+                cfg.fields.proyectoCode,
+                cfg.fields.semana,
+                cfg.fields.disciplina,
+                cfg.fields.cuadrilla,
+                cfg.fields.cantidadHoras ?? '',
+            ].map(field),
+            metrics: [cfg.fields.totalHoras, cfg.fields.partesCount].map(field),
+        };
+
+        const fetchMock = vi.fn().mockImplementation(async (_url, init) => {
+            const body = JSON.parse(String(init?.body ?? '{}'));
+            const isOver12 = (body.filters ?? []).some(
+                (rule: { fieldId: string; operator: string }) =>
+                    rule.fieldId === cfg.fields.cantidadHoras &&
+                    rule.operator === 'greaterThan',
+            );
+            const rows = isOver12
+                ? [{ [cfg.fields.semana]: 61, [cfg.fields.partesCount]: 2 }]
+                : [
+                      {
+                          [cfg.fields.semana]: 61,
+                          [cfg.fields.totalHoras]: 420,
+                          [cfg.fields.partesCount]: 20,
+                      },
+                      {
+                          [cfg.fields.semana]: 60,
+                          [cfg.fields.totalHoras]: 310,
+                          [cfg.fields.partesCount]: 15,
+                      },
+                  ];
+            return new Response(
+                JSON.stringify({
+                    status: 'ok',
+                    results: {
+                        columns: {},
+                        dimensions: body.dimensions,
+                        metrics: body.metrics,
+                        rows,
+                    },
+                }),
+                { status: 200 },
+            );
+        });
+        vi.stubGlobal('fetch', fetchMock);
+
+        const weekly = await loadDetalladoBlock1Weekly('proj-1', explore, cfg, {
+            proyectoCode: 'PROJ-001',
+            weekRange: [60, 61],
+            disciplina: 'Sin clasificar',
+            cuadrillas: ['CREW-A'],
+        });
+
+        expect(weekly).toEqual([
+            { semanaNum: 60, label: 'S60', horas: 310, status: 'OK' },
+            { semanaNum: 61, label: 'S61', horas: 420, status: 'Revisar' },
+        ]);
+        const firstBody = JSON.parse(
+            String(fetchMock.mock.calls[0]?.[1]?.body),
+        );
+        expect(firstBody.filters).toContainEqual({
+            fieldId: cfg.fields.disciplina,
+            operator: 'isNull',
+        });
     });
 });

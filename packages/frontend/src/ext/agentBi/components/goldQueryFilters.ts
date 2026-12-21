@@ -81,11 +81,18 @@ export function buildGoldScopeFilters(
         });
     }
     if (scope.disciplina && validDims.has(fields.disciplina)) {
-        filters.push({
-            fieldId: fields.disciplina,
-            operator: 'equals',
-            values: [scope.disciplina],
-        });
+        filters.push(
+            scope.disciplina === 'Sin clasificar'
+                ? {
+                      fieldId: fields.disciplina,
+                      operator: 'isNull',
+                  }
+                : {
+                      fieldId: fields.disciplina,
+                      operator: 'equals',
+                      values: [scope.disciplina],
+                  },
+        );
     }
     if (
         scope.cuadrillas &&

@@ -53,6 +53,7 @@ import {
 } from './agentBiQueryArtifact';
 import {
     buildPersonalizadoChartModel,
+    buildPersonalizadoTableModel,
     computePersonalizadoQueryLimit,
 } from './personalizadoQueryHelpers';
 import { SaveToLightdashModal } from './SaveToLightdashModal';
@@ -652,34 +653,71 @@ export const AgentBiPersonalizadoView: FC<Props> = ({
                         </Paper>
                     ) : spec.chartType === 'table' &&
                       activeMode === 'builder' ? (
-                        <div className={classes.scrollTable}>
-                            <Table
-                                fz="xs"
-                                highlightOnHover
-                                striped
-                                withTableBorder
-                            >
-                                <Table.Thead>
-                                    <Table.Tr>
-                                        <Table.Th>{activeDims.x}</Table.Th>
-                                        <Table.Th ta="right">Valor</Table.Th>
-                                    </Table.Tr>
-                                </Table.Thead>
-                                <Table.Tbody>
-                                    {chartModel.xLabels.map((lbl, idx) => (
-                                        <Table.Tr key={lbl}>
-                                            <Table.Td>{lbl}</Table.Td>
-                                            <Table.Td fw={600} ta="right">
-                                                {fmtInt(
-                                                    chartModel.seriesData[0]
-                                                        ?.data[idx] ?? 0,
+                        (() => {
+                            const tableModel =
+                                buildPersonalizadoTableModel(chartModel);
+                            return (
+                                <div className={classes.scrollTable}>
+                                    <Table
+                                        fz="xs"
+                                        highlightOnHover
+                                        striped
+                                        withTableBorder
+                                    >
+                                        <Table.Thead>
+                                            <Table.Tr>
+                                                <Table.Th>
+                                                    {activeDims.x}
+                                                </Table.Th>
+                                                {tableModel.seriesHeaders.map(
+                                                    (sh) => (
+                                                        <Table.Th
+                                                            key={sh}
+                                                            ta="right"
+                                                        >
+                                                            {sh}
+                                                        </Table.Th>
+                                                    ),
                                                 )}
-                                            </Table.Td>
-                                        </Table.Tr>
-                                    ))}
-                                </Table.Tbody>
-                            </Table>
-                        </div>
+                                                {tableModel.showTotal && (
+                                                    <Table.Th ta="right">
+                                                        Total
+                                                    </Table.Th>
+                                                )}
+                                            </Table.Tr>
+                                        </Table.Thead>
+                                        <Table.Tbody>
+                                            {tableModel.rows.map((row) => (
+                                                <Table.Tr key={row.label}>
+                                                    <Table.Td>
+                                                        {row.label}
+                                                    </Table.Td>
+                                                    {row.values.map(
+                                                        (val, sIdx) => (
+                                                            <Table.Td
+                                                                key={`${row.label}-${sIdx}`}
+                                                                fw={600}
+                                                                ta="right"
+                                                            >
+                                                                {fmtInt(val)}
+                                                            </Table.Td>
+                                                        ),
+                                                    )}
+                                                    {tableModel.showTotal && (
+                                                        <Table.Td
+                                                            fw={700}
+                                                            ta="right"
+                                                        >
+                                                            {fmtInt(row.total)}
+                                                        </Table.Td>
+                                                    )}
+                                                </Table.Tr>
+                                            ))}
+                                        </Table.Tbody>
+                                    </Table>
+                                </div>
+                            );
+                        })()
                     ) : (
                         <EChartsReact
                             className={classes.chart340}

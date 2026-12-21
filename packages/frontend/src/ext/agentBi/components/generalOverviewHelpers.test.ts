@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
+    buildGeneralMatrixRows,
     computeGeneralKpis,
     groupTopCategoriesWithOther,
+    selectKpiPeriodsForVisibleMatrix,
 } from './generalOverviewHelpers';
 
 describe('generalOverviewHelpers (#19)', () => {
@@ -63,5 +65,54 @@ describe('generalOverviewHelpers (#19)', () => {
         expect(kpis.revCount).toBe(2);
         expect(kpis.pendCount).toBe(0);
         expect(kpis.okPct).toBeCloseTo((2203 / 2205) * 100, 3);
+    });
+
+    it('keeps matrix rows and KPIs synchronized when statusFilter or searchCr narrows projects (#20)', () => {
+        const periods = [
+            {
+                proyectoCode: 'P1',
+                proyectoName: 'North Plant',
+                semanaNum: 66,
+                semanaLabel: 'S66',
+                horas: 5000,
+                partes: 100,
+                partesOk: 98,
+                partesRevisar: 2,
+                empleados: 80,
+                status: 'Revisar' as const,
+            },
+            {
+                proyectoCode: 'P2',
+                proyectoName: 'South Yard',
+                semanaNum: 66,
+                semanaLabel: 'S66',
+                horas: 3000,
+                partes: 50,
+                partesOk: 50,
+                partesRevisar: 0,
+                empleados: 40,
+                status: 'OK' as const,
+            },
+        ];
+        const projects = [
+            { code: 'P1', name: 'North Plant' },
+            { code: 'P2', name: 'South Yard' },
+        ];
+        const okMatrix = buildGeneralMatrixRows({
+            projects,
+            projectPeriods: periods,
+            visibleWeeks: [66],
+            searchCr: '',
+            statusFilter: 'ok',
+        });
+        expect(okMatrix.map((r) => r.code)).toEqual(['P2']);
+
+        const scopedPeriods = selectKpiPeriodsForVisibleMatrix(
+            periods,
+            okMatrix,
+        );
+        const kpis = computeGeneralKpis(scopedPeriods);
+        expect(kpis.hh).toBe(3000);
+        expect(kpis.nProjects).toBe(1);
     });
 });

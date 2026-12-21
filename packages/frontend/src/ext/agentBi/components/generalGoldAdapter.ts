@@ -88,13 +88,14 @@ const mapSeriesRows = (
 
 /**
  * Loads worked-hour distribution buckets (`> 0` worked hours) scoped by
- * optional project code and week range for General Overview charts.
+ * optional project code, week range, and discipline for General Overview charts.
  */
 export async function loadGeneralBucketRows(
     projectUuid: string,
     explore: AgentBiExploreSummary,
     config: DetalladoGoldConfig,
     scope: {
+        disciplina?: string;
         proyectoCode?: string;
         weekRange?: [number, number];
     } = {},
@@ -105,6 +106,7 @@ export async function loadGeneralBucketRows(
     if (!bucketDim) return [];
 
     const filters = buildGoldScopeFilters(explore, f, {
+        disciplina: scope.disciplina,
         proyectoCode: scope.proyectoCode,
         requirePositiveHours: true,
         weekRange: scope.weekRange,
@@ -129,16 +131,17 @@ export async function loadGeneralBucketRows(
 
 /**
  * Loads period breakdowns (`disciplina`, `cargo`, `frente`) scoped optionally
- * to a single project code.
+ * to a single project code and/or discipline.
  */
 export async function loadGeneralByPeriod(
     projectUuid: string,
     explore: AgentBiExploreSummary,
     config: DetalladoGoldConfig,
-    scope: { proyectoCode?: string } = {},
+    scope: { disciplina?: string; proyectoCode?: string } = {},
 ): Promise<Record<GeneralBreakBy, GeneralSeriesPoint[]>> {
     const f = config.fields;
     const filters = buildGoldScopeFilters(explore, f, {
+        disciplina: scope.disciplina,
         proyectoCode: scope.proyectoCode,
     });
     const [discRows, cargoRows, frenteRows] = await Promise.all([
@@ -193,40 +196,32 @@ export async function loadGeneralByPeriod(
 }
 
 /**
- * Loads live warehouse datasets for the General overview view using the
- * project's configured DetalladoGoldConfig mapping.
+ * Loads project-by-week summary rows with exact >12h daily alert counts,
+ * optionally scoped by discipline or project code so KPIs and matrix reconcile.
  */
-export async function loadGeneralGoldDataset(
+export async function loadGeneralProjectPeriods(
     projectUuid: string,
-    explores: AgentBiExploreSummary[],
-    config: DetalladoGoldConfig = DEFAULT_DETALLADO_GOLD_CONFIG,
-): Promise<GeneralGoldDataset> {
-    const explore = config.exploreName
-        ? explores.find((e) => e.name === config.exploreName)
-        : undefined;
-    if (!explore) {
-        return {
-            projectPeriods: [],
-            byPeriod: { disciplina: [], cargo: [], frente: [] },
-            buckets: [],
-            weeks: [],
-            projects: [],
-            disciplines: [],
-        };
-    }
-
+    explore: AgentBiExploreSummary,
+    config: DetalladoGoldConfig,
+    scope: { disciplina?: string; proyectoCode?: string } = {},
+): Promise<GeneralProjectPeriodRow[]> {
     const f = config.fields;
     const bucketDim = f.cantidadHoras?.trim() ?? '';
     const validDims = new Set(explore.dimensions.map((d) => d.id));
     const canQueryOver12 = Boolean(bucketDim && validDims.has(bucketDim));
+    const baseFilters = buildGoldScopeFilters(explore, f, {
+        disciplina: scope.disciplina,
+        proyectoCode: scope.proyectoCode,
+    });
 
-    const [projWeekRows, over12Rows, byPeriod, buckets] = await Promise.all([
+    const [projWeekRows, over12Rows] = await Promise.all([
         runGoldMetricQuery(
             projectUuid,
             explore,
             [f.proyectoCode, f.proyectoName, f.semana],
             [f.totalHoras, f.partesCount, f.empleadosCount],
             AGENT_BI_PREVIEW_MAX_ROWS,
+            baseFilters,
         ),
         canQueryOver12
             ? runGoldMetricQuery(
@@ -236,6 +231,7 @@ export async function loadGeneralGoldDataset(
                   [f.partesCount],
                   AGENT_BI_PREVIEW_MAX_ROWS,
                   [
+                      ...baseFilters,
                       {
                           fieldId: bucketDim,
                           operator: 'greaterThan',
@@ -244,8 +240,6 @@ export async function loadGeneralGoldDataset(
                   ],
               )
             : Promise.resolve([]),
-        loadGeneralByPeriod(projectUuid, explore, config),
-        loadGeneralBucketRows(projectUuid, explore, config),
     ]);
 
     const over12ByProjWeek = new Map<string, number>();
@@ -260,7 +254,7 @@ export async function loadGeneralGoldDataset(
         }
     }
 
-    const projectPeriods: GeneralProjectPeriodRow[] = projWeekRows
+    return projWeekRows
         .map((r) => {
             const proyectoCode = toGoldStr(r[f.proyectoCode], 'N/A');
             const semanaNum = parseWeekNum(r[f.semana]);
@@ -295,6 +289,36 @@ export async function loadGeneralGoldDataset(
             };
         })
         .filter((r) => r.semanaNum > 0);
+}
+
+/**
+ * Loads live warehouse datasets for the General overview view using the
+ * project's configured DetalladoGoldConfig mapping.
+ */
+export async function loadGeneralGoldDataset(
+    projectUuid: string,
+    explores: AgentBiExploreSummary[],
+    config: DetalladoGoldConfig = DEFAULT_DETALLADO_GOLD_CONFIG,
+): Promise<GeneralGoldDataset> {
+    const explore = config.exploreName
+        ? explores.find((e) => e.name === config.exploreName)
+        : undefined;
+    if (!explore) {
+        return {
+            projectPeriods: [],
+            byPeriod: { disciplina: [], cargo: [], frente: [] },
+            buckets: [],
+            weeks: [],
+            projects: [],
+            disciplines: [],
+        };
+    }
+
+    const [projectPeriods, byPeriod, buckets] = await Promise.all([
+        loadGeneralProjectPeriods(projectUuid, explore, config),
+        loadGeneralByPeriod(projectUuid, explore, config),
+        loadGeneralBucketRows(projectUuid, explore, config),
+    ]);
 
     const weeks = Array.from(
         new Set(projectPeriods.map((p) => p.semanaNum)),

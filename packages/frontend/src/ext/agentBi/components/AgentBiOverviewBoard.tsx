@@ -28,16 +28,20 @@ import {
     loadGeneralBucketRows,
     loadGeneralByPeriod,
     loadGeneralGoldDataset,
+    loadGeneralProjectPeriods,
     type GeneralBreakBy,
     type GeneralBucketRow,
     type GeneralGoldDataset,
     type GeneralHourBucket,
+    type GeneralProjectPeriodRow,
     type GeneralSeriesPoint,
 } from './generalGoldAdapter';
 import { GeneralStackedBarChart } from './GeneralGoldCharts';
 import {
+    buildGeneralMatrixRows,
     computeGeneralKpis,
     groupTopCategoriesWithOther,
+    selectKpiPeriodsForVisibleMatrix,
 } from './generalOverviewHelpers';
 
 export type OverviewSubTab =
@@ -114,6 +118,9 @@ const AgentBiOverviewBoard: FC<Props> = ({
         GeneralBreakBy,
         GeneralSeriesPoint[]
     > | null>(null);
+    const [scopedProjectPeriods, setScopedProjectPeriods] = useState<
+        GeneralProjectPeriodRow[] | null
+    >(null);
     const [loadingData, setLoadingData] = useState(false);
     const [refreshTick, setRefreshTick] = useState(0);
 
@@ -184,6 +191,7 @@ const AgentBiOverviewBoard: FC<Props> = ({
         if (!explore) return;
         let cancelled = false;
         void loadGeneralBucketRows(goldProjectUuid, explore, activeConfig, {
+            disciplina: disciplineFilter || undefined,
             proyectoCode: selectedCr || undefined,
             weekRange: [w0, w1],
         }).then((rows) => {
@@ -194,6 +202,7 @@ const AgentBiOverviewBoard: FC<Props> = ({
         };
     }, [
         activeConfig,
+        disciplineFilter,
         goldProjectUuid,
         loadingExplores,
         refreshTick,
@@ -214,7 +223,7 @@ const AgentBiOverviewBoard: FC<Props> = ({
             loadingExplores ||
             stableExplores.length === 0 ||
             !goldProjectUuid ||
-            !selectedCr
+            (!selectedCr && !disciplineFilter)
         ) {
             setScopedByPeriod(null);
             return;
@@ -225,7 +234,8 @@ const AgentBiOverviewBoard: FC<Props> = ({
         if (!explore) return;
         let cancelled = false;
         void loadGeneralByPeriod(goldProjectUuid, explore, activeConfig, {
-            proyectoCode: selectedCr,
+            disciplina: disciplineFilter || undefined,
+            proyectoCode: selectedCr || undefined,
         }).then((res) => {
             if (!cancelled) setScopedByPeriod(res);
         });
@@ -234,6 +244,7 @@ const AgentBiOverviewBoard: FC<Props> = ({
         };
     }, [
         activeConfig,
+        disciplineFilter,
         goldProjectUuid,
         loadingExplores,
         refreshTick,
@@ -241,22 +252,100 @@ const AgentBiOverviewBoard: FC<Props> = ({
         stableExplores,
     ]);
 
+    useEffect(() => {
+        if (
+            loadingExplores ||
+            stableExplores.length === 0 ||
+            !goldProjectUuid ||
+            !disciplineFilter
+        ) {
+            setScopedProjectPeriods(null);
+            return;
+        }
+        const explore = activeConfig.exploreName
+            ? stableExplores.find((e) => e.name === activeConfig.exploreName)
+            : undefined;
+        if (!explore) return;
+        let cancelled = false;
+        void loadGeneralProjectPeriods(goldProjectUuid, explore, activeConfig, {
+            disciplina: disciplineFilter,
+        }).then((res) => {
+            if (!cancelled) setScopedProjectPeriods(res);
+        });
+        return () => {
+            cancelled = true;
+        };
+    }, [
+        activeConfig,
+        disciplineFilter,
+        goldProjectUuid,
+        loadingExplores,
+        refreshTick,
+        stableExplores,
+    ]);
+
     const filteredProjectPeriods = useMemo(() => {
-        return (dataset?.projectPeriods ?? []).filter(
+        const source =
+            disciplineFilter && scopedProjectPeriods
+                ? scopedProjectPeriods
+                : (dataset?.projectPeriods ?? []);
+        return source.filter(
             (r) =>
                 r.semanaNum >= w0 &&
                 r.semanaNum <= w1 &&
                 (!selectedCr || r.proyectoCode === selectedCr),
         );
-    }, [dataset, selectedCr, w0, w1]);
+    }, [dataset, disciplineFilter, scopedProjectPeriods, selectedCr, w0, w1]);
+
+    const matrixRows = useMemo(
+        () =>
+            buildGeneralMatrixRows({
+                projects: dataset?.projects ?? [],
+                projectPeriods: filteredProjectPeriods,
+                visibleWeeks,
+                selectedCr,
+                searchCr,
+                statusFilter,
+            }),
+        [
+            dataset,
+            filteredProjectPeriods,
+            searchCr,
+            selectedCr,
+            statusFilter,
+            visibleWeeks,
+        ],
+    );
+
+    const noVisibleMatrixProjects = Boolean(
+        dataset && (statusFilter || searchCr.trim()) && matrixRows.length === 0,
+    );
 
     const kpis = useMemo(
-        () => computeGeneralKpis(filteredProjectPeriods),
-        [filteredProjectPeriods],
+        () =>
+            computeGeneralKpis(
+                selectKpiPeriodsForVisibleMatrix(
+                    filteredProjectPeriods,
+                    matrixRows,
+                ),
+            ),
+        [filteredProjectPeriods, matrixRows],
     );
 
     const periodChartData = useMemo(() => {
-        const activeSeries = scopedByPeriod ?? dataset?.byPeriod;
+        const labels = visibleWeeks.map((w) => `S${w}`);
+        if (noVisibleMatrixProjects) {
+            return {
+                labels,
+                categories: [] as string[],
+                hhValues: {} as Record<string, number[]>,
+                perValues: {} as Record<string, number[]>,
+            };
+        }
+        const activeSeries =
+            selectedCr || disciplineFilter
+                ? (scopedByPeriod ?? dataset?.byPeriod)
+                : dataset?.byPeriod;
         const pts = (activeSeries?.[breakBy] ?? []).filter(
             (p) =>
                 p.periodNum >= w0 &&
@@ -274,7 +363,6 @@ const AgentBiOverviewBoard: FC<Props> = ({
         });
         const grouped = groupTopCategoriesWithOther(catTotals, 6);
 
-        const labels = visibleWeeks.map((w) => `S${w}`);
         const hhValues: Record<string, number[]> = {};
         const perValues: Record<string, number[]> = {};
         grouped.categories.forEach((cat) => {
@@ -301,13 +389,25 @@ const AgentBiOverviewBoard: FC<Props> = ({
         breakBy,
         dataset,
         disciplineFilter,
+        noVisibleMatrixProjects,
         scopedByPeriod,
+        selectedCr,
         visibleWeeks,
         w0,
         w1,
     ]);
 
     const bucketChartData = useMemo(() => {
+        if (noVisibleMatrixProjects) {
+            return {
+                categories: [] as string[],
+                persValues: {} as Record<string, number[]>,
+                hhValues: {} as Record<string, number[]>,
+                totalPersDia: 0,
+                over12Pers: 0,
+                over12Pct: 0,
+            };
+        }
         const rows = (scopedBuckets ?? dataset?.buckets ?? []).filter(
             (b) => !disciplineFilter || b.category === disciplineFilter,
         );
@@ -348,59 +448,7 @@ const AgentBiOverviewBoard: FC<Props> = ({
             over12Pers,
             over12Pct: totalPersDia > 0 ? (over12Pers / totalPersDia) * 100 : 0,
         };
-    }, [dataset, disciplineFilter, scopedBuckets]);
-
-    const matrixRows = useMemo(() => {
-        const projects = (dataset?.projects ?? []).filter(
-            (p) =>
-                (!selectedCr || p.code === selectedCr) &&
-                (!searchCr ||
-                    `${p.code} ${p.name}`
-                        .toLowerCase()
-                        .includes(searchCr.toLowerCase())),
-        );
-        return projects
-            .map((p) => {
-                const cells = new Map<
-                    number,
-                    { horas: number; status: 'OK' | 'Revisar' | 'Pendiente' }
-                >();
-                let totalHoras = 0;
-                let hasAlert = false;
-                visibleWeeks.forEach((w) => {
-                    const match = filteredProjectPeriods.find(
-                        (r) => r.proyectoCode === p.code && r.semanaNum === w,
-                    );
-                    if (match) {
-                        cells.set(w, {
-                            horas: match.horas,
-                            status: match.status,
-                        });
-                        totalHoras += match.horas;
-                        if (match.status !== 'OK') hasAlert = true;
-                    }
-                });
-                return {
-                    ...p,
-                    cells,
-                    totalHoras,
-                    hasAlert,
-                };
-            })
-            .filter((row) => {
-                if (statusFilter === 'alert') return row.hasAlert;
-                if (statusFilter === 'ok') return !row.hasAlert;
-                return true;
-            })
-            .sort((a, b) => b.totalHoras - a.totalHoras);
-    }, [
-        dataset,
-        filteredProjectPeriods,
-        searchCr,
-        selectedCr,
-        statusFilter,
-        visibleWeeks,
-    ]);
+    }, [dataset, disciplineFilter, noVisibleMatrixProjects, scopedBuckets]);
 
     useEffect(() => {
         if (!dataset || !onContextChangeRef.current) return;

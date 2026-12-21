@@ -198,7 +198,8 @@ export type AgentBiMetricPreviewFilterOperator =
     | 'lessThan'
     | 'lessThanOrEqual'
     | 'inBetween'
-    | 'notNull';
+    | 'notNull'
+    | 'isNull';
 
 export interface AgentBiMetricPreviewFilter {
     fieldId: string;

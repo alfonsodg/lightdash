@@ -107,4 +107,26 @@ describe('agentBiCatalogRouter metric preview bound and filters (#17)', () => {
             values: [60, 67],
         });
     });
+
+    it('supports isNull operator for unclassified category filters (#20)', () => {
+        const parsed = metricPreviewSchema.safeParse({
+            dimensions: ['dim_period_week'],
+            exploreName: 'fact_worklogs',
+            filters: [{ fieldId: 'dim_discipline', operator: 'isNull' }],
+            metrics: ['fact_worklogs_total_hours'],
+        });
+        expect(parsed.success).toBe(true);
+
+        const compiled = buildMetricPreviewFilters([
+            { fieldId: 'dim_discipline', operator: 'isNull' },
+        ]);
+        const rules =
+            compiled.dimensions && 'and' in compiled.dimensions
+                ? compiled.dimensions.and
+                : [];
+        expect(rules[0]).toMatchObject({
+            operator: FilterOperator.NULL,
+            target: { fieldId: 'dim_discipline' },
+        });
+    });
 });

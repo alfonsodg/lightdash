@@ -70,3 +70,91 @@ export function computeGeneralKpis(
         nProjects: new Set(periods.map((r) => r.proyectoCode)).size,
     };
 }
+
+export type GeneralMatrixRow = {
+    code: string;
+    name: string;
+    cells: Map<
+        number,
+        { horas: number; status: 'OK' | 'Revisar' | 'Pendiente' }
+    >;
+    totalHoras: number;
+    hasAlert: boolean;
+};
+
+/**
+ * Builds sorted weekly matrix rows per project using the active project-period
+ * slice and status/search filters.
+ */
+export function buildGeneralMatrixRows(opts: {
+    projects: Array<{ code: string; name: string }>;
+    projectPeriods: GeneralProjectPeriodRow[];
+    visibleWeeks: number[];
+    selectedCr?: string;
+    searchCr?: string;
+    statusFilter?: string;
+}): GeneralMatrixRow[] {
+    const {
+        projects,
+        projectPeriods,
+        visibleWeeks,
+        selectedCr = '',
+        searchCr = '',
+        statusFilter = '',
+    } = opts;
+    const trimmedSearch = searchCr.trim().toLowerCase();
+    return projects
+        .filter(
+            (p) =>
+                (!selectedCr || p.code === selectedCr) &&
+                (!trimmedSearch ||
+                    `${p.code} ${p.name}`
+                        .toLowerCase()
+                        .includes(trimmedSearch)),
+        )
+        .map((p) => {
+            const cells = new Map<
+                number,
+                { horas: number; status: 'OK' | 'Revisar' | 'Pendiente' }
+            >();
+            let totalHoras = 0;
+            let hasAlert = false;
+            visibleWeeks.forEach((w) => {
+                const match = projectPeriods.find(
+                    (r) => r.proyectoCode === p.code && r.semanaNum === w,
+                );
+                if (match) {
+                    cells.set(w, {
+                        horas: match.horas,
+                        status: match.status,
+                    });
+                    totalHoras += match.horas;
+                    if (match.status !== 'OK') hasAlert = true;
+                }
+            });
+            return {
+                ...p,
+                cells,
+                totalHoras,
+                hasAlert,
+            };
+        })
+        .filter((row) => {
+            if (statusFilter === 'alert') return row.hasAlert;
+            if (statusFilter === 'ok') return !row.hasAlert;
+            return true;
+        })
+        .sort((a, b) => b.totalHoras - a.totalHoras);
+}
+
+/**
+ * Filters project-period rows down to the currently visible matrix projects
+ * so top KPIs stay coherent with search/status filters.
+ */
+export function selectKpiPeriodsForVisibleMatrix(
+    periods: GeneralProjectPeriodRow[],
+    matrixRows: Array<{ code: string }>,
+): GeneralProjectPeriodRow[] {
+    const visibleCodes = new Set(matrixRows.map((r) => r.code));
+    return periods.filter((r) => visibleCodes.has(r.proyectoCode));
+}
