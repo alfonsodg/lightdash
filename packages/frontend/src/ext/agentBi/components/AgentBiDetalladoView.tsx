@@ -37,7 +37,11 @@ import {
     type DetalladoGoldConfig,
 } from './detalladoConfigSchema';
 import {
+    loadDetalladoBlock1Summary,
+    loadDetalladoCrewRows,
     loadDetalladoGoldDataset,
+    type DetalladoBlock1Summary,
+    type DetalladoCrewRow,
     type DetalladoGoldDataset,
     type DetalladoWeekObreras,
 } from './detalladoDataAdapter';
@@ -84,6 +88,12 @@ export const AgentBiDetalladoView: FC<Props> = ({
     const [configOpen, setConfigOpen] = useState(false);
     const [loading, setLoading] = useState(true);
     const [dataset, setDataset] = useState<DetalladoGoldDataset | null>(null);
+    const [scopedCrews, setScopedCrews] = useState<DetalladoCrewRow[] | null>(
+        null,
+    );
+    const [b1Summary, setB1Summary] = useState<DetalladoBlock1Summary | null>(
+        null,
+    );
 
     const [selectedCr, setSelectedCr] = useState<string>('');
     const [b1Status, setB1Status] = useState<string>('');
@@ -153,9 +163,47 @@ export const AgentBiDetalladoView: FC<Props> = ({
         };
     }, [config, goldProjectUuid, stableExplores]);
 
-    const weeks = dataset?.weeks ?? [];
+    const weeks = useMemo(() => dataset?.weeks ?? [], [dataset?.weeks]);
     const w0 = weekFrom ?? weeks[0] ?? 0;
     const w1 = weekTo ?? weeks[weeks.length - 1] ?? 999;
+
+    const activeExplore = useMemo(
+        () =>
+            config.exploreName
+                ? stableExplores.find((e) => e.name === config.exploreName)
+                : undefined,
+        [config.exploreName, stableExplores],
+    );
+
+    const isFullWeekRange =
+        weeks.length > 0 && w0 === weeks[0] && w1 === weeks[weeks.length - 1];
+
+    useEffect(() => {
+        if (!activeExplore || weeks.length === 0) return;
+        if (isFullWeekRange) {
+            setScopedCrews(null);
+            return;
+        }
+        let cancelled = false;
+        void loadDetalladoCrewRows(goldProjectUuid, activeExplore, config, {
+            proyectoCode: selectedCr || undefined,
+            weekRange: [w0, w1],
+        }).then((rows) => {
+            if (!cancelled) setScopedCrews(rows);
+        });
+        return () => {
+            cancelled = true;
+        };
+    }, [
+        activeExplore,
+        config,
+        goldProjectUuid,
+        isFullWeekRange,
+        selectedCr,
+        w0,
+        w1,
+        weeks.length,
+    ]);
 
     const selectedProject = useMemo(
         () =>
@@ -166,11 +214,11 @@ export const AgentBiDetalladoView: FC<Props> = ({
 
     // Block 1 computations
     const projectCrews = useMemo(() => {
-        const all = dataset?.crews ?? [];
+        const all = scopedCrews ?? dataset?.crews ?? [];
         return selectedCr
             ? all.filter((c) => c.proyectoCode === selectedCr)
             : all;
-    }, [dataset, selectedCr]);
+    }, [dataset?.crews, scopedCrews, selectedCr]);
 
     const specialties = useMemo(
         () => Array.from(new Set(projectCrews.map((c) => c.disciplina))).sort(),
@@ -191,15 +239,81 @@ export const AgentBiDetalladoView: FC<Props> = ({
         [b1Esp, b1Search, b1Status, projectCrews],
     );
 
+    const hasClientCrewFilter = Boolean(b1Status || b1Search.trim());
+
+    useEffect(() => {
+        if (!activeExplore || weeks.length === 0 || !selectedCr) {
+            setB1Summary(null);
+            return;
+        }
+        if (hasClientCrewFilter && filteredCrews.length === 0) {
+            setB1Summary({ horas: 0, empleados: 0, partes: 0 });
+            return;
+        }
+        const cuadrillas = hasClientCrewFilter
+            ? Array.from(new Set(filteredCrews.map((c) => c.cuadrilla)))
+            : undefined;
+        let cancelled = false;
+        void loadDetalladoBlock1Summary(
+            goldProjectUuid,
+            activeExplore,
+            config,
+            {
+                cuadrillas,
+                disciplina: b1Esp || undefined,
+                proyectoCode: selectedCr,
+                weekRange: [w0, w1],
+            },
+        ).then((summary) => {
+            if (!cancelled) setB1Summary(summary);
+        });
+        return () => {
+            cancelled = true;
+        };
+    }, [
+        activeExplore,
+        b1Esp,
+        config,
+        filteredCrews,
+        goldProjectUuid,
+        hasClientCrewFilter,
+        selectedCr,
+        w0,
+        w1,
+        weeks.length,
+    ]);
+
     const b1Totals = useMemo(() => {
-        const horas = filteredCrews.reduce((s, r) => s + r.horas, 0);
-        const empleados = filteredCrews.reduce((s, r) => s + r.empleados, 0);
-        const partes = filteredCrews.reduce((s, r) => s + r.partes, 0);
+        const horas =
+            b1Summary?.horas ?? filteredCrews.reduce((s, r) => s + r.horas, 0);
+        const empleados =
+            b1Summary?.empleados ??
+            (!b1Esp &&
+            !hasClientCrewFilter &&
+            isFullWeekRange &&
+            selectedProject
+                ? selectedProject.empleados
+                : 0);
+        const partes =
+            b1Summary?.partes ??
+            (!b1Esp &&
+            !hasClientCrewFilter &&
+            isFullWeekRange &&
+            selectedProject
+                ? selectedProject.partes
+                : 0);
         const alertas = filteredCrews.filter(
             (r) => r.status === 'Revisar',
         ).length;
         return { horas, empleados, partes, alertas };
-    }, [filteredCrews]);
+    }, [
+        b1Esp,
+        b1Summary,
+        filteredCrews,
+        hasClientCrewFilter,
+        isFullWeekRange,
+        selectedProject,
+    ]);
 
     const specialtyChartItems = useMemo(() => {
         const map = new Map<string, number>();

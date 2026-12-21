@@ -1,8 +1,11 @@
 import {
     FeatureFlags,
+    FilterOperator,
     NotFoundError,
     ParameterError,
     QueryExecutionContext,
+    type FilterRule,
+    type Filters,
 } from '@lightdash/common';
 import express, { type Request, type Router } from 'express';
 import { z } from 'zod';
@@ -28,12 +31,72 @@ export interface AgentBiExploreSummary {
 
 export const METRIC_PREVIEW_MAX_LIMIT = 100000;
 
+export const metricPreviewFilterOperatorSchema = z.enum([
+    'equals',
+    'notEquals',
+    'greaterThan',
+    'greaterThanOrEqual',
+    'lessThan',
+    'lessThanOrEqual',
+    'inBetween',
+    'notNull',
+]);
+
+export const metricPreviewFilterSchema = z.object({
+    fieldId: z.string().min(1),
+    operator: metricPreviewFilterOperatorSchema,
+    values: z
+        .array(z.union([z.string(), z.number()]))
+        .max(500)
+        .optional(),
+});
+
+export type MetricPreviewFilterInput = z.infer<
+    typeof metricPreviewFilterSchema
+>;
+
 export const metricPreviewSchema = z.object({
     dimensions: z.array(z.string()).max(10).default([]),
     exploreName: z.string().min(1),
+    filters: z.array(metricPreviewFilterSchema).max(20).optional(),
     limit: z.number().int().min(1).max(METRIC_PREVIEW_MAX_LIMIT).optional(),
     metrics: z.array(z.string()).max(10).default([]),
 });
+
+const FILTER_OPERATOR_MAP: Record<
+    MetricPreviewFilterInput['operator'],
+    FilterOperator
+> = {
+    equals: FilterOperator.EQUALS,
+    greaterThan: FilterOperator.GREATER_THAN,
+    greaterThanOrEqual: FilterOperator.GREATER_THAN_OR_EQUAL,
+    inBetween: FilterOperator.IN_BETWEEN,
+    lessThan: FilterOperator.LESS_THAN,
+    lessThanOrEqual: FilterOperator.LESS_THAN_OR_EQUAL,
+    notEquals: FilterOperator.NOT_EQUALS,
+    notNull: FilterOperator.NOT_NULL,
+};
+
+/** Translates validated Agent BI filter inputs into a Lightdash Filters object. */
+export const buildMetricPreviewFilters = (
+    inputs: MetricPreviewFilterInput[] | undefined,
+): Filters => {
+    if (!inputs || inputs.length === 0) {
+        return {};
+    }
+    const rules: FilterRule[] = inputs.map((item, idx) => ({
+        id: `ext_preview_filter_${idx}`,
+        operator: FILTER_OPERATOR_MAP[item.operator],
+        target: { fieldId: item.fieldId },
+        ...(item.values !== undefined ? { values: item.values } : {}),
+    }));
+    return {
+        dimensions: {
+            and: rules,
+            id: 'ext_preview_dimensions_and',
+        },
+    };
+};
 
 const requireFlagAndViewer = async (
     req: Request,
@@ -165,7 +228,8 @@ export const createCatalogExtRouter = (): Router => {
                 if (!parsed.success) {
                     throw new ParameterError('Invalid metric preview payload');
                 }
-                const { dimensions, exploreName, limit, metrics } = parsed.data;
+                const { dimensions, exploreName, filters, limit, metrics } =
+                    parsed.data;
                 if (dimensions.length === 0 && metrics.length === 0) {
                     throw new ParameterError(
                         'At least one dimension or metric is required',
@@ -194,7 +258,7 @@ export const createCatalogExtRouter = (): Router => {
                         metricQuery: {
                             dimensions,
                             exploreName,
-                            filters: {},
+                            filters: buildMetricPreviewFilters(filters),
                             limit: limit ?? 50,
                             metrics,
                             sorts,

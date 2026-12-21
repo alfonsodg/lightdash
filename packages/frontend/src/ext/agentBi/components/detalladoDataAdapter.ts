@@ -1,13 +1,14 @@
-import {
-    AGENT_BI_PREVIEW_MAX_ROWS,
-    fetchMetricPreview,
-    type AgentBiExploreSummary,
-} from '../api';
-import { parseAgentBiQueryPreview } from './agentBiQueryArtifact';
+import { AGENT_BI_PREVIEW_MAX_ROWS, type AgentBiExploreSummary } from '../api';
 import type {
     DetalladoClassificationRules,
     DetalladoGoldConfig,
 } from './detalladoConfigSchema';
+import {
+    buildGoldScopeFilters,
+    runGoldMetricQuery,
+    toGoldNum,
+    toGoldStr,
+} from './goldQueryFilters';
 
 export type DetalladoProjectSummary = {
     code: string;
@@ -27,6 +28,12 @@ export type DetalladoCrewRow = {
     horas: number;
     hhPorTrabajador: number;
     status: 'OK' | 'Revisar';
+};
+
+export type DetalladoBlock1Summary = {
+    horas: number;
+    empleados: number;
+    partes: number;
 };
 
 export type DetalladoWeekObreras = {
@@ -60,35 +67,6 @@ export type DetalladoGoldDataset = {
     transitions: DetalladoTransitionRow[];
     weeks: number[];
     sourceReady: boolean;
-};
-
-const cellRaw = (cell: unknown): unknown => {
-    if (typeof cell === 'object' && cell !== null && 'value' in cell) {
-        const inner = (
-            cell as { value?: { raw?: unknown; formatted?: unknown } }
-        ).value;
-        if (inner && typeof inner === 'object') {
-            return inner.raw ?? inner.formatted ?? null;
-        }
-    }
-    return cell;
-};
-
-const toStr = (v: unknown, fallback = '—'): string => {
-    const raw = cellRaw(v);
-    if (raw === null || raw === undefined) return fallback;
-    const s = String(raw).trim();
-    return s.length > 0 ? s : fallback;
-};
-
-const toNum = (v: unknown, fallback = 0): number => {
-    const raw = cellRaw(v);
-    if (typeof raw === 'number' && Number.isFinite(raw)) return raw;
-    if (typeof raw === 'string') {
-        const n = Number(raw.replace(/,/g, ''));
-        if (Number.isFinite(n)) return n;
-    }
-    return fallback;
 };
 
 const matchesAny = (text: string, csvKeywords: string): boolean => {
@@ -131,33 +109,83 @@ export function classifyFlowType(
     return 'Directo';
 }
 
-async function runConfiguredQuery(
+/** Loads crew rows scoped by optional project, week range, and discipline filters. */
+export async function loadDetalladoCrewRows(
     projectUuid: string,
     explore: AgentBiExploreSummary,
-    requestedDims: string[],
-    requestedMetrics: string[],
-    limit: number,
-): Promise<Array<Record<string, unknown>>> {
-    const validDims = new Set(explore.dimensions.map((d) => d.id));
-    const validMetrics = new Set(explore.metrics.map((m) => m.id));
-    const dimensions = Array.from(
-        new Set(requestedDims.filter((d) => validDims.has(d))),
+    config: DetalladoGoldConfig,
+    scope: {
+        disciplina?: string;
+        proyectoCode?: string;
+        weekRange?: [number, number];
+    } = {},
+): Promise<DetalladoCrewRow[]> {
+    const f = config.fields;
+    const filters = buildGoldScopeFilters(explore, f, scope);
+    const crewRowsRaw = await runGoldMetricQuery(
+        projectUuid,
+        explore,
+        [f.proyectoCode, f.disciplina, f.cuadrilla],
+        [f.totalHoras, f.empleadosCount, f.partesCount],
+        AGENT_BI_PREVIEW_MAX_ROWS,
+        filters,
     );
-    const metrics = Array.from(
-        new Set(requestedMetrics.filter((m) => validMetrics.has(m))),
+    return crewRowsRaw
+        .map((r) => {
+            const horas = toGoldNum(r[f.totalHoras], 0);
+            const empleados = toGoldNum(r[f.empleadosCount], 0);
+            const partes = toGoldNum(r[f.partesCount], 0);
+            const hhPorTrabajador = empleados > 0 ? horas / empleados : 0;
+            return {
+                proyectoCode: toGoldStr(r[f.proyectoCode], 'N/A'),
+                disciplina: toGoldStr(r[f.disciplina], 'General'),
+                cuadrilla: toGoldStr(r[f.cuadrilla], 'Sin cuadrilla'),
+                partes,
+                empleados,
+                horas,
+                hhPorTrabajador,
+                status: (hhPorTrabajador > 120 ? 'Revisar' : 'OK') as
+                    | 'OK'
+                    | 'Revisar',
+            };
+        })
+        .sort((a, b) => b.horas - a.horas);
+}
+
+/**
+ * Loads exact ungrouped warehouse COUNT(DISTINCT) / SUM KPIs for Block 1
+ * matching active project, week window, discipline, and crew filters.
+ */
+export async function loadDetalladoBlock1Summary(
+    projectUuid: string,
+    explore: AgentBiExploreSummary,
+    config: DetalladoGoldConfig,
+    scope: {
+        cuadrillas?: string[];
+        disciplina?: string;
+        proyectoCode?: string;
+        weekRange?: [number, number];
+    } = {},
+): Promise<DetalladoBlock1Summary> {
+    const f = config.fields;
+    const filters = buildGoldScopeFilters(explore, f, scope);
+    const rows = await runGoldMetricQuery(
+        projectUuid,
+        explore,
+        [],
+        [f.totalHoras, f.empleadosCount, f.partesCount],
+        1,
+        filters,
     );
-    if (dimensions.length === 0 || metrics.length === 0) return [];
-    try {
-        const raw = await fetchMetricPreview(projectUuid, {
-            exploreName: explore.name,
-            dimensions,
-            metrics,
-            limit,
-        });
-        return parseAgentBiQueryPreview(raw)?.rows ?? [];
-    } catch {
-        return [];
+    const row = rows[0];
+    if (!row) {
+        return { horas: 0, empleados: 0, partes: 0 };
     }
+    return {
+        horas: toGoldNum(row[f.totalHoras], 0),
+        empleados: toGoldNum(row[f.empleadosCount], 0),
+        partes: toGoldNum(row[f.partesCount], 0),
+    };
 }
 
 /**
@@ -184,78 +212,44 @@ export async function loadDetalladoGoldDataset(
     }
 
     const f = config.fields;
-    const [projRows, crewRowsRaw, obreraRowsRaw, refaseoRowsRaw] =
-        await Promise.all([
-            runConfiguredQuery(
-                projectUuid,
-                explore,
-                [f.proyectoCode, f.proyectoName],
-                [f.totalHoras, f.empleadosCount, f.partesCount],
-                30,
-            ),
-            runConfiguredQuery(
-                projectUuid,
-                explore,
-                [f.proyectoCode, f.disciplina, f.cuadrilla],
-                [f.totalHoras, f.empleadosCount, f.partesCount],
-                AGENT_BI_PREVIEW_MAX_ROWS,
-            ),
-            runConfiguredQuery(
-                projectUuid,
-                explore,
-                [f.proyectoCode, f.semana, f.categoriaObrero, f.faseFinal],
-                [f.totalHoras],
-                AGENT_BI_PREVIEW_MAX_ROWS,
-            ),
-            runConfiguredQuery(
-                projectUuid,
-                explore,
-                [
-                    f.proyectoCode,
-                    f.semana,
-                    f.cuadrilla,
-                    f.faseOrigen,
-                    f.faseFinal,
-                ],
-                [f.totalHoras],
-                AGENT_BI_PREVIEW_MAX_ROWS,
-            ),
-        ]);
+    const [projRows, crews, obreraRowsRaw, refaseoRowsRaw] = await Promise.all([
+        runGoldMetricQuery(
+            projectUuid,
+            explore,
+            [f.proyectoCode, f.proyectoName],
+            [f.totalHoras, f.empleadosCount, f.partesCount],
+            30,
+        ),
+        loadDetalladoCrewRows(projectUuid, explore, config),
+        runGoldMetricQuery(
+            projectUuid,
+            explore,
+            [f.proyectoCode, f.semana, f.categoriaObrero, f.faseFinal],
+            [f.totalHoras],
+            AGENT_BI_PREVIEW_MAX_ROWS,
+        ),
+        runGoldMetricQuery(
+            projectUuid,
+            explore,
+            [f.proyectoCode, f.semana, f.cuadrilla, f.faseOrigen, f.faseFinal],
+            [f.totalHoras],
+            AGENT_BI_PREVIEW_MAX_ROWS,
+        ),
+    ]);
 
     const projects: DetalladoProjectSummary[] = projRows
         .map((r) => {
-            const horas = toNum(r[f.totalHoras], 0);
-            const empleados = toNum(r[f.empleadosCount], 0);
-            const partes = toNum(r[f.partesCount], 0);
+            const horas = toGoldNum(r[f.totalHoras], 0);
+            const empleados = toGoldNum(r[f.empleadosCount], 0);
+            const partes = toGoldNum(r[f.partesCount], 0);
             const avg = empleados > 0 ? horas / empleados : 0;
             return {
-                code: toStr(r[f.proyectoCode], 'N/A'),
-                name: toStr(r[f.proyectoName], 'Proyecto'),
+                code: toGoldStr(r[f.proyectoCode], 'N/A'),
+                name: toGoldStr(r[f.proyectoName], 'Proyecto'),
                 partes,
                 empleados,
                 horas,
                 status: (avg > 12 && horas > 0 ? 'Revisar' : 'OK') as
-                    | 'OK'
-                    | 'Revisar',
-            };
-        })
-        .sort((a, b) => b.horas - a.horas);
-
-    const crews: DetalladoCrewRow[] = crewRowsRaw
-        .map((r) => {
-            const horas = toNum(r[f.totalHoras], 0);
-            const empleados = toNum(r[f.empleadosCount], 0);
-            const partes = toNum(r[f.partesCount], 0);
-            const hhPorTrabajador = empleados > 0 ? horas / empleados : 0;
-            return {
-                proyectoCode: toStr(r[f.proyectoCode], 'N/A'),
-                disciplina: toStr(r[f.disciplina], 'General'),
-                cuadrilla: toStr(r[f.cuadrilla], 'Sin cuadrilla'),
-                partes,
-                empleados,
-                horas,
-                hhPorTrabajador,
-                status: (hhPorTrabajador > 120 ? 'Revisar' : 'OK') as
                     | 'OK'
                     | 'Revisar',
             };
@@ -269,9 +263,9 @@ export async function loadDetalladoGoldDataset(
     const weekSet = new Set<number>();
 
     for (const r of obreraRowsRaw) {
-        const proyectoCode = toStr(r[f.proyectoCode], 'N/A');
-        const semanaNum = toNum(r[f.semana], 0);
-        const horas = toNum(r[f.totalHoras], 0);
+        const proyectoCode = toGoldStr(r[f.proyectoCode], 'N/A');
+        const semanaNum = toGoldNum(r[f.semana], 0);
+        const horas = toGoldNum(r[f.totalHoras], 0);
         if (semanaNum <= 0 || horas <= 0) continue;
         weekSet.add(semanaNum);
 
@@ -290,8 +284,8 @@ export async function loadDetalladoGoldDataset(
         };
 
         const cat = classifyObreraCategory(
-            toStr(r[f.categoriaObrero], ''),
-            toStr(r[f.faseFinal], ''),
+            toGoldStr(r[f.categoriaObrero], ''),
+            toGoldStr(r[f.faseFinal], ''),
             config.classification,
         );
         existing.tot += horas;
@@ -301,18 +295,18 @@ export async function loadDetalladoGoldDataset(
 
     const transitions: DetalladoTransitionRow[] = [];
     for (const r of refaseoRowsRaw) {
-        const proyectoCode = toStr(r[f.proyectoCode], 'N/A');
-        const semanaNum = toNum(r[f.semana], 0);
-        const horas = toNum(r[f.totalHoras], 0);
+        const proyectoCode = toGoldStr(r[f.proyectoCode], 'N/A');
+        const semanaNum = toGoldNum(r[f.semana], 0);
+        const horas = toGoldNum(r[f.totalHoras], 0);
         if (semanaNum <= 0 || horas <= 0) continue;
         weekSet.add(semanaNum);
 
-        const faseOrigen = toStr(r[f.faseOrigen], 'Sin fase origen');
-        const faseFinal = toStr(r[f.faseFinal], 'Sin fase final');
+        const faseOrigen = toGoldStr(r[f.faseOrigen], 'Sin fase origen');
+        const faseFinal = toGoldStr(r[f.faseFinal], 'Sin fase final');
         transitions.push({
             proyectoCode,
             semanaNum,
-            cuadrilla: toStr(r[f.cuadrilla], 'Sin cuadrilla'),
+            cuadrilla: toGoldStr(r[f.cuadrilla], 'Sin cuadrilla'),
             faseOrigen,
             faseFinal,
             tipoOrigen: classifyFlowType(faseOrigen, config.classification),
