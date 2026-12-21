@@ -138,7 +138,7 @@ export async function loadDetalladoCrewRows(
             const hhPorTrabajador = empleados > 0 ? horas / empleados : 0;
             return {
                 proyectoCode: toGoldStr(r[f.proyectoCode], 'N/A'),
-                disciplina: toGoldStr(r[f.disciplina], 'General'),
+                disciplina: toGoldStr(r[f.disciplina], 'Sin clasificar'),
                 cuadrilla: toGoldStr(r[f.cuadrilla], 'Sin cuadrilla'),
                 partes,
                 empleados,
@@ -212,46 +212,83 @@ export async function loadDetalladoGoldDataset(
     }
 
     const f = config.fields;
-    const [projRows, crews, obreraRowsRaw, refaseoRowsRaw] = await Promise.all([
-        runGoldMetricQuery(
-            projectUuid,
-            explore,
-            [f.proyectoCode, f.proyectoName],
-            [f.totalHoras, f.empleadosCount, f.partesCount],
-            30,
-        ),
-        loadDetalladoCrewRows(projectUuid, explore, config),
-        runGoldMetricQuery(
-            projectUuid,
-            explore,
-            [f.proyectoCode, f.semana, f.categoriaObrero, f.faseFinal],
-            [f.totalHoras],
-            AGENT_BI_PREVIEW_MAX_ROWS,
-        ),
-        runGoldMetricQuery(
-            projectUuid,
-            explore,
-            [f.proyectoCode, f.semana, f.cuadrilla, f.faseOrigen, f.faseFinal],
-            [f.totalHoras],
-            AGENT_BI_PREVIEW_MAX_ROWS,
-        ),
-    ]);
+    const bucketDim = f.cantidadHoras?.trim() ?? '';
+    const validDims = new Set(explore.dimensions.map((d) => d.id));
+    const canQueryOver12 = Boolean(bucketDim && validDims.has(bucketDim));
+
+    const [projRows, over12ProjRows, crews, obreraRowsRaw, refaseoRowsRaw] =
+        await Promise.all([
+            runGoldMetricQuery(
+                projectUuid,
+                explore,
+                [f.proyectoCode, f.proyectoName],
+                [f.totalHoras, f.empleadosCount, f.partesCount],
+                30,
+            ),
+            canQueryOver12
+                ? runGoldMetricQuery(
+                      projectUuid,
+                      explore,
+                      [f.proyectoCode],
+                      [f.partesCount],
+                      30,
+                      [
+                          {
+                              fieldId: bucketDim,
+                              operator: 'greaterThan',
+                              values: [12],
+                          },
+                      ],
+                  )
+                : Promise.resolve([]),
+            loadDetalladoCrewRows(projectUuid, explore, config),
+            runGoldMetricQuery(
+                projectUuid,
+                explore,
+                [f.proyectoCode, f.semana, f.categoriaObrero, f.faseFinal],
+                [f.totalHoras],
+                AGENT_BI_PREVIEW_MAX_ROWS,
+            ),
+            runGoldMetricQuery(
+                projectUuid,
+                explore,
+                [
+                    f.proyectoCode,
+                    f.semana,
+                    f.cuadrilla,
+                    f.faseOrigen,
+                    f.faseFinal,
+                ],
+                [f.totalHoras],
+                AGENT_BI_PREVIEW_MAX_ROWS,
+            ),
+        ]);
+
+    const over12ByProj = new Map<string, number>();
+    for (const r of over12ProjRows) {
+        over12ByProj.set(
+            toGoldStr(r[f.proyectoCode], 'N/A'),
+            toGoldNum(r[f.partesCount], 0),
+        );
+    }
 
     const projects: DetalladoProjectSummary[] = projRows
         .map((r) => {
+            const code = toGoldStr(r[f.proyectoCode], 'N/A');
             const horas = toGoldNum(r[f.totalHoras], 0);
             const empleados = toGoldNum(r[f.empleadosCount], 0);
             const partes = toGoldNum(r[f.partesCount], 0);
-            const avg = empleados > 0 ? horas / empleados : 0;
+            const over12 = over12ByProj.get(code) ?? 0;
+            const alertPct = partes > 0 ? (over12 / partes) * 100 : 0;
             return {
-                code: toGoldStr(r[f.proyectoCode], 'N/A'),
+                code,
                 name: toGoldStr(r[f.proyectoName], 'Proyecto'),
                 partes,
                 empleados,
                 horas,
-                status: (avg > 12 && horas > 0 ? 'Revisar' : 'OK') as
-                    | 'OK'
-                    | 'Revisar',
+                status: (alertPct > config.thresholds.revisarAlertPct
+                    ? 'Revisar'
+                    : 'OK') as 'OK' | 'Revisar',
             };
         })
         .sort((a, b) => b.horas - a.horas);
