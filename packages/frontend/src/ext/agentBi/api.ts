@@ -190,11 +190,28 @@ export const fetchProjectExplores = async (
 
 export const AGENT_BI_PREVIEW_MAX_ROWS = 100000;
 
+export type AgentBiMetricPreviewFilterOperator =
+    | 'equals'
+    | 'notEquals'
+    | 'greaterThan'
+    | 'greaterThanOrEqual'
+    | 'lessThan'
+    | 'lessThanOrEqual'
+    | 'inBetween'
+    | 'notNull';
+
+export interface AgentBiMetricPreviewFilter {
+    fieldId: string;
+    operator: AgentBiMetricPreviewFilterOperator;
+    values?: Array<string | number>;
+}
+
 export const fetchMetricPreview = async (
     projectUuid: string,
     input: {
         dimensions: string[];
         exploreName: string;
+        filters?: AgentBiMetricPreviewFilter[];
         limit?: number;
         metrics: string[];
     },

@@ -51,6 +51,10 @@ import {
     parseAgentBiQueryPreview,
     type AgentBiQueryPreview,
 } from './agentBiQueryArtifact';
+import {
+    buildPersonalizadoChartModel,
+    computePersonalizadoQueryLimit,
+} from './personalizadoQueryHelpers';
 import { SaveToLightdashModal } from './SaveToLightdashModal';
 
 export type BuilderSpec = {
@@ -112,30 +116,6 @@ const EMPTY_SPEC: BuilderSpec = {
 
 const fmtInt = (n: number) =>
     Math.round(n).toLocaleString('es-PE', { maximumFractionDigits: 0 });
-
-const toNum = (v: unknown): number => {
-    if (typeof v === 'number' && Number.isFinite(v)) return v;
-    if (typeof v === 'string') {
-        const n = Number(v.replace(/,/g, ''));
-        if (Number.isFinite(n)) return n;
-    }
-    return 0;
-};
-
-const toStr = (v: unknown): string => {
-    if (typeof v === 'string' && v.trim()) return v.trim();
-    if (typeof v === 'number' && Number.isFinite(v)) return String(v);
-    return 'Sin clasificar';
-};
-
-const PALETTE = [
-    '#2f5d8a',
-    '#d9822b',
-    '#2e7d4f',
-    '#6d4c9c',
-    '#c0413f',
-    '#7a9a3b',
-];
 
 /**
  * Custom Builder + Center Live Chart/Table + Natural-Language Prompt Panel +
@@ -321,7 +301,7 @@ export const AgentBiPersonalizadoView: FC<Props> = ({
             exploreName: targetExplore.name,
             dimensions: dims,
             metrics: [spec.metric],
-            limit: Math.min(200, Math.max(10, spec.topN * 8)),
+            limit: computePersonalizadoQueryLimit(spec),
         })
             .then((raw) => {
                 if (cancelled) return;
@@ -363,61 +343,17 @@ export const AgentBiPersonalizadoView: FC<Props> = ({
         return { x: spec.xAxis, s: spec.seriesBy, m: spec.metric };
     }, [activeMode, externalPreview, spec]);
 
-    const chartModel = useMemo(() => {
-        const xKey = activeDims.x;
-        const sKey = activeDims.s;
-        const mKey = activeDims.m;
-
-        const xTotals = new Map<string, number>();
-        displayRows.forEach((r) => {
-            const x = toStr(r[xKey]);
-            xTotals.set(x, (xTotals.get(x) ?? 0) + toNum(r[mKey]));
-        });
-
-        const sortedX = Array.from(xTotals.entries()).sort((a, b) => {
-            if (/semana/i.test(xKey)) {
-                return (
-                    Number(a[0].replace(/[^\d]/g, '')) -
-                    Number(b[0].replace(/[^\d]/g, ''))
-                );
-            }
-            return b[1] - a[1];
-        });
-        const xLabels = sortedX.slice(0, spec.topN).map(([k]) => k);
-
-        const seriesList = sKey
-            ? Array.from(new Set(displayRows.map((r) => toStr(r[sKey])))).slice(
-                  0,
-                  6,
-              )
-            : ['Total'];
-
-        const seriesData = seriesList.map((sName, idx) => ({
-            name: sName,
-            type:
-                spec.chartType === 'line'
-                    ? ('line' as const)
-                    : ('bar' as const),
-            stack: spec.chartType === 'stack' ? 'st' : undefined,
-            smooth: spec.chartType === 'line' ? 0.3 : undefined,
-            barMaxWidth: 34,
-            itemStyle: { color: PALETTE[idx % PALETTE.length] },
-            data: xLabels.map((xl) =>
-                Math.round(
-                    displayRows
-                        .filter(
-                            (r) =>
-                                toStr(r[xKey]) === xl &&
-                                (!sKey || toStr(r[sKey]) === sName),
-                        )
-                        .reduce((acc, r) => acc + toNum(r[mKey]), 0),
-                ),
-            ),
-        }));
-
-        const totalVal = displayRows.reduce((s, r) => s + toNum(r[mKey]), 0);
-        return { xLabels, seriesData, totalVal };
-    }, [activeDims, displayRows, spec.chartType, spec.topN]);
+    const chartModel = useMemo(
+        () =>
+            buildPersonalizadoChartModel(displayRows, {
+                chartType: spec.chartType,
+                mKey: activeDims.m,
+                sKey: activeDims.s,
+                topN: spec.topN,
+                xKey: activeDims.x,
+            }),
+        [activeDims, displayRows, spec.chartType, spec.topN],
+    );
 
     const downloadCsv = () => {
         if (displayRows.length === 0) return;

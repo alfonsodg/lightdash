@@ -8,6 +8,7 @@ import {
 import {
     classifyFlowType,
     classifyObreraCategory,
+    loadDetalladoBlock1Summary,
     loadDetalladoGoldDataset,
 } from './detalladoDataAdapter';
 
@@ -171,5 +172,102 @@ describe('detalladoDataAdapter query bounds', () => {
                 .filter((b) => b.dimensions.includes(cfg.fields.cuadrilla))
                 .every((b) => b.limit === AGENT_BI_PREVIEW_MAX_ROWS),
         ).toBe(true);
+    });
+
+    it('queries warehouse COUNT(DISTINCT) summary KPIs for Block 1 without summing crew counts (#17)', async () => {
+        const fetchMock = vi.fn().mockResolvedValue(
+            new Response(
+                JSON.stringify({
+                    status: 'ok',
+                    results: {
+                        columns: {},
+                        dimensions: [],
+                        metrics: [
+                            SAMPLE_PRESET_CONFIG.fields.totalHoras,
+                            SAMPLE_PRESET_CONFIG.fields.empleadosCount,
+                            SAMPLE_PRESET_CONFIG.fields.partesCount,
+                        ],
+                        rows: [
+                            {
+                                [SAMPLE_PRESET_CONFIG.fields.totalHoras]:
+                                    3379462,
+                                [SAMPLE_PRESET_CONFIG.fields.empleadosCount]:
+                                    3652,
+                                [SAMPLE_PRESET_CONFIG.fields.partesCount]:
+                                    31938,
+                            },
+                        ],
+                    },
+                }),
+                { status: 200 },
+            ),
+        );
+        vi.stubGlobal('fetch', fetchMock);
+        const cfg = SAMPLE_PRESET_CONFIG;
+        const field = (id: string) => ({
+            id,
+            label: id,
+            table: 't',
+            type: 'string',
+        });
+        const explore = {
+            baseTable: 'fact_worklogs',
+            name: 'fact_worklogs',
+            label: 'fact_worklogs',
+            dimensions: [
+                cfg.fields.proyectoCode,
+                cfg.fields.semana,
+                cfg.fields.disciplina,
+                cfg.fields.cuadrilla,
+            ].map(field),
+            metrics: [
+                cfg.fields.totalHoras,
+                cfg.fields.empleadosCount,
+                cfg.fields.partesCount,
+            ].map(field),
+        };
+
+        const summary = await loadDetalladoBlock1Summary(
+            'proj-198',
+            explore,
+            cfg,
+            {
+                proyectoCode: 'PROJ-001',
+                disciplina: 'ENG',
+                weekRange: [60, 67],
+                cuadrillas: ['CREW-A', 'CREW-B'],
+            },
+        );
+
+        expect(summary).toEqual({
+            horas: 3379462,
+            empleados: 3652,
+            partes: 31938,
+        });
+        const body = JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body));
+        expect(body.dimensions).toEqual([]);
+        expect(body.limit).toBe(1);
+        expect(body.filters).toEqual([
+            {
+                fieldId: cfg.fields.proyectoCode,
+                operator: 'equals',
+                values: ['PROJ-001'],
+            },
+            {
+                fieldId: cfg.fields.semana,
+                operator: 'inBetween',
+                values: [60, 67],
+            },
+            {
+                fieldId: cfg.fields.disciplina,
+                operator: 'equals',
+                values: ['ENG'],
+            },
+            {
+                fieldId: cfg.fields.cuadrilla,
+                operator: 'equals',
+                values: ['CREW-A', 'CREW-B'],
+            },
+        ]);
     });
 });

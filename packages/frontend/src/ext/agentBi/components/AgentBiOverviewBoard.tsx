@@ -25,8 +25,10 @@ import {
 } from './agentBiQueryArtifact';
 import { loadDetalladoConfig } from './detalladoConfigSchema';
 import {
+    loadGeneralBucketRows,
     loadGeneralGoldDataset,
     type GeneralBreakBy,
+    type GeneralBucketRow,
     type GeneralGoldDataset,
     type GeneralHourBucket,
 } from './generalGoldAdapter';
@@ -99,6 +101,9 @@ const AgentBiOverviewBoard: FC<Props> = ({
         preset?.label || activeConfig.exploreName || 'Warehouse';
 
     const [dataset, setDataset] = useState<GeneralGoldDataset | null>(null);
+    const [scopedBuckets, setScopedBuckets] = useState<
+        GeneralBucketRow[] | null
+    >(null);
     const [loadingData, setLoadingData] = useState(false);
     const [refreshTick, setRefreshTick] = useState(0);
 
@@ -153,6 +158,41 @@ const AgentBiOverviewBoard: FC<Props> = ({
     const weeks = useMemo(() => dataset?.weeks ?? [], [dataset?.weeks]);
     const w0 = weekFrom ?? weeks[0] ?? 0;
     const w1 = weekTo ?? weeks[weeks.length - 1] ?? 999;
+
+    useEffect(() => {
+        if (
+            loadingExplores ||
+            stableExplores.length === 0 ||
+            !goldProjectUuid ||
+            weeks.length === 0
+        ) {
+            return;
+        }
+        const explore = activeConfig.exploreName
+            ? stableExplores.find((e) => e.name === activeConfig.exploreName)
+            : undefined;
+        if (!explore) return;
+        let cancelled = false;
+        void loadGeneralBucketRows(goldProjectUuid, explore, activeConfig, {
+            proyectoCode: selectedCr || undefined,
+            weekRange: [w0, w1],
+        }).then((rows) => {
+            if (!cancelled) setScopedBuckets(rows);
+        });
+        return () => {
+            cancelled = true;
+        };
+    }, [
+        activeConfig,
+        goldProjectUuid,
+        loadingExplores,
+        refreshTick,
+        selectedCr,
+        stableExplores,
+        w0,
+        w1,
+        weeks.length,
+    ]);
 
     const visibleWeeks = useMemo(
         () => weeks.filter((w) => w >= w0 && w <= w1),
@@ -239,7 +279,7 @@ const AgentBiOverviewBoard: FC<Props> = ({
     }, [breakBy, dataset, disciplineFilter, visibleWeeks, w0, w1]);
 
     const bucketChartData = useMemo(() => {
-        const rows = (dataset?.buckets ?? []).filter(
+        const rows = (scopedBuckets ?? dataset?.buckets ?? []).filter(
             (b) => !disciplineFilter || b.category === disciplineFilter,
         );
         const catTotals = new Map<string, number>();
@@ -280,7 +320,7 @@ const AgentBiOverviewBoard: FC<Props> = ({
             over12Pers,
             over12Pct: totalPersDia > 0 ? (over12Pers / totalPersDia) * 100 : 0,
         };
-    }, [dataset, disciplineFilter]);
+    }, [dataset, disciplineFilter, scopedBuckets]);
 
     const matrixRows = useMemo(() => {
         const projects = (dataset?.projects ?? []).filter(
