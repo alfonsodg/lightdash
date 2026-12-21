@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { AGENT_BI_PREVIEW_MAX_ROWS } from '../api';
 import {
     buildPersonalizadoChartModel,
+    buildPersonalizadoTableModel,
     computePersonalizadoQueryLimit,
 } from './personalizadoQueryHelpers';
 
@@ -98,6 +99,30 @@ describe('personalizadoQueryHelpers (#18)', () => {
             'GENERAL',
             'QA',
             'SAFETY',
+        ]);
+    });
+
+    it('builds multi-series table model including every series and row total (#20)', () => {
+        const model = buildPersonalizadoChartModel(
+            [
+                { x: 'S60', s: 'CIVIL', m: 120 },
+                { x: 'S60', s: 'MECH', m: 80 },
+                { x: 'S61', s: 'CIVIL', m: 150 },
+            ],
+            {
+                xKey: 'x',
+                sKey: 's',
+                mKey: 'm',
+                chartType: 'table',
+                topN: 10,
+            },
+        );
+        const tbl = buildPersonalizadoTableModel(model);
+        expect(tbl.seriesHeaders).toEqual(['CIVIL', 'MECH']);
+        expect(tbl.showTotal).toBe(true);
+        expect(tbl.rows).toEqual([
+            { label: 'S60', values: [120, 80], total: 200 },
+            { label: 'S61', values: [150, 0], total: 150 },
         ]);
     });
 });

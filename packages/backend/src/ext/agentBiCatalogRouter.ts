@@ -40,6 +40,7 @@ export const metricPreviewFilterOperatorSchema = z.enum([
     'lessThanOrEqual',
     'inBetween',
     'notNull',
+    'isNull',
 ]);
 
 export const metricPreviewFilterSchema = z.object({
@@ -71,6 +72,7 @@ const FILTER_OPERATOR_MAP: Record<
     greaterThan: FilterOperator.GREATER_THAN,
     greaterThanOrEqual: FilterOperator.GREATER_THAN_OR_EQUAL,
     inBetween: FilterOperator.IN_BETWEEN,
+    isNull: FilterOperator.NULL,
     lessThan: FilterOperator.LESS_THAN,
     lessThanOrEqual: FilterOperator.LESS_THAN_OR_EQUAL,
     notEquals: FilterOperator.NOT_EQUALS,

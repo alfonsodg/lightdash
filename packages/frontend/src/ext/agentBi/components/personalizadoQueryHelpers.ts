@@ -133,3 +133,32 @@ export const buildPersonalizadoChartModel = (
 
     return { xLabels, seriesData, totalVal };
 };
+
+export type PersonalizadoTableModel = {
+    seriesHeaders: string[];
+    showTotal: boolean;
+    rows: Array<{
+        label: string;
+        values: number[];
+        total: number;
+    }>;
+};
+
+/**
+ * Translates Personalizado chart series into tabular rows covering every
+ * active series column plus a row total when broken down by series.
+ */
+export const buildPersonalizadoTableModel = (
+    model: PersonalizadoChartModel,
+): PersonalizadoTableModel => {
+    const showTotal = model.seriesData.length > 1;
+    const seriesHeaders = showTotal
+        ? model.seriesData.map((s) => s.name)
+        : ['Valor'];
+    const rows = model.xLabels.map((label, idx) => {
+        const values = model.seriesData.map((sr) => sr.data[idx] ?? 0);
+        const total = values.reduce((acc, v) => acc + v, 0);
+        return { label, values, total };
+    });
+    return { seriesHeaders, showTotal, rows };
+};

@@ -36,6 +36,13 @@ export type DetalladoBlock1Summary = {
     partes: number;
 };
 
+export type DetalladoBlock1WeekBar = {
+    semanaNum: number;
+    label: string;
+    horas: number;
+    status: 'OK' | 'Revisar';
+};
+
 export type DetalladoWeekObreras = {
     semanaNum: number;
     semanaLabel: string;
@@ -186,6 +193,80 @@ export async function loadDetalladoBlock1Summary(
         empleados: toGoldNum(row[f.empleadosCount], 0),
         partes: toGoldNum(row[f.partesCount], 0),
     };
+}
+
+/**
+ * Loads weekly total hours for Block 1 (`HH del proyecto · últimas semanas`)
+ * matching the active project, week window, discipline, and crew filters.
+ */
+export async function loadDetalladoBlock1Weekly(
+    projectUuid: string,
+    explore: AgentBiExploreSummary,
+    config: DetalladoGoldConfig,
+    scope: {
+        cuadrillas?: string[];
+        disciplina?: string;
+        proyectoCode?: string;
+        weekRange?: [number, number];
+    } = {},
+): Promise<DetalladoBlock1WeekBar[]> {
+    const f = config.fields;
+    const baseFilters = buildGoldScopeFilters(explore, f, scope);
+    const bucketDim = f.cantidadHoras?.trim() ?? '';
+    const validDims = new Set(explore.dimensions.map((d) => d.id));
+    const canQueryOver12 = Boolean(bucketDim && validDims.has(bucketDim));
+
+    const [weekRows, over12Rows] = await Promise.all([
+        runGoldMetricQuery(
+            projectUuid,
+            explore,
+            [f.semana],
+            [f.totalHoras, f.partesCount],
+            AGENT_BI_PREVIEW_MAX_ROWS,
+            baseFilters,
+        ),
+        canQueryOver12
+            ? runGoldMetricQuery(
+                  projectUuid,
+                  explore,
+                  [f.semana],
+                  [f.partesCount],
+                  AGENT_BI_PREVIEW_MAX_ROWS,
+                  [
+                      ...baseFilters,
+                      {
+                          fieldId: bucketDim,
+                          operator: 'greaterThan',
+                          values: [12],
+                      },
+                  ],
+              )
+            : Promise.resolve([]),
+    ]);
+
+    const over12Weeks = new Set<number>();
+    for (const r of over12Rows) {
+        const w = toGoldNum(r[f.semana], 0);
+        if (w > 0 && toGoldNum(r[f.partesCount], 0) > 0) {
+            over12Weeks.add(w);
+        }
+    }
+
+    return weekRows
+        .map((r) => {
+            const semanaNum = toGoldNum(r[f.semana], 0);
+            const horas = toGoldNum(r[f.totalHoras], 0);
+            return {
+                semanaNum,
+                label: `S${String(semanaNum).padStart(2, '0')}`,
+                horas,
+                status: (over12Weeks.has(semanaNum) ? 'Revisar' : 'OK') as
+                    | 'OK'
+                    | 'Revisar',
+            };
+        })
+        .filter((r) => r.semanaNum > 0)
+        .sort((a, b) => a.semanaNum - b.semanaNum);
 }
 
 /**

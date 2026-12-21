@@ -5,6 +5,7 @@ import {
     loadGeneralBucketRows,
     loadGeneralByPeriod,
     loadGeneralGoldDataset,
+    loadGeneralProjectPeriods,
 } from './generalGoldAdapter';
 
 const SAMPLE_CONFIG: DetalladoGoldConfig = {
@@ -277,5 +278,71 @@ describe('generalGoldAdapter consistency (#17, #19)', () => {
                 values: ['PROJ-001'],
             },
         ]);
+    });
+
+    it('emits isNull for Sin clasificar and scopes projectPeriods by discipline (#20)', async () => {
+        const fetchMock = vi.fn().mockImplementation(async (_url, init) => {
+            const body = JSON.parse(String(init?.body ?? '{}'));
+            const f = SAMPLE_CONFIG.fields;
+            const isOver12 = (body.filters ?? []).some(
+                (rule: { fieldId: string; operator: string }) =>
+                    rule.fieldId === f.cantidadHoras &&
+                    rule.operator === 'greaterThan',
+            );
+            const rows = isOver12
+                ? [
+                      {
+                          [f.proyectoCode]: 'P1',
+                          [f.semana]: 67,
+                          [f.partesCount]: 1,
+                      },
+                  ]
+                : [
+                      {
+                          [f.proyectoCode]: 'P1',
+                          [f.proyectoName]: 'Proj 1',
+                          [f.semana]: 67,
+                          [f.totalHoras]: 618,
+                          [f.partesCount]: 10,
+                          [f.empleadosCount]: 15,
+                      },
+                  ];
+            return new Response(
+                JSON.stringify({
+                    status: 'ok',
+                    results: {
+                        columns: {},
+                        dimensions: body.dimensions,
+                        metrics: body.metrics,
+                        rows,
+                    },
+                }),
+                { status: 200 },
+            );
+        });
+        vi.stubGlobal('fetch', fetchMock);
+
+        const scoped = await loadGeneralProjectPeriods(
+            'proj-1',
+            mkExplore(),
+            SAMPLE_CONFIG,
+            { disciplina: 'Sin clasificar' },
+        );
+        expect(scoped).toHaveLength(1);
+        expect(scoped[0]).toMatchObject({
+            proyectoCode: 'P1',
+            horas: 618,
+            partes: 10,
+            partesOk: 9,
+            partesRevisar: 1,
+        });
+
+        const firstBody = JSON.parse(
+            String(fetchMock.mock.calls[0]?.[1]?.body),
+        );
+        expect(firstBody.filters).toContainEqual({
+            fieldId: SAMPLE_CONFIG.fields.disciplina,
+            operator: 'isNull',
+        });
     });
 });
