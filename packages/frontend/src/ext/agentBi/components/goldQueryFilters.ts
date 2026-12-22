@@ -38,12 +38,61 @@ export const toGoldStr = (v: unknown, fallback = '—'): string => {
     return s.length > 0 ? s : fallback;
 };
 
+export const ONLY_WORKERS_FILTER_VALUE = '__ONLY_WORKERS__';
+
 export type GoldScopeFiltersInput = {
+    categoriaObrero?: string;
+    categoriaObreroExclude?: string[];
     cuadrillas?: string[];
     disciplina?: string;
+    frente?: string;
     proyectoCode?: string;
     requirePositiveHours?: boolean;
     weekRange?: [number, number];
+};
+
+/**
+ * Resolves warehouse category labels that match non-worker classification
+ * keywords so a workers-only toggle can exclude them uniformly.
+ */
+export function resolveNonWorkerExcludeValues(
+    categories: string[],
+    keywordsCsv: string,
+): string[] {
+    const tokens = keywordsCsv
+        .split(',')
+        .map((k) => k.trim().toLowerCase())
+        .filter((k) => k.length > 0 && k !== 'sin clasificar');
+    if (tokens.length === 0) return [];
+    return categories.filter((cat) => {
+        const lower = cat.trim().toLowerCase();
+        return tokens.some((tok) => lower.includes(tok));
+    });
+}
+
+const appendScopedDimensionFilter = (
+    filters: AgentBiMetricPreviewFilter[],
+    validDims: Set<string>,
+    fieldId: string | undefined,
+    selectedValue: string | undefined,
+    excludeValues?: string[],
+): void => {
+    if (!fieldId || !validDims.has(fieldId)) return;
+    if (selectedValue === 'Sin clasificar') {
+        filters.push({ fieldId, operator: 'isNull' });
+        return;
+    }
+    if (selectedValue && selectedValue !== ONLY_WORKERS_FILTER_VALUE) {
+        filters.push({ fieldId, operator: 'equals', values: [selectedValue] });
+        return;
+    }
+    if (excludeValues && excludeValues.length > 0) {
+        filters.push({
+            fieldId,
+            operator: 'notEquals',
+            values: excludeValues,
+        });
+    }
 };
 
 /** Builds validated metric-preview dimension filters matching the active view scope. */
@@ -80,20 +129,25 @@ export function buildGoldScopeFilters(
             values: [scope.weekRange[0], scope.weekRange[1]],
         });
     }
-    if (scope.disciplina && validDims.has(fields.disciplina)) {
-        filters.push(
-            scope.disciplina === 'Sin clasificar'
-                ? {
-                      fieldId: fields.disciplina,
-                      operator: 'isNull',
-                  }
-                : {
-                      fieldId: fields.disciplina,
-                      operator: 'equals',
-                      values: [scope.disciplina],
-                  },
-        );
-    }
+    appendScopedDimensionFilter(
+        filters,
+        validDims,
+        fields.disciplina,
+        scope.disciplina,
+    );
+    appendScopedDimensionFilter(
+        filters,
+        validDims,
+        fields.categoriaObrero,
+        scope.categoriaObrero,
+        scope.categoriaObreroExclude,
+    );
+    appendScopedDimensionFilter(
+        filters,
+        validDims,
+        fields.frente,
+        scope.frente,
+    );
     if (
         scope.cuadrillas &&
         scope.cuadrillas.length > 0 &&

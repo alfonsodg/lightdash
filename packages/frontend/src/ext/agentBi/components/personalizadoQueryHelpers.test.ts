@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { AGENT_BI_PREVIEW_MAX_ROWS } from '../api';
+import { DEFAULT_DETALLADO_GOLD_CONFIG } from './detalladoConfigSchema';
+import { ONLY_WORKERS_FILTER_VALUE } from './goldQueryFilters';
 import {
     buildPersonalizadoChartModel,
+    buildPersonalizadoFilters,
     buildPersonalizadoTableModel,
     computePersonalizadoQueryLimit,
 } from './personalizadoQueryHelpers';
@@ -123,6 +126,73 @@ describe('personalizadoQueryHelpers (#18)', () => {
         expect(tbl.rows).toEqual([
             { label: 'S60', values: [120, 80], total: 200 },
             { label: 'S61', values: [150, 0], total: 150 },
+        ]);
+    });
+
+    it('compiles Personalizado WHERE filters for CR, week range, discipline, workers-only, and frente (#22)', () => {
+        const cfg = {
+            ...DEFAULT_DETALLADO_GOLD_CONFIG,
+            exploreName: 'fact_worklogs',
+            fields: {
+                ...DEFAULT_DETALLADO_GOLD_CONFIG.fields,
+                proyectoCode: 'dim_project_code',
+                semana: 'dim_period_week',
+                disciplina: 'dim_discipline',
+                categoriaObrero: 'dim_worker_category',
+                frente: 'dim_zone',
+                totalHoras: 'fact_worklogs_total_hours',
+                empleadosCount: 'fact_worklogs_workers',
+                partesCount: 'fact_worklogs_reports',
+            },
+        };
+        const field = (id: string) => ({
+            id,
+            label: id,
+            table: 't',
+            type: 'string',
+        });
+        const explore = {
+            baseTable: 'fact_worklogs',
+            name: 'fact_worklogs',
+            label: 'fact_worklogs',
+            dimensions: Object.values(cfg.fields).filter(Boolean).map(field),
+            metrics: [cfg.fields.totalHoras].map(field),
+        };
+
+        const filters = buildPersonalizadoFilters(explore, cfg, {
+            proyectoCode: 'PROJ-1',
+            weekRange: [60, 67],
+            disciplina: 'Sin clasificar',
+            categoriaFilter: ONLY_WORKERS_FILTER_VALUE,
+            nonWorkerExclude: ['NON_WORKER'],
+            frente: 'ZONE-A',
+        });
+
+        expect(filters).toEqual([
+            {
+                fieldId: 'dim_project_code',
+                operator: 'equals',
+                values: ['PROJ-1'],
+            },
+            {
+                fieldId: 'dim_period_week',
+                operator: 'inBetween',
+                values: [60, 67],
+            },
+            {
+                fieldId: 'dim_discipline',
+                operator: 'isNull',
+            },
+            {
+                fieldId: 'dim_worker_category',
+                operator: 'notEquals',
+                values: ['NON_WORKER'],
+            },
+            {
+                fieldId: 'dim_zone',
+                operator: 'equals',
+                values: ['ZONE-A'],
+            },
         ]);
     });
 });

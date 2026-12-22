@@ -11,6 +11,7 @@ import {
     loadDetalladoBlock1Summary,
     loadDetalladoBlock1Weekly,
     loadDetalladoGoldDataset,
+    loadDetalladoScopedAnalytics,
 } from './detalladoDataAdapter';
 
 const SAMPLE_PRESET_CONFIG: DetalladoGoldConfig = {
@@ -347,6 +348,119 @@ describe('detalladoDataAdapter query bounds', () => {
         expect(firstBody.filters).toContainEqual({
             fieldId: cfg.fields.disciplina,
             operator: 'isNull',
+        });
+    });
+
+    it('loads scoped analytics across Blocks 1, 2, and 3 matching discipline and worker category (#22)', async () => {
+        const cfg = SAMPLE_PRESET_CONFIG;
+        const field = (id: string) => ({
+            id,
+            label: id,
+            table: 't',
+            type: 'string',
+        });
+        const explore = {
+            baseTable: 'fact_worklogs',
+            name: 'fact_worklogs',
+            label: 'fact_worklogs',
+            dimensions: [
+                cfg.fields.proyectoCode,
+                cfg.fields.semana,
+                cfg.fields.disciplina,
+                cfg.fields.cuadrilla,
+                cfg.fields.categoriaObrero,
+                cfg.fields.faseOrigen,
+                cfg.fields.faseFinal,
+            ].map(field),
+            metrics: [
+                cfg.fields.totalHoras,
+                cfg.fields.empleadosCount,
+                cfg.fields.partesCount,
+            ].map(field),
+        };
+
+        const fetchMock = vi.fn().mockImplementation(async (_url, init) => {
+            const body = JSON.parse(String(init?.body ?? '{}'));
+            const dims = body.dimensions as string[];
+            let rows: Array<Record<string, unknown>> = [];
+            if (
+                dims.includes(cfg.fields.cuadrilla) &&
+                dims.includes(cfg.fields.faseFinal)
+            ) {
+                rows = [
+                    {
+                        [cfg.fields.proyectoCode]: 'PROJ-001',
+                        [cfg.fields.semana]: 60,
+                        [cfg.fields.cuadrilla]: 'CREW-A',
+                        [cfg.fields.faseOrigen]: 'DIRECT EXCAV',
+                        [cfg.fields.faseFinal]: 'DIRECT EXCAV',
+                        [cfg.fields.totalHoras]: 120,
+                    },
+                ];
+            } else if (dims.includes(cfg.fields.cuadrilla)) {
+                rows = [
+                    {
+                        [cfg.fields.proyectoCode]: 'PROJ-001',
+                        [cfg.fields.disciplina]: 'ENG',
+                        [cfg.fields.cuadrilla]: 'CREW-A',
+                        [cfg.fields.totalHoras]: 120,
+                        [cfg.fields.empleadosCount]: 4,
+                        [cfg.fields.partesCount]: 10,
+                    },
+                ];
+            } else if (dims.includes(cfg.fields.categoriaObrero)) {
+                rows = [
+                    {
+                        [cfg.fields.proyectoCode]: 'PROJ-001',
+                        [cfg.fields.semana]: 60,
+                        [cfg.fields.categoriaObrero]: 'WORKER',
+                        [cfg.fields.faseFinal]: 'DIRECT EXCAV',
+                        [cfg.fields.totalHoras]: 120,
+                    },
+                ];
+            }
+            return new Response(
+                JSON.stringify({
+                    status: 'ok',
+                    results: {
+                        columns: {},
+                        dimensions: dims,
+                        metrics: body.metrics,
+                        rows,
+                    },
+                }),
+                { status: 200 },
+            );
+        });
+        vi.stubGlobal('fetch', fetchMock);
+
+        const scoped = await loadDetalladoScopedAnalytics(
+            'proj-1',
+            explore,
+            cfg,
+            {
+                disciplina: 'ENG',
+                categoriaObreroExclude: ['NON_WORKER'],
+            },
+        );
+        expect(scoped.crews).toHaveLength(1);
+        expect(scoped.obrerasByWeek).toHaveLength(1);
+        expect(scoped.transitions).toHaveLength(1);
+
+        fetchMock.mock.calls.forEach(([, init]) => {
+            const body = JSON.parse(String(init?.body ?? '{}'));
+            expect(body.filters).toEqual([
+                {
+                    fieldId: cfg.fields.disciplina,
+                    operator: 'equals',
+                    values: ['ENG'],
+                },
+                {
+                    fieldId: cfg.fields.categoriaObrero,
+                    operator: 'notEquals',
+                    values: ['NON_WORKER'],
+                },
+            ]);
         });
     });
 });

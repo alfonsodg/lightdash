@@ -51,10 +51,18 @@ import {
     parseAgentBiQueryPreview,
     type AgentBiQueryPreview,
 } from './agentBiQueryArtifact';
+import { loadDetalladoConfig } from './detalladoConfigSchema';
+import {
+    ONLY_WORKERS_FILTER_VALUE,
+    resolveNonWorkerExcludeValues,
+} from './goldQueryFilters';
 import {
     buildPersonalizadoChartModel,
+    buildPersonalizadoFilters,
     buildPersonalizadoTableModel,
     computePersonalizadoQueryLimit,
+    loadPersonalizadoFilterOptions,
+    type PersonalizadoFilterOptions,
 } from './personalizadoQueryHelpers';
 import { SaveToLightdashModal } from './SaveToLightdashModal';
 
@@ -218,6 +226,14 @@ export const AgentBiPersonalizadoView: FC<Props> = ({
 
     const [loading, setLoading] = useState(false);
     const [rows, setRows] = useState<Array<Record<string, unknown>>>([]);
+    const [filterOpts, setFilterOpts] =
+        useState<PersonalizadoFilterOptions | null>(null);
+    const [fltCr, setFltCr] = useState('');
+    const [fltWeekFrom, setFltWeekFrom] = useState<number | null>(null);
+    const [fltWeekTo, setFltWeekTo] = useState<number | null>(null);
+    const [fltDisc, setFltDisc] = useState('');
+    const [fltCat, setFltCat] = useState('');
+    const [fltFrente, setFltFrente] = useState('');
     const [activeMode, setActiveMode] = useState<'builder' | 'agent'>(
         'builder',
     );
@@ -291,6 +307,65 @@ export const AgentBiPersonalizadoView: FC<Props> = ({
         };
     }, [goldProjectUuid]);
 
+    const goldConfig = useMemo(
+        () => loadDetalladoConfig(goldProjectUuid, preset?.detallado),
+        [goldProjectUuid, preset?.detallado],
+    );
+
+    const nonWorkerExclude = useMemo(
+        () =>
+            resolveNonWorkerExcludeValues(
+                filterOpts?.categories ?? [],
+                goldConfig.classification.otrosKeywords,
+            ),
+        [filterOpts?.categories, goldConfig.classification.otrosKeywords],
+    );
+
+    useEffect(() => {
+        if (!goldProjectUuid || !targetExplore) return;
+        let cancelled = false;
+        void loadPersonalizadoFilterOptions(
+            goldProjectUuid,
+            targetExplore,
+            goldConfig,
+        ).then((opts) => {
+            if (!cancelled) setFilterOpts(opts);
+        });
+        return () => {
+            cancelled = true;
+        };
+    }, [goldConfig, goldProjectUuid, targetExplore]);
+
+    const activeWhereFilters = useMemo(() => {
+        if (!targetExplore) return [];
+        const hasWeeks =
+            filterOpts &&
+            filterOpts.weeks.length > 0 &&
+            (fltWeekFrom !== null || fltWeekTo !== null);
+        const wMin = fltWeekFrom ?? filterOpts?.weeks[0] ?? 0;
+        const wMax =
+            fltWeekTo ?? filterOpts?.weeks[filterOpts.weeks.length - 1] ?? 999;
+        return buildPersonalizadoFilters(targetExplore, goldConfig, {
+            proyectoCode: fltCr || undefined,
+            weekRange: hasWeeks ? [wMin, wMax] : undefined,
+            disciplina: fltDisc || undefined,
+            categoriaFilter: fltCat || undefined,
+            nonWorkerExclude,
+            frente: fltFrente || undefined,
+        });
+    }, [
+        filterOpts,
+        fltCat,
+        fltCr,
+        fltDisc,
+        fltFrente,
+        fltWeekFrom,
+        fltWeekTo,
+        goldConfig,
+        nonWorkerExclude,
+        targetExplore,
+    ]);
+
     useEffect(() => {
         if (!goldProjectUuid || !targetExplore || !spec.metric || !spec.xAxis) {
             return;
@@ -301,6 +376,9 @@ export const AgentBiPersonalizadoView: FC<Props> = ({
         void fetchMetricPreview(goldProjectUuid, {
             exploreName: targetExplore.name,
             dimensions: dims,
+            ...(activeWhereFilters.length > 0
+                ? { filters: activeWhereFilters }
+                : {}),
             metrics: [spec.metric],
             limit: computePersonalizadoQueryLimit(spec),
         })
@@ -318,7 +396,7 @@ export const AgentBiPersonalizadoView: FC<Props> = ({
         return () => {
             cancelled = true;
         };
-    }, [goldProjectUuid, spec, targetExplore]);
+    }, [activeWhereFilters, goldProjectUuid, spec, targetExplore]);
 
     useEffect(() => {
         if (externalPreview && externalPreview.rows.length > 0) {
@@ -554,6 +632,159 @@ export const AgentBiPersonalizadoView: FC<Props> = ({
                                 })
                             }
                         />
+                        {filterOpts && (
+                            <Stack gap={6} mt="sm" pt="xs">
+                                <Group justify="space-between">
+                                    <Text fw={700} size="xs">
+                                        FILTROS (WHERE)
+                                    </Text>
+                                    {(fltCr ||
+                                        fltWeekFrom !== null ||
+                                        fltWeekTo !== null ||
+                                        fltDisc ||
+                                        fltCat ||
+                                        fltFrente) && (
+                                        <Button
+                                            size="compact-xs"
+                                            variant="subtle"
+                                            onClick={() => {
+                                                setFltCr('');
+                                                setFltWeekFrom(null);
+                                                setFltWeekTo(null);
+                                                setFltDisc('');
+                                                setFltCat('');
+                                                setFltFrente('');
+                                            }}
+                                        >
+                                            Limpiar
+                                        </Button>
+                                    )}
+                                </Group>
+                                {filterOpts.projects.length > 0 && (
+                                    <Select
+                                        clearable
+                                        data={filterOpts.projects.map((p) => ({
+                                            value: p.code,
+                                            label: `${p.code} · ${p.name}`,
+                                        }))}
+                                        label="Proyecto (CR)"
+                                        placeholder="Todos"
+                                        size="xs"
+                                        value={fltCr || null}
+                                        onChange={(v) => {
+                                            setActiveMode('builder');
+                                            setFltCr(v ?? '');
+                                        }}
+                                    />
+                                )}
+                                {filterOpts.weeks.length > 0 && (
+                                    <Group grow gap="xs">
+                                        <Select
+                                            clearable
+                                            data={filterOpts.weeks.map((w) => ({
+                                                value: String(w),
+                                                label: `S${w}`,
+                                            }))}
+                                            label="Sem. desde"
+                                            placeholder="Inicio"
+                                            size="xs"
+                                            value={
+                                                fltWeekFrom !== null
+                                                    ? String(fltWeekFrom)
+                                                    : null
+                                            }
+                                            onChange={(v) => {
+                                                setActiveMode('builder');
+                                                setFltWeekFrom(
+                                                    v ? Number(v) : null,
+                                                );
+                                            }}
+                                        />
+                                        <Select
+                                            clearable
+                                            data={filterOpts.weeks.map((w) => ({
+                                                value: String(w),
+                                                label: `S${w}`,
+                                            }))}
+                                            label="Sem. hasta"
+                                            placeholder="Fin"
+                                            size="xs"
+                                            value={
+                                                fltWeekTo !== null
+                                                    ? String(fltWeekTo)
+                                                    : null
+                                            }
+                                            onChange={(v) => {
+                                                setActiveMode('builder');
+                                                setFltWeekTo(
+                                                    v ? Number(v) : null,
+                                                );
+                                            }}
+                                        />
+                                    </Group>
+                                )}
+                                {filterOpts.disciplines.length > 0 && (
+                                    <Select
+                                        clearable
+                                        data={filterOpts.disciplines.map(
+                                            (d) => ({ value: d, label: d }),
+                                        )}
+                                        label="Disciplina"
+                                        placeholder="Todas"
+                                        size="xs"
+                                        value={fltDisc || null}
+                                        onChange={(v) => {
+                                            setActiveMode('builder');
+                                            setFltDisc(v ?? '');
+                                        }}
+                                    />
+                                )}
+                                {filterOpts.categories.length > 0 && (
+                                    <Select
+                                        clearable
+                                        data={[
+                                            ...(nonWorkerExclude.length > 0
+                                                ? [
+                                                      {
+                                                          value: ONLY_WORKERS_FILTER_VALUE,
+                                                          label: 'Solo obreros',
+                                                      },
+                                                  ]
+                                                : []),
+                                            ...filterOpts.categories.map(
+                                                (c) => ({ value: c, label: c }),
+                                            ),
+                                        ]}
+                                        label="Categoría obrera"
+                                        placeholder="Todas"
+                                        size="xs"
+                                        value={fltCat || null}
+                                        onChange={(v) => {
+                                            setActiveMode('builder');
+                                            setFltCat(v ?? '');
+                                        }}
+                                    />
+                                )}
+                                {filterOpts.frentes.length > 0 && (
+                                    <Select
+                                        clearable
+                                        searchable
+                                        data={filterOpts.frentes.map((fr) => ({
+                                            value: fr,
+                                            label: fr,
+                                        }))}
+                                        label="Frente"
+                                        placeholder="Todos"
+                                        size="xs"
+                                        value={fltFrente || null}
+                                        onChange={(v) => {
+                                            setActiveMode('builder');
+                                            setFltFrente(v ?? '');
+                                        }}
+                                    />
+                                )}
+                            </Stack>
+                        )}
                         <Text c="dimmed" size="xs">
                             También puedes pedirlo en el panel{' '}
                             <strong>Pide un gráfico o tabla</strong> de la

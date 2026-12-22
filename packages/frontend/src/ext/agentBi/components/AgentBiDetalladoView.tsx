@@ -41,12 +41,18 @@ import {
     loadDetalladoBlock1Weekly,
     loadDetalladoCrewRows,
     loadDetalladoGoldDataset,
+    loadDetalladoScopedAnalytics,
     type DetalladoBlock1Summary,
     type DetalladoBlock1WeekBar,
     type DetalladoCrewRow,
     type DetalladoGoldDataset,
+    type DetalladoScopedAnalytics,
     type DetalladoWeekObreras,
 } from './detalladoDataAdapter';
+import {
+    ONLY_WORKERS_FILTER_VALUE,
+    resolveNonWorkerExcludeValues,
+} from './goldQueryFilters';
 
 type Props = {
     projectUuid: string;
@@ -99,10 +105,13 @@ export const AgentBiDetalladoView: FC<Props> = ({
     const [b1Weekly, setB1Weekly] = useState<DetalladoBlock1WeekBar[] | null>(
         null,
     );
+    const [scopedAnalytics, setScopedAnalytics] =
+        useState<DetalladoScopedAnalytics | null>(null);
 
     const [selectedCr, setSelectedCr] = useState<string>('');
     const [b1Status, setB1Status] = useState<string>('');
     const [b1Esp, setB1Esp] = useState<string>('');
+    const [categoryFilter, setCategoryFilter] = useState<string>('');
     const [b1Search, setB1Search] = useState<string>('');
     const [weekFrom, setWeekFrom] = useState<number | null>(null);
     const [weekTo, setWeekTo] = useState<number | null>(null);
@@ -183,14 +192,35 @@ export const AgentBiDetalladoView: FC<Props> = ({
     const isFullWeekRange =
         weeks.length > 0 && w0 === weeks[0] && w1 === weeks[weeks.length - 1];
 
+    const nonWorkerExclude = useMemo(
+        () =>
+            resolveNonWorkerExcludeValues(
+                dataset?.categories ?? [],
+                config.classification.otrosKeywords,
+            ),
+        [config.classification.otrosKeywords, dataset?.categories],
+    );
+
+    const categoryScope = useMemo(
+        () => ({
+            categoriaObrero: categoryFilter || undefined,
+            categoriaObreroExclude:
+                categoryFilter === ONLY_WORKERS_FILTER_VALUE
+                    ? nonWorkerExclude
+                    : undefined,
+        }),
+        [categoryFilter, nonWorkerExclude],
+    );
+
     useEffect(() => {
         if (!activeExplore || weeks.length === 0) return;
-        if (isFullWeekRange) {
+        if (isFullWeekRange && !categoryFilter) {
             setScopedCrews(null);
             return;
         }
         let cancelled = false;
         void loadDetalladoCrewRows(goldProjectUuid, activeExplore, config, {
+            ...categoryScope,
             proyectoCode: selectedCr || undefined,
             weekRange: [w0, w1],
         }).then((rows) => {
@@ -201,12 +231,45 @@ export const AgentBiDetalladoView: FC<Props> = ({
         };
     }, [
         activeExplore,
+        categoryFilter,
+        categoryScope,
         config,
         goldProjectUuid,
         isFullWeekRange,
         selectedCr,
         w0,
         w1,
+        weeks.length,
+    ]);
+
+    useEffect(() => {
+        if (!activeExplore || weeks.length === 0) return;
+        if (!b1Esp && !categoryFilter) {
+            setScopedAnalytics(null);
+            return;
+        }
+        let cancelled = false;
+        void loadDetalladoScopedAnalytics(
+            goldProjectUuid,
+            activeExplore,
+            config,
+            {
+                ...categoryScope,
+                disciplina: b1Esp || undefined,
+            },
+        ).then((res) => {
+            if (!cancelled) setScopedAnalytics(res);
+        });
+        return () => {
+            cancelled = true;
+        };
+    }, [
+        activeExplore,
+        b1Esp,
+        categoryFilter,
+        categoryScope,
+        config,
+        goldProjectUuid,
         weeks.length,
     ]);
 
@@ -261,6 +324,7 @@ export const AgentBiDetalladoView: FC<Props> = ({
             ? Array.from(new Set(filteredCrews.map((c) => c.cuadrilla)))
             : undefined;
         const scope = {
+            ...categoryScope,
             cuadrillas,
             disciplina: b1Esp || undefined,
             proyectoCode: selectedCr || undefined,
@@ -292,6 +356,7 @@ export const AgentBiDetalladoView: FC<Props> = ({
     }, [
         activeExplore,
         b1Esp,
+        categoryScope,
         config,
         filteredCrews,
         goldProjectUuid,
@@ -348,7 +413,11 @@ export const AgentBiDetalladoView: FC<Props> = ({
     // Block 2 computations (HH obreras)
     const obrerasWeekly = useMemo<DetalladoWeekObreras[]>(() => {
         const map = new Map<number, DetalladoWeekObreras>();
-        for (const r of dataset?.obrerasByWeek ?? []) {
+        const source =
+            b1Esp || categoryFilter
+                ? (scopedAnalytics?.obrerasByWeek ?? dataset?.obrerasByWeek)
+                : dataset?.obrerasByWeek;
+        for (const r of source ?? []) {
             if (r.semanaNum < w0 || r.semanaNum > w1) continue;
             if (selectedCr && r.proyectoCode !== selectedCr) continue;
             const cur = map.get(r.semanaNum) ?? {
@@ -374,7 +443,7 @@ export const AgentBiDetalladoView: FC<Props> = ({
         return Array.from(map.values()).sort(
             (a, b) => a.semanaNum - b.semanaNum,
         );
-    }, [dataset, selectedCr, w0, w1]);
+    }, [b1Esp, categoryFilter, dataset, scopedAnalytics, selectedCr, w0, w1]);
 
     const obrerasTotals = useMemo(() => {
         const s = obrerasWeekly.reduce(
@@ -419,7 +488,11 @@ export const AgentBiDetalladoView: FC<Props> = ({
 
     // Block 3 computations (Refaseo de HH)
     const refaseoData = useMemo(() => {
-        const rows = (dataset?.transitions ?? []).filter(
+        const source =
+            b1Esp || categoryFilter
+                ? (scopedAnalytics?.transitions ?? dataset?.transitions)
+                : dataset?.transitions;
+        const rows = (source ?? []).filter(
             (t) =>
                 t.semanaNum >= w0 &&
                 t.semanaNum <= w1 &&
@@ -560,7 +633,16 @@ export const AgentBiDetalladoView: FC<Props> = ({
             topTransitions,
             topCrews,
         };
-    }, [config.thresholds.minHhCuadrilla, dataset, selectedCr, w0, w1]);
+    }, [
+        b1Esp,
+        categoryFilter,
+        config.thresholds.minHhCuadrilla,
+        dataset,
+        scopedAnalytics,
+        selectedCr,
+        w0,
+        w1,
+    ]);
 
     useEffect(() => {
         if (!onContextChange || !dataset) return;
@@ -1020,12 +1102,44 @@ export const AgentBiDetalladoView: FC<Props> = ({
                         )}
                     </Paper>
 
-                    {/* SELECTOR DE PERÍODO PARA BLOQUES 1, 2 Y 3 */}
+                    {/* SELECTOR DE PERÍODO Y CATEGORÍA PARA BLOQUES 1, 2 Y 3 */}
                     <Paper p="sm" radius="md" withBorder>
                         <Group gap="sm" wrap="wrap">
                             <Text fw={700} size="xs">
-                                Período de análisis (Bloques 1, 2 y 3):
+                                Alcance global (Bloques 1, 2 y 3):
                             </Text>
+                            <Select
+                                clearable
+                                data={[
+                                    ...(nonWorkerExclude.length > 0
+                                        ? [
+                                              {
+                                                  value: ONLY_WORKERS_FILTER_VALUE,
+                                                  label: 'Solo obreros',
+                                              },
+                                          ]
+                                        : []),
+                                    ...(dataset?.categories ?? []).map((c) => ({
+                                        value: c,
+                                        label: c,
+                                    })),
+                                ]}
+                                placeholder="Todas las categorías"
+                                size="xs"
+                                value={categoryFilter || null}
+                                onChange={(v) => setCategoryFilter(v ?? '')}
+                            />
+                            <Select
+                                clearable
+                                data={specialties.map((s) => ({
+                                    value: s,
+                                    label: s,
+                                }))}
+                                placeholder="Todas las disciplinas"
+                                size="xs"
+                                value={b1Esp || null}
+                                onChange={(v) => setB1Esp(v ?? '')}
+                            />
                             <Select
                                 data={weeks.map((w) => ({
                                     value: String(w),

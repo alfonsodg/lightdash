@@ -7,6 +7,10 @@ import {
     loadGeneralGoldDataset,
     loadGeneralProjectPeriods,
 } from './generalGoldAdapter';
+import {
+    ONLY_WORKERS_FILTER_VALUE,
+    resolveNonWorkerExcludeValues,
+} from './goldQueryFilters';
 
 const SAMPLE_CONFIG: DetalladoGoldConfig = {
     sourceProjectUuid: '',
@@ -344,5 +348,94 @@ describe('generalGoldAdapter consistency (#17, #19)', () => {
             fieldId: SAMPLE_CONFIG.fields.disciplina,
             operator: 'isNull',
         });
+    });
+
+    it('extracts category/frente lists and filters General queries by workers-only, category, and frente (#22)', async () => {
+        expect(
+            resolveNonWorkerExcludeValues(
+                ['OPERARIO', 'OFICIAL', 'NO ES OBRERO', 'Sin clasificar'],
+                'no es obrero,otros,sin clasificar',
+            ),
+        ).toEqual(['NO ES OBRERO']);
+
+        const fetchMock = vi.fn().mockImplementation(async (_url, init) => {
+            const body = JSON.parse(String(init?.body ?? '{}'));
+            const f = SAMPLE_CONFIG.fields;
+            const dims = body.dimensions as string[];
+            let rows: Array<Record<string, unknown>> = [];
+            if (dims.includes(f.categoriaObrero)) {
+                rows = [
+                    {
+                        [f.semana]: 67,
+                        [f.categoriaObrero]: 'OPERARIO',
+                        [f.totalHoras]: 900,
+                        [f.empleadosCount]: 15,
+                    },
+                    {
+                        [f.semana]: 67,
+                        [f.categoriaObrero]: 'NO ES OBRERO',
+                        [f.totalHoras]: 50,
+                        [f.empleadosCount]: 2,
+                    },
+                ];
+            } else if (dims.includes(f.frente)) {
+                rows = [
+                    {
+                        [f.semana]: 67,
+                        [f.frente]: 'AREA-A',
+                        [f.totalHoras]: 800,
+                        [f.empleadosCount]: 14,
+                    },
+                    {
+                        [f.semana]: 67,
+                        [f.frente]: null,
+                        [f.totalHoras]: 150,
+                        [f.empleadosCount]: 3,
+                    },
+                ];
+            }
+            return new Response(
+                JSON.stringify({
+                    status: 'ok',
+                    results: {
+                        columns: {},
+                        dimensions: dims,
+                        metrics: body.metrics,
+                        rows,
+                    },
+                }),
+                { status: 200 },
+            );
+        });
+        vi.stubGlobal('fetch', fetchMock);
+
+        const ds = await loadGeneralGoldDataset(
+            'proj-1',
+            [mkExplore()],
+            SAMPLE_CONFIG,
+        );
+        expect(ds.categories).toEqual(['NO ES OBRERO', 'OPERARIO']);
+        expect(ds.frentes).toEqual(['AREA-A', 'Sin clasificar']);
+
+        fetchMock.mockClear();
+        await loadGeneralProjectPeriods('proj-1', mkExplore(), SAMPLE_CONFIG, {
+            categoriaObrero: ONLY_WORKERS_FILTER_VALUE,
+            categoriaObreroExclude: ['NO ES OBRERO'],
+            frente: 'Sin clasificar',
+        });
+        const scopedBody = JSON.parse(
+            String(fetchMock.mock.calls[0]?.[1]?.body),
+        );
+        expect(scopedBody.filters).toEqual([
+            {
+                fieldId: SAMPLE_CONFIG.fields.categoriaObrero,
+                operator: 'notEquals',
+                values: ['NO ES OBRERO'],
+            },
+            {
+                fieldId: SAMPLE_CONFIG.fields.frente,
+                operator: 'isNull',
+            },
+        ]);
     });
 });

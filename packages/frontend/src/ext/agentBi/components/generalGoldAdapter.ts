@@ -8,6 +8,7 @@ import {
     runGoldMetricQuery,
     toGoldNum,
     toGoldStr,
+    type GoldScopeFiltersInput,
 } from './goldQueryFilters';
 
 export type GeneralBreakBy = 'disciplina' | 'cargo' | 'frente';
@@ -49,6 +50,8 @@ export type GeneralGoldDataset = {
     weeks: number[];
     projects: Array<{ code: string; name: string }>;
     disciplines: string[];
+    categories: string[];
+    frentes: string[];
 };
 
 const NULL_CATEGORY_LABEL = 'Sin clasificar';
@@ -88,17 +91,13 @@ const mapSeriesRows = (
 
 /**
  * Loads worked-hour distribution buckets (`> 0` worked hours) scoped by
- * optional project code, week range, and discipline for General Overview charts.
+ * optional project, week range, discipline, worker category, and frente.
  */
 export async function loadGeneralBucketRows(
     projectUuid: string,
     explore: AgentBiExploreSummary,
     config: DetalladoGoldConfig,
-    scope: {
-        disciplina?: string;
-        proyectoCode?: string;
-        weekRange?: [number, number];
-    } = {},
+    scope: GoldScopeFiltersInput = {},
 ): Promise<GeneralBucketRow[]> {
     const f = config.fields;
     const bucketDim = f.cantidadHoras?.trim() ?? '';
@@ -106,10 +105,8 @@ export async function loadGeneralBucketRows(
     if (!bucketDim) return [];
 
     const filters = buildGoldScopeFilters(explore, f, {
-        disciplina: scope.disciplina,
-        proyectoCode: scope.proyectoCode,
+        ...scope,
         requirePositiveHours: true,
-        weekRange: scope.weekRange,
     });
 
     const bucketRows = await runGoldMetricQuery(
@@ -131,19 +128,16 @@ export async function loadGeneralBucketRows(
 
 /**
  * Loads period breakdowns (`disciplina`, `cargo`, `frente`) scoped optionally
- * to a single project code and/or discipline.
+ * by project code, discipline, worker category, or frente.
  */
 export async function loadGeneralByPeriod(
     projectUuid: string,
     explore: AgentBiExploreSummary,
     config: DetalladoGoldConfig,
-    scope: { disciplina?: string; proyectoCode?: string } = {},
+    scope: GoldScopeFiltersInput = {},
 ): Promise<Record<GeneralBreakBy, GeneralSeriesPoint[]>> {
     const f = config.fields;
-    const filters = buildGoldScopeFilters(explore, f, {
-        disciplina: scope.disciplina,
-        proyectoCode: scope.proyectoCode,
-    });
+    const filters = buildGoldScopeFilters(explore, f, scope);
     const [discRows, cargoRows, frenteRows] = await Promise.all([
         runGoldMetricQuery(
             projectUuid,
@@ -197,22 +191,19 @@ export async function loadGeneralByPeriod(
 
 /**
  * Loads project-by-week summary rows with exact >12h daily alert counts,
- * optionally scoped by discipline or project code so KPIs and matrix reconcile.
+ * optionally scoped by discipline, worker category, frente, or project code.
  */
 export async function loadGeneralProjectPeriods(
     projectUuid: string,
     explore: AgentBiExploreSummary,
     config: DetalladoGoldConfig,
-    scope: { disciplina?: string; proyectoCode?: string } = {},
+    scope: GoldScopeFiltersInput = {},
 ): Promise<GeneralProjectPeriodRow[]> {
     const f = config.fields;
     const bucketDim = f.cantidadHoras?.trim() ?? '';
     const validDims = new Set(explore.dimensions.map((d) => d.id));
     const canQueryOver12 = Boolean(bucketDim && validDims.has(bucketDim));
-    const baseFilters = buildGoldScopeFilters(explore, f, {
-        disciplina: scope.disciplina,
-        proyectoCode: scope.proyectoCode,
-    });
+    const baseFilters = buildGoldScopeFilters(explore, f, scope);
 
     const [projWeekRows, over12Rows] = await Promise.all([
         runGoldMetricQuery(
@@ -311,6 +302,8 @@ export async function loadGeneralGoldDataset(
             weeks: [],
             projects: [],
             disciplines: [],
+            categories: [],
+            frentes: [],
         };
     }
 
@@ -338,6 +331,12 @@ export async function loadGeneralGoldDataset(
     const disciplines = Array.from(
         new Set(byPeriod.disciplina.map((p) => p.category)),
     ).sort();
+    const categories = Array.from(
+        new Set(byPeriod.cargo.map((p) => p.category)),
+    ).sort();
+    const frentes = Array.from(
+        new Set(byPeriod.frente.map((p) => p.category)),
+    ).sort();
 
     return {
         projectPeriods,
@@ -346,5 +345,7 @@ export async function loadGeneralGoldDataset(
         weeks,
         projects,
         disciplines,
+        categories,
+        frentes,
     };
 }

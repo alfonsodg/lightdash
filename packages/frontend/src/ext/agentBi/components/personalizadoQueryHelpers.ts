@@ -1,4 +1,16 @@
-import { AGENT_BI_PREVIEW_MAX_ROWS } from '../api';
+import {
+    AGENT_BI_PREVIEW_MAX_ROWS,
+    type AgentBiExploreSummary,
+    type AgentBiMetricPreviewFilter,
+} from '../api';
+import type { DetalladoGoldConfig } from './detalladoConfigSchema';
+import {
+    buildGoldScopeFilters,
+    ONLY_WORKERS_FILTER_VALUE,
+    runGoldMetricQuery,
+    toGoldNum,
+    toGoldStr,
+} from './goldQueryFilters';
 
 const PALETTE = [
     '#2f5d8a',
@@ -143,6 +155,145 @@ export type PersonalizadoTableModel = {
         total: number;
     }>;
 };
+
+export type PersonalizadoFilterState = {
+    proyectoCode?: string;
+    weekRange?: [number, number];
+    disciplina?: string;
+    categoriaFilter?: string;
+    nonWorkerExclude?: string[];
+    frente?: string;
+};
+
+/**
+ * Translates Personalizado Builder WHERE controls into validated metric-preview filters
+ * via the shared gold scope builder.
+ */
+export const buildPersonalizadoFilters = (
+    explore: AgentBiExploreSummary,
+    config: DetalladoGoldConfig,
+    state: PersonalizadoFilterState,
+): AgentBiMetricPreviewFilter[] =>
+    buildGoldScopeFilters(explore, config.fields, {
+        proyectoCode: state.proyectoCode || undefined,
+        weekRange: state.weekRange,
+        disciplina: state.disciplina || undefined,
+        categoriaObrero: state.categoriaFilter || undefined,
+        categoriaObreroExclude:
+            state.categoriaFilter === ONLY_WORKERS_FILTER_VALUE
+                ? state.nonWorkerExclude
+                : undefined,
+        frente: state.frente || undefined,
+    });
+
+export type PersonalizadoFilterOptions = {
+    projects: Array<{ code: string; name: string }>;
+    weeks: number[];
+    disciplines: string[];
+    categories: string[];
+    frentes: string[];
+};
+
+/**
+ * Loads distinct project, week, discipline, worker-category, and frente options
+ * from the active explore for Personalizado WHERE filter dropdowns.
+ */
+export async function loadPersonalizadoFilterOptions(
+    projectUuid: string,
+    explore: AgentBiExploreSummary,
+    config: DetalladoGoldConfig,
+): Promise<PersonalizadoFilterOptions> {
+    const f = config.fields;
+    const metric = f.totalHoras || explore.metrics[0]?.id || '';
+    if (!metric) {
+        return {
+            projects: [],
+            weeks: [],
+            disciplines: [],
+            categories: [],
+            frentes: [],
+        };
+    }
+
+    const [projRows, weekRows, discRows, catRows, frenteRows] =
+        await Promise.all([
+            f.proyectoCode
+                ? runGoldMetricQuery(
+                      projectUuid,
+                      explore,
+                      f.proyectoName
+                          ? [f.proyectoCode, f.proyectoName]
+                          : [f.proyectoCode],
+                      [metric],
+                      200,
+                  )
+                : Promise.resolve([]),
+            f.semana
+                ? runGoldMetricQuery(
+                      projectUuid,
+                      explore,
+                      [f.semana],
+                      [metric],
+                      500,
+                  )
+                : Promise.resolve([]),
+            f.disciplina
+                ? runGoldMetricQuery(
+                      projectUuid,
+                      explore,
+                      [f.disciplina],
+                      [metric],
+                      500,
+                  )
+                : Promise.resolve([]),
+            f.categoriaObrero
+                ? runGoldMetricQuery(
+                      projectUuid,
+                      explore,
+                      [f.categoriaObrero],
+                      [metric],
+                      500,
+                  )
+                : Promise.resolve([]),
+            f.frente
+                ? runGoldMetricQuery(
+                      projectUuid,
+                      explore,
+                      [f.frente],
+                      [metric],
+                      1000,
+                  )
+                : Promise.resolve([]),
+        ]);
+
+    const projects = projRows
+        .map((r) => ({
+            code: toGoldStr(r[f.proyectoCode], 'N/A'),
+            name: f.proyectoName
+                ? toGoldStr(r[f.proyectoName], 'Proyecto')
+                : toGoldStr(r[f.proyectoCode], 'N/A'),
+        }))
+        .filter((p) => p.code !== '—');
+    const weeks = Array.from(
+        new Set(
+            weekRows.map((r) => toGoldNum(r[f.semana], 0)).filter((w) => w > 0),
+        ),
+    ).sort((a, b) => a - b);
+    const collectSorted = (rows: Array<Record<string, unknown>>, dim: string) =>
+        Array.from(
+            new Set(rows.map((r) => toGoldStr(r[dim], 'Sin clasificar'))),
+        ).sort();
+
+    return {
+        projects,
+        weeks,
+        disciplines: f.disciplina ? collectSorted(discRows, f.disciplina) : [],
+        categories: f.categoriaObrero
+            ? collectSorted(catRows, f.categoriaObrero)
+            : [],
+        frentes: f.frente ? collectSorted(frenteRows, f.frente) : [],
+    };
+}
 
 /**
  * Translates Personalizado chart series into tabular rows covering every
