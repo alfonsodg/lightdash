@@ -198,6 +198,9 @@ RUN --mount=type=cache,target=/root/.cache/pip \
         if "$python" -c "import importlib.metadata as m; m.version('deepdiff')" >/dev/null 2>&1; then \
             "$python" -m pip install --upgrade 'deepdiff==8.6.2'; \
         fi; \
+        if "$python" -c "import importlib.metadata as m; m.version('snowflake-connector-python')" >/dev/null 2>&1; then \
+            "$python" -m pip install --upgrade --no-deps 'snowflake-connector-python>=4.8.1,<5' 'filelock>=4.2.1' 'sortedcontainers>=2.4.0'; \
+        fi; \
         for spec in \
             'certifi>=2026.10.19' \
             'cffi>=2.0.0' \
@@ -211,7 +214,6 @@ RUN --mount=type=cache,target=/root/.cache/pip \
             'pyjwt>=2.10.1,<3' \
             'pyOpenSSL>=26.0.0' \
             'requests>=2.32.4,<3' \
-            'snowflake-connector-python>=4.8.1,<5' \
             'sqlparse>=0.6.0' \
             'thrift>=0.24.0' \
             'urllib3>=2.8.0' \
