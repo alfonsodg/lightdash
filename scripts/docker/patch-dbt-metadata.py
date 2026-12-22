@@ -26,6 +26,10 @@ PATCHED_PACKAGES = {
     "wheel",
     "cffi",
     "certifi",
+    "idna",
+    "pyjwt",
+    "requests",
+    "snowflake-connector-python",
 }
 
 
