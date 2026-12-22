@@ -721,6 +721,7 @@ export const AgentBiPersonalizadoView: FC<Props> = ({
                     ) : (
                         <EChartsReact
                             className={classes.chart340}
+                            notMerge
                             option={{
                                 tooltip: {
                                     trigger: 'axis',
@@ -830,6 +831,7 @@ export const AgentBiPersonalizadoView: FC<Props> = ({
                                     </Group>
                                     <EChartsReact
                                         className={classes.chart240}
+                                        notMerge
                                         option={{
                                             tooltip: {
                                                 trigger: 'axis',

@@ -33,6 +33,8 @@ export const SpecialtyHoursBarChart: FC<{
     const reversed = [...items].reverse();
     return (
         <EChartsReact
+            className={classes.chart240}
+            notMerge
             option={{
                 tooltip: {
                     ...BASE_TOOLTIP,
@@ -91,7 +93,6 @@ export const SpecialtyHoursBarChart: FC<{
                     },
                 ],
             }}
-            className={classes.chart240}
         />
     );
 };
@@ -101,6 +102,8 @@ export const WeeklyStatusBarChart: FC<{
     weeks: Array<{ label: string; horas: number; status: 'OK' | 'Revisar' }>;
 }> = ({ weeks }) => (
     <EChartsReact
+        className={classes.chart240}
+        notMerge
         option={{
             tooltip: {
                 ...BASE_TOOLTIP,
@@ -186,7 +189,6 @@ export const WeeklyStatusBarChart: FC<{
                 },
             ],
         }}
-        className={classes.chart240}
     />
 );
 
@@ -234,6 +236,8 @@ export const ObrerasWaterfallChart: FC<{
 
     return (
         <EChartsReact
+            className={classes.chart260}
+            notMerge
             option={{
                 tooltip: {
                     ...BASE_TOOLTIP,
@@ -305,7 +309,6 @@ export const ObrerasWaterfallChart: FC<{
                     },
                 ],
             }}
-            className={classes.chart260}
         />
     );
 };
@@ -315,6 +318,8 @@ export const ObrerasTrendLineChart: FC<{ weeks: DetalladoWeekObreras[] }> = ({
     weeks,
 }) => (
     <EChartsReact
+        className={classes.chart260}
+        notMerge
         option={{
             tooltip: {
                 ...BASE_TOOLTIP,
@@ -391,7 +396,6 @@ export const ObrerasTrendLineChart: FC<{ weeks: DetalladoWeekObreras[] }> = ({
                 },
             ],
         }}
-        className={classes.chart260}
     />
 );
 
@@ -400,6 +404,8 @@ export const ObrerasStackedBarChart: FC<{ weeks: DetalladoWeekObreras[] }> = ({
     weeks,
 }) => (
     <EChartsReact
+        className={classes.chart260}
+        notMerge
         option={{
             tooltip: {
                 ...BASE_TOOLTIP,
@@ -476,7 +482,6 @@ export const ObrerasStackedBarChart: FC<{ weeks: DetalladoWeekObreras[] }> = ({
                 },
             ],
         }}
-        className={classes.chart260}
     />
 );
 
@@ -490,6 +495,8 @@ export const RefaseoComboChart: FC<{
     }>;
 }> = ({ rows }) => (
     <EChartsReact
+        className={classes.chart260}
+        notMerge
         option={{
             tooltip: { ...BASE_TOOLTIP },
             legend: {
@@ -609,6 +616,5 @@ export const RefaseoComboChart: FC<{
                 },
             ],
         }}
-        className={classes.chart260}
     />
 );
