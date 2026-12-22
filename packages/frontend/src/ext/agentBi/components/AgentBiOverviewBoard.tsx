@@ -43,6 +43,10 @@ import {
     groupTopCategoriesWithOther,
     selectKpiPeriodsForVisibleMatrix,
 } from './generalOverviewHelpers';
+import {
+    ONLY_WORKERS_FILTER_VALUE,
+    resolveNonWorkerExcludeValues,
+} from './goldQueryFilters';
 
 export type OverviewSubTab =
     | 'tracking'
@@ -128,6 +132,8 @@ const AgentBiOverviewBoard: FC<Props> = ({
     const [weekFrom, setWeekFrom] = useState<number | null>(null);
     const [weekTo, setWeekTo] = useState<number | null>(null);
     const [disciplineFilter, setDisciplineFilter] = useState<string>('');
+    const [categoryFilter, setCategoryFilter] = useState<string>('');
+    const [frenteFilter, setFrenteFilter] = useState<string>('');
     const [statusFilter, setStatusFilter] = useState<string>('');
     const [searchCr, setSearchCr] = useState<string>('');
     const [breakBy, setBreakBy] = useState<GeneralBreakBy>('disciplina');
@@ -176,6 +182,32 @@ const AgentBiOverviewBoard: FC<Props> = ({
     const w0 = weekFrom ?? weeks[0] ?? 0;
     const w1 = weekTo ?? weeks[weeks.length - 1] ?? 999;
 
+    const nonWorkerExclude = useMemo(
+        () =>
+            resolveNonWorkerExcludeValues(
+                dataset?.categories ?? [],
+                activeConfig.classification.otrosKeywords,
+            ),
+        [activeConfig.classification.otrosKeywords, dataset?.categories],
+    );
+
+    const hasDimensionScope = Boolean(
+        disciplineFilter || categoryFilter || frenteFilter,
+    );
+
+    const scopedDimensionFilter = useMemo(
+        () => ({
+            categoriaObrero: categoryFilter || undefined,
+            categoriaObreroExclude:
+                categoryFilter === ONLY_WORKERS_FILTER_VALUE
+                    ? nonWorkerExclude
+                    : undefined,
+            disciplina: disciplineFilter || undefined,
+            frente: frenteFilter || undefined,
+        }),
+        [categoryFilter, disciplineFilter, frenteFilter, nonWorkerExclude],
+    );
+
     useEffect(() => {
         if (
             loadingExplores ||
@@ -191,7 +223,7 @@ const AgentBiOverviewBoard: FC<Props> = ({
         if (!explore) return;
         let cancelled = false;
         void loadGeneralBucketRows(goldProjectUuid, explore, activeConfig, {
-            disciplina: disciplineFilter || undefined,
+            ...scopedDimensionFilter,
             proyectoCode: selectedCr || undefined,
             weekRange: [w0, w1],
         }).then((rows) => {
@@ -202,10 +234,10 @@ const AgentBiOverviewBoard: FC<Props> = ({
         };
     }, [
         activeConfig,
-        disciplineFilter,
         goldProjectUuid,
         loadingExplores,
         refreshTick,
+        scopedDimensionFilter,
         selectedCr,
         stableExplores,
         w0,
@@ -223,7 +255,7 @@ const AgentBiOverviewBoard: FC<Props> = ({
             loadingExplores ||
             stableExplores.length === 0 ||
             !goldProjectUuid ||
-            (!selectedCr && !disciplineFilter)
+            (!selectedCr && !hasDimensionScope)
         ) {
             setScopedByPeriod(null);
             return;
@@ -234,7 +266,7 @@ const AgentBiOverviewBoard: FC<Props> = ({
         if (!explore) return;
         let cancelled = false;
         void loadGeneralByPeriod(goldProjectUuid, explore, activeConfig, {
-            disciplina: disciplineFilter || undefined,
+            ...scopedDimensionFilter,
             proyectoCode: selectedCr || undefined,
         }).then((res) => {
             if (!cancelled) setScopedByPeriod(res);
@@ -244,10 +276,11 @@ const AgentBiOverviewBoard: FC<Props> = ({
         };
     }, [
         activeConfig,
-        disciplineFilter,
         goldProjectUuid,
+        hasDimensionScope,
         loadingExplores,
         refreshTick,
+        scopedDimensionFilter,
         selectedCr,
         stableExplores,
     ]);
@@ -257,7 +290,7 @@ const AgentBiOverviewBoard: FC<Props> = ({
             loadingExplores ||
             stableExplores.length === 0 ||
             !goldProjectUuid ||
-            !disciplineFilter
+            !hasDimensionScope
         ) {
             setScopedProjectPeriods(null);
             return;
@@ -267,9 +300,12 @@ const AgentBiOverviewBoard: FC<Props> = ({
             : undefined;
         if (!explore) return;
         let cancelled = false;
-        void loadGeneralProjectPeriods(goldProjectUuid, explore, activeConfig, {
-            disciplina: disciplineFilter,
-        }).then((res) => {
+        void loadGeneralProjectPeriods(
+            goldProjectUuid,
+            explore,
+            activeConfig,
+            scopedDimensionFilter,
+        ).then((res) => {
             if (!cancelled) setScopedProjectPeriods(res);
         });
         return () => {
@@ -277,16 +313,17 @@ const AgentBiOverviewBoard: FC<Props> = ({
         };
     }, [
         activeConfig,
-        disciplineFilter,
         goldProjectUuid,
+        hasDimensionScope,
         loadingExplores,
         refreshTick,
+        scopedDimensionFilter,
         stableExplores,
     ]);
 
     const filteredProjectPeriods = useMemo(() => {
         const source =
-            disciplineFilter && scopedProjectPeriods
+            hasDimensionScope && scopedProjectPeriods
                 ? scopedProjectPeriods
                 : (dataset?.projectPeriods ?? []);
         return source.filter(
@@ -295,7 +332,7 @@ const AgentBiOverviewBoard: FC<Props> = ({
                 r.semanaNum <= w1 &&
                 (!selectedCr || r.proyectoCode === selectedCr),
         );
-    }, [dataset, disciplineFilter, scopedProjectPeriods, selectedCr, w0, w1]);
+    }, [dataset, hasDimensionScope, scopedProjectPeriods, selectedCr, w0, w1]);
 
     const matrixRows = useMemo(
         () =>
@@ -343,17 +380,33 @@ const AgentBiOverviewBoard: FC<Props> = ({
             };
         }
         const activeSeries =
-            selectedCr || disciplineFilter
+            selectedCr || hasDimensionScope
                 ? (scopedByPeriod ?? dataset?.byPeriod)
                 : dataset?.byPeriod;
-        const pts = (activeSeries?.[breakBy] ?? []).filter(
-            (p) =>
-                p.periodNum >= w0 &&
-                p.periodNum <= w1 &&
-                (breakBy !== 'disciplina' ||
-                    !disciplineFilter ||
-                    p.category === disciplineFilter),
-        );
+        const pts = (activeSeries?.[breakBy] ?? []).filter((p) => {
+            if (p.periodNum < w0 || p.periodNum > w1) return false;
+            if (
+                breakBy === 'disciplina' &&
+                disciplineFilter &&
+                p.category !== disciplineFilter
+            ) {
+                return false;
+            }
+            if (breakBy === 'cargo' && categoryFilter) {
+                if (categoryFilter === ONLY_WORKERS_FILTER_VALUE) {
+                    return !nonWorkerExclude.includes(p.category);
+                }
+                return p.category === categoryFilter;
+            }
+            if (
+                breakBy === 'frente' &&
+                frenteFilter &&
+                p.category !== frenteFilter
+            ) {
+                return false;
+            }
+            return true;
+        });
         const catTotals = new Map<string, number>();
         pts.forEach((p) => {
             catTotals.set(
@@ -387,9 +440,13 @@ const AgentBiOverviewBoard: FC<Props> = ({
         };
     }, [
         breakBy,
+        categoryFilter,
         dataset,
         disciplineFilter,
+        frenteFilter,
+        hasDimensionScope,
         noVisibleMatrixProjects,
+        nonWorkerExclude,
         scopedByPeriod,
         selectedCr,
         visibleWeeks,
@@ -619,6 +676,39 @@ const AgentBiOverviewBoard: FC<Props> = ({
                         <Select
                             clearable
                             data={[
+                                ...(nonWorkerExclude.length > 0
+                                    ? [
+                                          {
+                                              value: ONLY_WORKERS_FILTER_VALUE,
+                                              label: 'Solo obreros',
+                                          },
+                                      ]
+                                    : []),
+                                ...(dataset?.categories ?? []).map((c) => ({
+                                    value: c,
+                                    label: c,
+                                })),
+                            ]}
+                            placeholder="Todas las categorías"
+                            size="xs"
+                            value={categoryFilter || null}
+                            onChange={(v) => setCategoryFilter(v ?? '')}
+                        />
+                        <Select
+                            clearable
+                            searchable
+                            data={(dataset?.frentes ?? []).map((fr) => ({
+                                value: fr,
+                                label: fr,
+                            }))}
+                            placeholder="Todos los frentes"
+                            size="xs"
+                            value={frenteFilter || null}
+                            onChange={(v) => setFrenteFilter(v ?? '')}
+                        />
+                        <Select
+                            clearable
+                            data={[
                                 { value: 'ok', label: 'Solo OK' },
                                 { value: 'alert', label: 'Con alertas' },
                             ]}
@@ -633,6 +723,25 @@ const AgentBiOverviewBoard: FC<Props> = ({
                             value={searchCr}
                             onChange={(e) => setSearchCr(e.currentTarget.value)}
                         />
+                        {(selectedCr ||
+                            hasDimensionScope ||
+                            statusFilter ||
+                            searchCr) && (
+                            <Button
+                                size="xs"
+                                variant="subtle"
+                                onClick={() => {
+                                    setSelectedCr('');
+                                    setDisciplineFilter('');
+                                    setCategoryFilter('');
+                                    setFrenteFilter('');
+                                    setStatusFilter('');
+                                    setSearchCr('');
+                                }}
+                            >
+                                Limpiar filtros
+                            </Button>
+                        )}
                     </Group>
                 </Group>
             </Paper>
