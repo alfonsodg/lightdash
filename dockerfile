@@ -199,14 +199,19 @@ RUN --mount=type=cache,target=/root/.cache/pip \
             "$python" -m pip install --upgrade 'deepdiff==8.6.2'; \
         fi; \
         for spec in \
+            'certifi>=2026.10.19' \
             'cffi>=2.0.0' \
             'Werkzeug>=3.1.9' \
             'cryptography>=50.0.0' \
             'filelock>=4.2.1' \
+            'idna>=3.7,<4' \
             'jaraco.context>=6.1.0' \
             'oauthlib>=4.0.1' \
             'protobuf>=5.29.6' \
+            'pyjwt>=2.10.1,<3' \
             'pyOpenSSL>=26.0.0' \
+            'requests>=2.32.4,<3' \
+            'snowflake-connector-python>=4.8.1,<5' \
             'sqlparse>=0.6.0' \
             'thrift>=0.24.0' \
             'urllib3>=2.8.0' \
