@@ -472,7 +472,7 @@ export const ConfigurableWidgetCard: FC<Props> = ({
                     </Table>
                 ) : chartOption ? (
                     <div className={classes.chartContainer}>
-                        <EChartsReact option={chartOption} />
+                        <EChartsReact notMerge option={chartOption} />
                     </div>
                 ) : null}
             </Stack>

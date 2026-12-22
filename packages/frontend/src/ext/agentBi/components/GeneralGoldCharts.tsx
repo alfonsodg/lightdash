@@ -31,6 +31,8 @@ export const GeneralStackedBarChart: FC<{
     unitLabel: string;
 }> = ({ labels, categories, values, unitLabel }) => (
     <EChartsReact
+        className={classes.chart240}
+        notMerge
         option={{
             tooltip: {
                 trigger: 'axis',
@@ -70,6 +72,5 @@ export const GeneralStackedBarChart: FC<{
                 data: (values[cat] ?? []).map((v) => Math.round(v)),
             })),
         }}
-        className={classes.chart240}
     />
 );
