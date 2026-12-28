@@ -250,11 +250,277 @@ export const toArtifact = (
     };
 };
 
+const NUMERIC_COLUMN_TYPES = new Set([
+    'decimal',
+    'float',
+    'integer',
+    'number',
+    'numeric',
+]);
+
+const NON_NUMERIC_COLUMN_TYPES = new Set([
+    'boolean',
+    'date',
+    'string',
+    'timestamp',
+]);
+
+/**
+ * Returns true when a cell represents a missing/null warehouse value,
+ * including Lightdash `{ value: { raw: null } }` wrappers.
+ */
+const isNullishCell = (cell: unknown): boolean => {
+    if (cell === null || cell === undefined) {
+        return true;
+    }
+    const cellRecord = asRecord(cell);
+    if (cellRecord === null) {
+        return false;
+    }
+    const valueRecord = asRecord(cellRecord.value);
+    return (
+        valueRecord !== null &&
+        (valueRecord.raw === null || valueRecord.raw === undefined)
+    );
+};
+
+/**
+ * Extracts a finite numeric value from a direct number, Lightdash `{ value: { raw } }` cell,
+ * or (when metadata marks the column numeric) a numeric string.
+ */
+const extractNumericCellValue = (
+    cell: unknown,
+    allowDirectString: boolean,
+): number | null => {
+    if (typeof cell === 'number') {
+        return Number.isFinite(cell) ? cell : null;
+    }
+    if (allowDirectString && typeof cell === 'string' && cell.trim() !== '') {
+        const parsed = Number(cell);
+        return Number.isFinite(parsed) ? parsed : null;
+    }
+    const cellRecord = asRecord(cell);
+    if (cellRecord === null) {
+        return null;
+    }
+    const valueRecord = asRecord(cellRecord.value);
+    if (valueRecord === null) {
+        return null;
+    }
+    const { raw } = valueRecord;
+    if (typeof raw === 'number') {
+        return Number.isFinite(raw) ? raw : null;
+    }
+    if (typeof raw === 'string' && raw.trim() !== '') {
+        const parsed = Number(raw);
+        return Number.isFinite(parsed) ? parsed : null;
+    }
+    return null;
+};
+
+/**
+ * Unwraps Lightdash `{ value: { raw, formatted } }` cells into compact scalar values.
+ */
+const compactRowCell = (cell: unknown): unknown => {
+    const cellRecord = asRecord(cell);
+    if (cellRecord === null) {
+        return cell;
+    }
+    const valueRecord = asRecord(cellRecord.value);
+    if (valueRecord === null) {
+        return cell;
+    }
+    if (valueRecord.raw !== undefined) {
+        return valueRecord.raw;
+    }
+    if (valueRecord.formatted !== undefined) {
+        return valueRecord.formatted;
+    }
+    return cell;
+};
+
+const compactRow = (row: unknown): unknown => {
+    const record = asRecord(row);
+    if (record === null) {
+        return row;
+    }
+    return Object.fromEntries(
+        Object.entries(record).map(([key, value]) => [
+            key,
+            compactRowCell(value),
+        ]),
+    );
+};
+
+interface ColumnSumState {
+    hasNumber: boolean;
+    invalid: boolean;
+    sum: number;
+}
+
+const classifyColumnMetadata = (
+    key: string,
+    metaValue: unknown,
+    blockedKeys: Set<string>,
+    explicitMetrics: Set<string>,
+    metadataNumericKeys: Set<string>,
+): void => {
+    const meta = asRecord(metaValue);
+    if (meta === null) {
+        return;
+    }
+    const fieldType = firstString(meta, ['fieldType'])?.toLowerCase();
+    const colType = firstString(meta, ['type'])?.toLowerCase();
+    if (
+        fieldType === 'dimension' ||
+        (colType !== undefined && NON_NUMERIC_COLUMN_TYPES.has(colType))
+    ) {
+        blockedKeys.add(key);
+        return;
+    }
+    if (blockedKeys.has(key)) {
+        return;
+    }
+    if (
+        explicitMetrics.has(key) ||
+        fieldType === 'metric' ||
+        (colType !== undefined && NUMERIC_COLUMN_TYPES.has(colType))
+    ) {
+        metadataNumericKeys.add(key);
+    }
+};
+
+const accumulateRowCell = (
+    key: string,
+    cell: unknown,
+    allowDirectString: boolean,
+    stats: Map<string, ColumnSumState>,
+): void => {
+    if (isNullishCell(cell)) {
+        return;
+    }
+    const entry = stats.get(key) ?? {
+        hasNumber: false,
+        invalid: false,
+        sum: 0,
+    };
+    if (entry.invalid) {
+        return;
+    }
+    const numeric = extractNumericCellValue(cell, allowDirectString);
+    if (numeric === null) {
+        entry.invalid = true;
+    } else {
+        entry.hasNumber = true;
+        entry.sum += numeric;
+    }
+    stats.set(key, entry);
+};
+
+/**
+ * Computes exact column totals across all query rows for numeric metric columns,
+ * respecting dimension/metric metadata and falling back to cell inspection when absent.
+ */
+const computeColumnTotals = (
+    result: Record<string, unknown>,
+    rows: unknown[],
+): Record<string, number> => {
+    const blockedKeys = new Set<string>(stringArray(result, 'dimensions'));
+    const explicitMetrics = new Set<string>(stringArray(result, 'metrics'));
+    const metadata: Record<string, unknown> = {
+        ...(asRecord(result.fields) ?? {}),
+        ...(asRecord(result.columns) ?? {}),
+    };
+    const metadataNumericKeys = new Set<string>();
+
+    for (const [key, metaValue] of Object.entries(metadata)) {
+        classifyColumnMetadata(
+            key,
+            metaValue,
+            blockedKeys,
+            explicitMetrics,
+            metadataNumericKeys,
+        );
+    }
+    for (const metricKey of explicitMetrics) {
+        if (!blockedKeys.has(metricKey)) {
+            metadataNumericKeys.add(metricKey);
+        }
+    }
+
+    const useFallback = metadataNumericKeys.size === 0;
+    const stats = new Map<string, ColumnSumState>();
+
+    for (const rowValue of rows) {
+        const row = asRecord(rowValue);
+        if (row !== null) {
+            const keysToVisit = useFallback
+                ? Object.keys(row).filter((key) => !blockedKeys.has(key))
+                : [...metadataNumericKeys];
+            for (const key of keysToVisit) {
+                accumulateRowCell(key, row[key], !useFallback, stats);
+            }
+        }
+    }
+
+    const totals: Record<string, number> = {};
+    for (const [key, entry] of stats) {
+        if (!entry.invalid && entry.hasNumber) {
+            totals[key] = Math.round(entry.sum * 1e6) / 1e6;
+        }
+    }
+    return totals;
+};
+
+/**
+ * Formats an oversized row-bearing query result with untruncated row count,
+ * full-result column totals, and as many compacted top rows as fit cleanly.
+ */
+const summarizeRowsForLlm = (
+    result: Record<string, unknown>,
+    rows: unknown[],
+): string => {
+    const totalRowCount = rows.length;
+    const columnTotals = computeColumnTotals(result, rows);
+    const fittedRows: unknown[] = [];
+
+    for (const row of rows) {
+        const compacted = compactRow(row);
+        const candidate = JSON.stringify({
+            truncated: true,
+            totalRowCount,
+            displayedRowCount: fittedRows.length + 1,
+            columnTotals,
+            rows: [...fittedRows, compacted],
+        });
+        if (candidate.length > MAX_TOOL_TEXT_CHARS) {
+            break;
+        }
+        fittedRows.push(compacted);
+    }
+
+    return JSON.stringify({
+        truncated: true,
+        totalRowCount,
+        displayedRowCount: fittedRows.length,
+        columnTotals,
+        rows: fittedRows,
+    });
+};
+
+/**
+ * Serializes a tool result inside an untrusted wrapper, preserving exact row counts
+ * and numeric column totals across all rows when tabular results exceed the char budget.
+ */
 export const toUntrustedToolText = (tool: string, result: unknown): string => {
     const serialized = JSON.stringify(result);
+    if (serialized.length <= MAX_TOOL_TEXT_CHARS) {
+        return `<untrusted source="tool:${tool}">\n${escapeUntrusted(serialized)}\n</untrusted>`;
+    }
+    const record = asRecord(result);
     const clipped =
-        serialized.length > MAX_TOOL_TEXT_CHARS
-            ? `${serialized.slice(0, MAX_TOOL_TEXT_CHARS)}\n[truncated]`
-            : serialized;
+        record !== null && Array.isArray(record.rows) && record.rows.length > 0
+            ? summarizeRowsForLlm(record, record.rows)
+            : `${serialized.slice(0, MAX_TOOL_TEXT_CHARS)}\n[truncated]`;
     return `<untrusted source="tool:${tool}">\n${escapeUntrusted(clipped)}\n</untrusted>`;
 };
