@@ -9,6 +9,7 @@ import {
     type LlmScript,
     type OrchestratorDeps,
 } from './agentOrchestrator';
+import { toUntrustedToolText } from './agentOrchestratorHelpers';
 import type { LlmChatResult } from './llmClient';
 
 const principal = (): AgentPrincipal => ({
@@ -632,5 +633,310 @@ describe('runAgentTurn', () => {
         expect(outcome.status).toBe('completed');
         expect(outcome.text).toBe('Part 1 Part 2');
         expect(textDeltas).toEqual(['Part 1 ', 'Part 2']);
+    });
+});
+
+const unwrapUntrustedJson = (wrapped: string, tool: string): unknown => {
+    const prefix = `<untrusted source="tool:${tool}">\n`;
+    const suffix = '\n</untrusted>';
+    expect(wrapped.startsWith(prefix)).toBe(true);
+    expect(wrapped.endsWith(suffix)).toBe(true);
+    return JSON.parse(wrapped.slice(prefix.length, -suffix.length));
+};
+
+describe('toUntrustedToolText', () => {
+    it('keeps short results unchanged for backwards compatibility', () => {
+        const result = {
+            columns: {
+                orders_count: { label: 'Orders', type: 'NUMBER' },
+                orders_status: { label: 'Status', type: 'STRING' },
+            },
+            rows: [
+                { orders_count: 10, orders_status: 'completed' },
+                { orders_count: 5, orders_status: 'pending' },
+            ],
+            status: 'ready',
+        };
+        const output = toUntrustedToolText('run_metric_query', result);
+        expect(unwrapUntrustedJson(output, 'run_metric_query')).toEqual(result);
+    });
+
+    it('keeps the existing truncation fallback for large non-row results', () => {
+        const largePayload = {
+            items: Array.from({ length: 300 }, (_, i) => `item-${i}-abcdef`),
+            rows: [],
+        };
+        const output = toUntrustedToolText('list_explores', largePayload);
+        expect(output).toContain('\n[truncated]\n</untrusted>');
+        const inner = output.slice(
+            '<untrusted source="tool:list_explores">\n'.length,
+            -'\n[truncated]\n</untrusted>'.length,
+        );
+        expect(inner.length).toBe(4000);
+    });
+
+    it('computes totalRowCount and exact columnTotals across all rows and compacts V2 cells when rows exceed limit', () => {
+        const rows = Array.from({ length: 150 }, (_, index) => ({
+            orders_category: `category-${index}-with-a-descriptive-label`,
+            orders_count: {
+                value: { formatted: `${index + 1}`, raw: index + 1 },
+            },
+            orders_revenue: {
+                value: {
+                    formatted: `$${((index + 1) * 0.1).toFixed(2)}`,
+                    raw:
+                        index % 2 === 0
+                            ? (index + 1) * 0.1
+                            : `${(index + 1) * 0.1}`,
+                },
+            },
+            orders_year: {
+                value: { formatted: '2025', raw: 2025 },
+            },
+        }));
+        const result = {
+            columns: {
+                orders_category: {
+                    fieldType: 'dimension',
+                    label: 'Category',
+                    type: 'STRING',
+                },
+                orders_count: {
+                    fieldType: 'metric',
+                    label: 'Orders Count',
+                    type: 'NUMBER',
+                },
+                orders_revenue: {
+                    fieldType: 'metric',
+                    label: 'Revenue',
+                    type: 'number',
+                },
+                orders_year: {
+                    fieldType: 'dimension',
+                    label: 'Year',
+                    type: 'NUMBER',
+                },
+            },
+            dimensions: ['orders_category', 'orders_year'],
+            queryUuid: 'q-large-1',
+            rows,
+            status: 'ready',
+        };
+
+        const output = toUntrustedToolText('run_metric_query', result);
+        const inner = output.slice(
+            '<untrusted source="tool:run_metric_query">\n'.length,
+            -'\n</untrusted>'.length,
+        );
+        expect(inner.length).toBeLessThanOrEqual(4000);
+
+        const parsed = JSON.parse(inner) as {
+            columnTotals: Record<string, number>;
+            displayedRowCount: number;
+            rows: Array<Record<string, unknown>>;
+            totalRowCount: number;
+            truncated: boolean;
+        };
+
+        // Sum 1..150 = 11325; sum of 0.1*(1..150) = 1132.5
+        expect(parsed.truncated).toBe(true);
+        expect(parsed.totalRowCount).toBe(150);
+        expect(parsed.displayedRowCount).toBe(parsed.rows.length);
+        expect(parsed.displayedRowCount).toBeGreaterThan(0);
+        expect(parsed.displayedRowCount).toBeLessThan(150);
+        expect(parsed.columnTotals).toEqual({
+            orders_count: 11325,
+            orders_revenue: 1132.5,
+        });
+        expect(parsed.rows[0]).toEqual({
+            orders_category: 'category-0-with-a-descriptive-label',
+            orders_count: 1,
+            orders_revenue: 0.1,
+            orders_year: 2025,
+        });
+    });
+
+    it('detects numeric columns via column type and fields metadata while excluding dimensions and nulls', () => {
+        const rows = Array.from({ length: 120 }, (_, index) => ({
+            front_id: index + 1,
+            front_name: `Region ${index} - Extended Description Text`,
+            total_minutes: index === 0 ? null : 10.1234567,
+        }));
+        const result = {
+            dimensions: ['front_id'],
+            fields: {
+                front_id: { type: 'NUMBER' },
+                front_name: { type: 'STRING' },
+                total_minutes: { type: 'NUMBER' },
+            },
+            rows,
+        };
+
+        const parsed = unwrapUntrustedJson(
+            toUntrustedToolText('run_sql', result),
+            'run_sql',
+        ) as {
+            columnTotals: Record<string, number>;
+            displayedRowCount: number;
+            totalRowCount: number;
+            truncated: boolean;
+        };
+
+        expect(parsed.truncated).toBe(true);
+        expect(parsed.totalRowCount).toBe(120);
+        expect(parsed.displayedRowCount).toBeGreaterThan(0);
+        // 119 * 10.1234567 = 1204.6913473 -> rounded to 6 decimals: 1204.691347
+        expect(parsed.columnTotals).toEqual({
+            total_minutes: 1204.691347,
+        });
+    });
+
+    it('falls back to row cell inspection when column metadata is absent', () => {
+        const rows = Array.from({ length: 100 }, (_, index) => ({
+            bucket: index + 1,
+            label: `row-label-${index}-abcdefghijklmnopqrstuvwxyz`,
+            units: { value: { raw: 2 } },
+            value: 3.5,
+        }));
+        const result = {
+            dimensions: ['bucket'],
+            rows,
+        };
+
+        const parsed = unwrapUntrustedJson(
+            toUntrustedToolText('run_metric_query', result),
+            'run_metric_query',
+        ) as {
+            columnTotals: Record<string, number>;
+            totalRowCount: number;
+        };
+
+        expect(parsed.totalRowCount).toBe(100);
+        expect(parsed.columnTotals).toEqual({
+            units: 200,
+            value: 350,
+        });
+    });
+
+    it('preserves valid summary JSON with zero displayed rows when a single row exceeds MAX_TOOL_TEXT_CHARS', () => {
+        const rows = [
+            {
+                amount: 42,
+                payload: 'x'.repeat(4500),
+            },
+            {
+                amount: 8,
+                payload: 'y',
+            },
+        ];
+        const parsed = unwrapUntrustedJson(
+            toUntrustedToolText('run_sql', {
+                columns: {
+                    amount: { type: 'NUMBER' },
+                    payload: { type: 'STRING' },
+                },
+                rows,
+            }),
+            'run_sql',
+        ) as {
+            columnTotals: Record<string, number>;
+            displayedRowCount: number;
+            rows: unknown[];
+            totalRowCount: number;
+            truncated: boolean;
+        };
+
+        expect(parsed).toEqual({
+            columnTotals: { amount: 50 },
+            displayedRowCount: 0,
+            rows: [],
+            totalRowCount: 2,
+            truncated: true,
+        });
+    });
+
+    it('ignores Lightdash null value wrappers when summing and handles partial metadata', () => {
+        const rows = Array.from({ length: 100 }, (_, index) => ({
+            metric_val:
+                index % 10 === 0
+                    ? { value: { formatted: null, raw: null } }
+                    : { value: { formatted: '5', raw: 5 } },
+            notes: `note-${index}-${'a'.repeat(40)}`,
+        }));
+        const parsed = unwrapUntrustedJson(
+            toUntrustedToolText('run_metric_query', {
+                columns: {
+                    metric_val: { label: 'Metric' },
+                    notes: { label: 'Notes', type: 'STRING' },
+                },
+                rows,
+            }),
+            'run_metric_query',
+        ) as {
+            columnTotals: Record<string, number>;
+            totalRowCount: number;
+        };
+
+        expect(parsed.totalRowCount).toBe(100);
+        // 90 non-null rows * 5 = 450
+        expect(parsed.columnTotals).toEqual({ metric_val: 450 });
+    });
+
+    it('delivers untruncated columnTotals to the LLM during runAgentTurn for large query outputs', async () => {
+        const rows = Array.from({ length: 120 }, (_, index) => ({
+            orders_revenue: 10,
+            orders_status: `status-${index}-padding-for-size-limit`,
+        }));
+        const { deps, llmCalls } = baseDeps(
+            [
+                toolResult(
+                    'call_1',
+                    'run_metric_query',
+                    '{"exploreName":"orders","dimensions":["orders_status"],"metrics":["orders_revenue"]}',
+                ),
+                textResult('Total revenue is 1200 across 120 rows.'),
+            ],
+            {
+                execute: async () => ({
+                    columns: {
+                        orders_revenue: {
+                            fieldType: 'metric',
+                            type: 'NUMBER',
+                        },
+                        orders_status: {
+                            fieldType: 'dimension',
+                            type: 'STRING',
+                        },
+                    },
+                    queryUuid: 'q-turn-1',
+                    rows,
+                    status: 'ready',
+                }),
+            },
+        );
+
+        const outcome = await runAgentTurn({
+            ...deps,
+            onEvent: () => {},
+            userText: 'What is total revenue?',
+        });
+
+        expect(outcome.status).toBe('completed');
+        const secondCall = llmCalls[1] as {
+            messages: Array<{ content?: string; role: string }>;
+        };
+        const toolMessage = secondCall.messages.find(
+            (message) => message.role === 'tool',
+        );
+        expect(toolMessage?.content).toBeDefined();
+        const parsed = unwrapUntrustedJson(
+            toolMessage!.content!,
+            'run_metric_query',
+        ) as {
+            columnTotals: Record<string, number>;
+            totalRowCount: number;
+        };
+        expect(parsed.totalRowCount).toBe(120);
+        expect(parsed.columnTotals).toEqual({ orders_revenue: 1200 });
     });
 });
