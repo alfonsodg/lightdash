@@ -166,4 +166,82 @@ describe('externalPresetsLoader', () => {
         const otherProject = loadExternalSkills(dir, ['orders']);
         expect(otherProject).toHaveLength(0);
     });
+
+    it('accepts extended fields and classification keys plus future properties via passthrough (#24)', () => {
+        const dir = makeTempDir();
+        const filePath = path.join(dir, 'extended-presets.json');
+        fs.writeFileSync(
+            filePath,
+            JSON.stringify({
+                customRootMeta: true,
+                presets: [
+                    {
+                        detallado: {
+                            classification: {
+                                adicionalCodePrefix: 'ADD-',
+                                adicionalKeywords: 'extra',
+                                campamentoKeywords: 'camp',
+                                futureRule: 'ok',
+                                indirectosKeywords: 'support',
+                                otrosKeywords: 'other',
+                                standByCodes: ['900', '901'],
+                                standByKeywords: 'idle',
+                            },
+                            exploreName: 'fact_worklogs',
+                            fields: {
+                                cantidadHoras: 'fact_worklogs_hours_bucket',
+                                categoriaObrero: 'dim_worker_category',
+                                cuadrilla: 'dim_crew_name',
+                                directoIndirecto: 'dim_cost_type',
+                                disciplina: 'dim_discipline_name',
+                                empleadosCount: 'fact_worklogs_workers',
+                                faseCode: 'dim_phase_code',
+                                faseFinal: 'dim_phase_final',
+                                faseOrigen: 'dim_phase_origin',
+                                frente: 'dim_front_name',
+                                futureField: 'dim_future',
+                                partesCount: 'fact_worklogs_reports',
+                                personaDiaHoras:
+                                    'fact_worklogs_person_day_hours',
+                                proyectoCode: 'dim_project_code',
+                                proyectoName: 'dim_project_name',
+                                registrosCount: 'fact_worklogs_rows',
+                                semana: 'dim_period_week',
+                                totalHoras: 'fact_worklogs_total_hours',
+                            },
+                            thresholds: {
+                                minHhCuadrilla: 100,
+                                refaseoCriticoPct: 5,
+                                refaseoToleranciaPct: 2,
+                                revisarAlertPct: 3,
+                            },
+                        },
+                        id: 'ext-preset',
+                        label: 'Extended Preset',
+                        matchExplore: 'fact_worklogs',
+                    },
+                ],
+                version: '1.0',
+            }),
+            'utf8',
+        );
+
+        const loaded = loadExternalPresets(filePath);
+        expect(loaded).not.toBeNull();
+        expect(loaded?.presets[0]?.detallado?.fields.faseCode).toBe(
+            'dim_phase_code',
+        );
+        expect(loaded?.presets[0]?.detallado?.fields.directoIndirecto).toBe(
+            'dim_cost_type',
+        );
+        expect(loaded?.presets[0]?.detallado?.fields.personaDiaHoras).toBe(
+            'fact_worklogs_person_day_hours',
+        );
+        expect(
+            loaded?.presets[0]?.detallado?.classification.standByCodes,
+        ).toEqual(['900', '901']);
+        expect(
+            loaded?.presets[0]?.detallado?.classification.adicionalCodePrefix,
+        ).toBe('ADD-');
+    });
 });

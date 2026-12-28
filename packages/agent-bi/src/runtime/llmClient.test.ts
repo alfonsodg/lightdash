@@ -1,6 +1,6 @@
 // Slice 2 (TDD red): OpenAI-compatible chat client over injectable fetch.
 import { describe, expect, it } from 'vitest';
-import { createOpenAiChatClient } from './llmClient';
+import { createOpenAiChatClient, isMalformedToolCallJson } from './llmClient';
 
 const chatCompletion = (message: unknown) =>
     new Response(
@@ -191,7 +191,8 @@ describe('openai chat client', () => {
     });
 
     it('routes through ai-orchestrator-chat with x-api-key and parses tool_call and final_answer', async () => {
-        const calls: Array<{ headers: unknown; url: string; body: string }> = [];
+        const calls: Array<{ headers: unknown; url: string; body: string }> =
+            [];
         let turn = 0;
         const client = createOpenAiChatClient({
             apiKey: 'test-api-key',
@@ -243,7 +244,10 @@ describe('openai chat client', () => {
             expect.objectContaining({ 'x-api-key': 'test-api-key' }),
         );
         expect(JSON.parse(calls[0].body)).toEqual(
-            expect.objectContaining({ consumer: 'agent-bi', response_format: 'text' }),
+            expect.objectContaining({
+                consumer: 'agent-bi',
+                response_format: 'text',
+            }),
         );
         expect(first.finishReason).toBe('tool_calls');
         expect(first.toolCalls[0].name).toBe('list_explores');
@@ -466,5 +470,93 @@ describe('openai chat client', () => {
         expect(deltas).toEqual(['Hello ', 'world!']);
         expect(result.content).toBe('Hello world!');
         expect(result.finishReason).toBe('stop');
+    });
+
+    it('recovers tool_call JSON with trailing commas in orchestrator mode and detects unrecoverable tool_call JSON (#24)', async () => {
+        const client = createOpenAiChatClient({
+            apiKey: 'test-api-key',
+            baseUrl: 'http://127.0.0.1:8801/api/v1/chat/fast',
+            fetchImpl: async () =>
+                new Response(
+                    JSON.stringify({
+                        answer: '{"tool_call":{"name":"run_metric_query","arguments":{"exploreName":"orders","limit":5,}}}',
+                        answer_status: 'generated',
+                        answer_timing_ms: 80,
+                    }),
+                    {
+                        headers: { 'content-type': 'application/json' },
+                        status: 200,
+                    },
+                ),
+        });
+
+        const res = await client.complete({
+            messages: [{ content: 'Top 5', role: 'user' }],
+            tools: [
+                {
+                    description: 'Run metric query',
+                    inputSchema: { type: 'object' },
+                    name: 'run_metric_query',
+                },
+            ],
+        });
+        expect(res.finishReason).toBe('tool_calls');
+        expect(res.toolCalls[0].name).toBe('run_metric_query');
+        expect(JSON.parse(res.toolCalls[0].arguments)).toEqual({
+            exploreName: 'orders',
+            limit: 5,
+        });
+
+        expect(
+            isMalformedToolCallJson(
+                '{"tool_call":{"name":"run_metric_query","arguments":{"exploreName":',
+            ),
+        ).toBe(true);
+        expect(
+            isMalformedToolCallJson(
+                '```json\n{"tool_call":{"name":"run_metric_query"}}\n```',
+            ),
+        ).toBe(true);
+        expect(
+            isMalformedToolCallJson(
+                'Here is a normal explanation referencing "tool_call" in prose.',
+            ),
+        ).toBe(false);
+    });
+
+    it('suppresses streaming deltas when OpenAI stream emits raw malformed tool_call JSON (#24)', async () => {
+        const sseBody = [
+            'data: {"id":"cmpl-2","object":"chat.completion.chunk","created":1,"model":"gpt-test","choices":[{"index":0,"delta":{"role":"assistant","content":"{\\"tool_call\\":"},"finish_reason":null}]}\n\n',
+            'data: {"id":"cmpl-2","object":"chat.completion.chunk","created":1,"model":"gpt-test","choices":[{"index":0,"delta":{"content":"{\\"name\\":\\"run_metric_query\\",\\"arguments\\":{\\"exploreName\\":\\"orders"},"finish_reason":"stop"}]}\n\n',
+            'data: [DONE]\n\n',
+        ].join('');
+
+        const client = createOpenAiChatClient({
+            apiKey: 'test-key',
+            baseUrl: 'http://127.0.0.1:9999/v1',
+            fetchImpl: async () =>
+                new Response(sseBody, {
+                    headers: { 'content-type': 'text/event-stream' },
+                    status: 200,
+                }),
+            model: 'gpt-test',
+        });
+
+        const deltas: string[] = [];
+        const result = await client.complete({
+            messages: [{ content: 'Query orders', role: 'user' }],
+            onTextDelta: (chunk) => deltas.push(chunk),
+            tools: [
+                {
+                    description: 'Run metric query',
+                    inputSchema: { type: 'object' },
+                    name: 'run_metric_query',
+                },
+            ],
+        });
+
+        expect(deltas).toEqual([]);
+        expect(result.toolCalls).toEqual([]);
+        expect(isMalformedToolCallJson(result.content)).toBe(true);
     });
 });

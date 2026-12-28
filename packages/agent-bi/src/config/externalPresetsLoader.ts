@@ -34,84 +34,105 @@ const templateItemSchema = z.object({
 });
 
 /** Configurable Detallado/General field mapping, thresholds, and classification rules. */
-const detalladoPresetSchema = z.object({
-    classification: z.object({
-        adicionalKeywords: z.string(),
-        campamentoKeywords: z.string(),
-        indirectosKeywords: z.string(),
-        otrosKeywords: z.string(),
-        standByKeywords: z.string(),
-    }),
-    exploreName: z.string().min(1),
-    fields: z.object({
-        cantidadHoras: z.string().optional(),
-        categoriaObrero: z.string(),
-        cuadrilla: z.string(),
-        disciplina: z.string(),
-        empleadosCount: z.string(),
-        faseFinal: z.string(),
-        faseOrigen: z.string(),
-        frente: z.string(),
-        partesCount: z.string(),
-        proyectoCode: z.string(),
-        proyectoName: z.string(),
-        registrosCount: z.string().optional(),
-        semana: z.string(),
-        totalHoras: z.string(),
-    }),
-    sourceProjectUuid: z.string().optional(),
-    thresholds: z.object({
-        minHhCuadrilla: z.number().nonnegative(),
-        refaseoCriticoPct: z.number().nonnegative(),
-        refaseoToleranciaPct: z.number().nonnegative(),
-        revisarAlertPct: z.number().nonnegative(),
-    }),
-});
+const detalladoPresetSchema = z
+    .object({
+        classification: z
+            .object({
+                adicionalCodePrefix: z.string().optional(),
+                adicionalKeywords: z.string(),
+                campamentoKeywords: z.string(),
+                indirectosKeywords: z.string(),
+                otrosKeywords: z.string(),
+                standByCodes: z
+                    .union([z.array(z.string()), z.string()])
+                    .optional(),
+                standByKeywords: z.string(),
+            })
+            .passthrough(),
+        exploreName: z.string().min(1),
+        fields: z
+            .object({
+                cantidadHoras: z.string().optional(),
+                categoriaObrero: z.string(),
+                cuadrilla: z.string(),
+                directoIndirecto: z.string().optional(),
+                disciplina: z.string(),
+                empleadosCount: z.string(),
+                faseCode: z.string().optional(),
+                faseFinal: z.string(),
+                faseOrigen: z.string(),
+                frente: z.string(),
+                partesCount: z.string(),
+                personaDiaHoras: z.string().optional(),
+                proyectoCode: z.string(),
+                proyectoName: z.string(),
+                registrosCount: z.string().optional(),
+                semana: z.string(),
+                totalHoras: z.string(),
+            })
+            .passthrough(),
+        sourceProjectUuid: z.string().optional(),
+        thresholds: z
+            .object({
+                minHhCuadrilla: z.number().nonnegative(),
+                refaseoCriticoPct: z.number().nonnegative(),
+                refaseoToleranciaPct: z.number().nonnegative(),
+                revisarAlertPct: z.number().nonnegative(),
+            })
+            .passthrough(),
+    })
+    .passthrough();
 
 /** Configurable Personalizado builder options, commands, and templates. */
-const personalizadoPresetSchema = z.object({
-    defaultCommandIndex: z.number().int().nonnegative().optional(),
-    defaultFavoriteIds: z.array(z.string()).optional(),
-    dimensionOptions: z.array(selectorOptionSchema).optional(),
-    exploreName: z.string().min(1),
-    metricOptions: z.array(selectorOptionSchema).optional(),
-    officialTemplates: z.array(templateItemSchema).optional(),
-    seriesOptions: z.array(selectorOptionSchema).optional(),
-    sourceLabel: z.string().optional(),
-    subtitle: z.string().optional(),
-    suggestedCommands: z
-        .array(
-            z.object({
-                label: z.string().min(1),
-                spec: builderSpecSchema,
-            }),
-        )
-        .optional(),
-});
+const personalizadoPresetSchema = z
+    .object({
+        defaultCommandIndex: z.number().int().nonnegative().optional(),
+        defaultFavoriteIds: z.array(z.string()).optional(),
+        dimensionOptions: z.array(selectorOptionSchema).optional(),
+        exploreName: z.string().min(1),
+        metricOptions: z.array(selectorOptionSchema).optional(),
+        officialTemplates: z.array(templateItemSchema).optional(),
+        seriesOptions: z.array(selectorOptionSchema).optional(),
+        sourceLabel: z.string().optional(),
+        subtitle: z.string().optional(),
+        suggestedCommands: z
+            .array(
+                z.object({
+                    label: z.string().min(1),
+                    spec: builderSpecSchema,
+                }),
+            )
+            .optional(),
+    })
+    .passthrough();
 
 /** Single external project preset definition. */
-export const externalPresetSchema = z.object({
-    detallado: detalladoPresetSchema.optional(),
-    id: z.string().min(1),
-    label: z.string().min(1),
-    matchExplore: z.string().min(1).optional(),
-    matchProjectNamePattern: z.string().min(1).optional(),
-    matchProjectUuid: z.string().min(1).optional(),
-    palette: z
-        .object({
-            colors: z.array(z.string().min(1)).min(1),
-            name: z.string().min(1),
-        })
-        .optional(),
-    personalizado: personalizadoPresetSchema.optional(),
-});
+export const externalPresetSchema = z
+    .object({
+        detallado: detalladoPresetSchema.optional(),
+        id: z.string().min(1),
+        label: z.string().min(1),
+        matchExplore: z.string().min(1).optional(),
+        matchProjectNamePattern: z.string().min(1).optional(),
+        matchProjectUuid: z.string().min(1).optional(),
+        palette: z
+            .object({
+                colors: z.array(z.string().min(1)).min(1),
+                name: z.string().min(1),
+            })
+            .optional(),
+        personalizado: personalizadoPresetSchema.optional(),
+    })
+    .passthrough();
 
 /** Top-level external presets file schema (`AGENT_BI_PRESETS_PATH`). */
-export const externalPresetsFileSchema = z.object({
-    defaultPreset: z.string().optional(),
-    presets: z.array(externalPresetSchema),
-    version: z.string().default('1.0'),
-});
+export const externalPresetsFileSchema = z
+    .object({
+        defaultPreset: z.string().optional(),
+        presets: z.array(externalPresetSchema),
+        version: z.string().default('1.0'),
+    })
+    .passthrough();
 
 export type ExternalPreset = z.output<typeof externalPresetSchema>;
 export type ExternalPresetsFile = z.output<typeof externalPresetsFileSchema>;

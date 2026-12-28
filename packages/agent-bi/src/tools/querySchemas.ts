@@ -42,13 +42,22 @@ const sortsSchema = z
         }),
     )
     .max(50)
-    .optional();
+    .optional()
+    .describe(
+        'Sort clauses: [{ fieldId: "<tableName>_<fieldName>", descending: true|false }].',
+    );
+
+const FILTERS_AST_DESCRIPTION =
+    'Lightdash V2 Filters AST: { dimensions?: { id, and|or: [{ id, target: { fieldId }, operator: "equals"|"notEquals"|"greaterThan"|"greaterThanOrEqual"|"lessThan"|"lessThanOrEqual"|"include"|"doesNotInclude"|"startsWith"|"endsWith"|"inBetween"|"isNull"|"notNull", values: [...] }] }, metrics?: { id, and|or: [...] } }. Flat { fieldId: value } or { fieldId: { operator, value } } maps are also normalized.';
 
 export const runMetricQueryInputSchema = z
     .object({
         dimensions: z.array(nameSchema).max(100).optional(),
         exploreName: nameSchema,
-        filters: z.record(z.string(), z.unknown()).optional(),
+        filters: z
+            .record(z.string(), z.unknown())
+            .optional()
+            .describe(FILTERS_AST_DESCRIPTION),
         limit: z.number().int().min(1).max(5000).nullable().optional(),
         metrics: z.array(nameSchema).max(100).optional(),
         page: pageSchema,
@@ -87,7 +96,9 @@ export const runSavedChartInputSchema = z
     );
 
 export const runUnderlyingDataInputSchema = z.object({
-    filters: z.record(z.string(), z.unknown()),
+    filters: z
+        .record(z.string(), z.unknown())
+        .describe(FILTERS_AST_DESCRIPTION),
     limit: z.number().int().min(1).max(5000).nullable().optional(),
     page: pageSchema,
     pageSize: pageSizeSchema,

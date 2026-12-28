@@ -1,12 +1,12 @@
 import { z } from 'zod';
 import type { AgentPrincipal } from '../auth/agentPrincipal';
-import { getAgentBiConfig } from '../config/agentBiConfig';
 import type {
     V2DashboardChartBody,
     V2MetricQueryBody,
     V2SavedChartBody,
     V2UnderlyingDataBody,
 } from '../client/lightdashV2Client';
+import { getAgentBiConfig } from '../config/agentBiConfig';
 import { evaluateSqlGuard } from '../guardrails/sqlAstGuard';
 import {
     AgentToolError,
@@ -16,6 +16,8 @@ import {
 } from './agentToolTypes';
 import {
     enforceSqlExecutionGuard,
+    normalizeV2Filters,
+    normalizeV2Sorts,
     pollOptionsOf,
     runGuardedQuery,
     type InvokeFn,
@@ -140,7 +142,7 @@ export const createQueryTools = (deps: QueryToolDeps) => {
                                 maxRows:
                                     typeof entry.limit === 'number'
                                         ? entry.limit
-                                        : deps.rawSql.maxRows ?? undefined,
+                                        : (deps.rawSql.maxRows ?? undefined),
                                 principal: {
                                     organizationUuid:
                                         principal.organizationUuid,
@@ -267,10 +269,10 @@ export const createQueryTools = (deps: QueryToolDeps) => {
             const query: V2MetricQueryBody = {
                 dimensions: input.dimensions ?? [],
                 exploreName: input.exploreName,
-                filters: input.filters ?? {},
+                filters: normalizeV2Filters(input.filters, input.metrics),
                 limit: input.limit ?? getAgentBiConfig().metricQueryLimit,
                 metrics: input.metrics ?? [],
-                sorts: input.sorts ?? [],
+                sorts: normalizeV2Sorts(input.sorts),
                 tableCalculations: [],
                 ...(input.timezone !== undefined
                     ? { timezone: input.timezone }
@@ -423,11 +425,13 @@ export const createQueryTools = (deps: QueryToolDeps) => {
             options: AgentToolRuntimeOptions = {},
         ) => {
             const body: V2UnderlyingDataBody = {
-                filters: input.filters,
+                filters: normalizeV2Filters(input.filters),
                 underlyingDataSourceQueryUuid:
                     input.underlyingDataSourceQueryUuid,
                 ...(input.limit !== undefined ? { limit: input.limit } : {}),
-                ...(input.sorts !== undefined ? { sorts: input.sorts } : {}),
+                ...(input.sorts !== undefined
+                    ? { sorts: normalizeV2Sorts(input.sorts) }
+                    : {}),
                 ...(input.underlyingDataItemId !== undefined
                     ? { underlyingDataItemId: input.underlyingDataItemId }
                     : {}),
