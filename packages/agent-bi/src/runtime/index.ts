@@ -81,6 +81,7 @@ export {
 } from './agentOrchestrator';
 export {
     createOpenAiChatClient,
+    isMalformedToolCallJson,
     LlmChatError,
     type LlmChatClient,
     type LlmChatMessage,
@@ -114,10 +115,7 @@ export {
     runDeepResearchWorkflow,
     type EvalJudgement,
 } from './wave3Workflows';
-export {
-    computeNextRunAt,
-    isCronDue,
-} from './cronSchedule';
+export { computeNextRunAt, isCronDue } from './cronSchedule';
 export {
     compactThreadHistory,
     type CompactionOptions,

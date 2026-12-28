@@ -149,7 +149,11 @@ const buildOrchestratorPromptAndContext = (
     const historyLines = messages
         .filter((m) => m.role !== 'system')
         .map((m) => {
-            if (m.role === 'assistant' && m.toolCalls && m.toolCalls.length > 0) {
+            if (
+                m.role === 'assistant' &&
+                m.toolCalls &&
+                m.toolCalls.length > 0
+            ) {
                 return `ASSISTANT_TOOL_CALL: ${JSON.stringify(m.toolCalls)}`;
             }
             if (m.role === 'tool') {
@@ -205,8 +209,7 @@ const buildOrchestratorPromptAndContext = (
         );
     }
 
-    const remainingBudget =
-        ORCHESTRATOR_CONTEXT_LIMIT - requiredContext.length;
+    const remainingBudget = ORCHESTRATOR_CONTEXT_LIMIT - requiredContext.length;
     const keptOlder = fitOlderHistory(olderHistory, remainingBudget);
     const context = [systemText, ...keptOlder, ...currentEvidence, toolSpec]
         .filter(Boolean)
@@ -231,7 +234,8 @@ const extractJsonObject = (text: string): string => {
         return trimmed;
     }
     const end = trimmed.lastIndexOf('}');
-    const candidate = end > start ? trimmed.slice(start, end + 1) : trimmed.slice(start);
+    const candidate =
+        end > start ? trimmed.slice(start, end + 1) : trimmed.slice(start);
     let depth = 0;
     let inString = false;
     let escaped = false;
@@ -250,47 +254,96 @@ const extractJsonObject = (text: string): string => {
     return depth > 0 ? `${candidate}${'}'.repeat(depth)}` : candidate;
 };
 
+const stripTrailingJsonCommas = (candidate: string): string => {
+    let out = '';
+    let inString = false;
+    let escaped = false;
+    for (let i = 0; i < candidate.length; i += 1) {
+        const ch = candidate[i];
+        if (escaped) {
+            out += ch;
+            escaped = false;
+        } else if (ch === '\\' && inString) {
+            out += ch;
+            escaped = true;
+        } else if (ch === '"') {
+            inString = !inString;
+            out += ch;
+        } else if (!inString && ch === ',') {
+            let j = i + 1;
+            while (j < candidate.length && /\s/.test(candidate[j])) {
+                j += 1;
+            }
+            if (candidate[j] !== '}' && candidate[j] !== ']') {
+                out += ch;
+            }
+        } else {
+            out += ch;
+        }
+    }
+    return out;
+};
+
+/**
+ * Returns true when an assistant text payload appears to be raw or malformed
+ * `tool_call` JSON rather than a natural-language user reply.
+ */
+export const isMalformedToolCallJson = (
+    text: string | null | undefined,
+): boolean => {
+    if (typeof text !== 'string') {
+        return false;
+    }
+    const trimmed = text.trim();
+    if (!trimmed.includes('"tool_call"')) {
+        return false;
+    }
+    return trimmed.startsWith('{') || /^```(?:json)?\b/i.test(trimmed);
+};
+
 const parseOrchestratorAnswer = (
     answer: string,
     hasTools: boolean,
 ): LlmChatResult => {
     if (hasTools) {
-        try {
-            const cleaned = extractJsonObject(answer);
-            const parsed = JSON.parse(cleaned) as {
-                final_answer?: unknown;
-                tool_call?: { arguments?: unknown; name?: unknown };
-            };
-            if (
-                parsed.tool_call &&
-                typeof parsed.tool_call.name === 'string' &&
-                parsed.tool_call.name.length > 0
-            ) {
-                return {
-                    content: null,
-                    finishReason: 'tool_calls',
-                    toolCalls: [
-                        {
-                            arguments: JSON.stringify(
-                                parsed.tool_call.arguments ?? {},
-                            ),
-                            id: `orch_${Date.now()}`,
-                            name: parsed.tool_call.name,
-                        },
-                    ],
-                    usage: { completionTokens: 0, promptTokens: 0 },
+        const cleaned = extractJsonObject(answer);
+        for (const candidate of [cleaned, stripTrailingJsonCommas(cleaned)]) {
+            try {
+                const parsed = JSON.parse(candidate) as {
+                    final_answer?: unknown;
+                    tool_call?: { arguments?: unknown; name?: unknown };
                 };
+                if (
+                    parsed.tool_call &&
+                    typeof parsed.tool_call.name === 'string' &&
+                    parsed.tool_call.name.length > 0
+                ) {
+                    return {
+                        content: null,
+                        finishReason: 'tool_calls',
+                        toolCalls: [
+                            {
+                                arguments: JSON.stringify(
+                                    parsed.tool_call.arguments ?? {},
+                                ),
+                                id: `orch_${Date.now()}`,
+                                name: parsed.tool_call.name,
+                            },
+                        ],
+                        usage: { completionTokens: 0, promptTokens: 0 },
+                    };
+                }
+                if (typeof parsed.final_answer === 'string') {
+                    return {
+                        content: parsed.final_answer,
+                        finishReason: 'stop',
+                        toolCalls: [],
+                        usage: { completionTokens: 0, promptTokens: 0 },
+                    };
+                }
+            } catch {
+                // Try repaired candidate or fall back to returning raw text answer.
             }
-            if (typeof parsed.final_answer === 'string') {
-                return {
-                    content: parsed.final_answer,
-                    finishReason: 'stop',
-                    toolCalls: [],
-                    usage: { completionTokens: 0, promptTokens: 0 },
-                };
-            }
-        } catch {
-            // Fall back to returning raw text answer.
         }
     }
     return {
@@ -460,13 +513,18 @@ export const createOpenAiChatClient = (options: {
                     number,
                     { arguments: string; id: string; name: string }
                 >();
+                const hasTools =
+                    input.tools !== undefined && input.tools.length > 0;
+                let bufferingJson = false;
+                let emittedAnyDelta = false;
                 let finishReason = 'stop';
                 let promptTokens = 0;
                 let completionTokens = 0;
 
                 for await (const chunk of stream) {
                     if (chunk.usage) {
-                        promptTokens = chunk.usage.prompt_tokens ?? promptTokens;
+                        promptTokens =
+                            chunk.usage.prompt_tokens ?? promptTokens;
                         completionTokens =
                             chunk.usage.completion_tokens ?? completionTokens;
                     }
@@ -513,7 +571,21 @@ export const createOpenAiChatClient = (options: {
                             delta.content.length > 0
                         ) {
                             contentParts.push(delta.content);
-                            if (toolCallMap.size === 0) {
+                            if (
+                                !emittedAnyDelta &&
+                                !bufferingJson &&
+                                hasTools
+                            ) {
+                                const soFar = contentParts.join('').trimStart();
+                                if (
+                                    soFar.startsWith('{') ||
+                                    soFar.startsWith('`')
+                                ) {
+                                    bufferingJson = true;
+                                }
+                            }
+                            if (toolCallMap.size === 0 && !bufferingJson) {
+                                emittedAnyDelta = true;
                                 input.onTextDelta(delta.content);
                             }
                         }
@@ -523,10 +595,39 @@ export const createOpenAiChatClient = (options: {
                 const toolCalls = Array.from(toolCallMap.entries())
                     .sort(([a], [b]) => a - b)
                     .map(([, call]) => call);
+                const fullContent =
+                    contentParts.length > 0 ? contentParts.join('') : null;
+
+                if (
+                    toolCalls.length === 0 &&
+                    hasTools &&
+                    fullContent !== null &&
+                    bufferingJson
+                ) {
+                    const recovered = parseOrchestratorAnswer(
+                        fullContent,
+                        true,
+                    );
+                    if (recovered.toolCalls.length > 0) {
+                        return {
+                            ...recovered,
+                            usage: { completionTokens, promptTokens },
+                        };
+                    }
+                    if (!isMalformedToolCallJson(fullContent)) {
+                        const textToEmit = recovered.content ?? fullContent;
+                        input.onTextDelta(textToEmit);
+                        return {
+                            content: textToEmit,
+                            finishReason,
+                            toolCalls: [],
+                            usage: { completionTokens, promptTokens },
+                        };
+                    }
+                }
 
                 return {
-                    content:
-                        contentParts.length > 0 ? contentParts.join('') : null,
+                    content: fullContent,
                     finishReason:
                         toolCalls.length > 0 ? 'tool_calls' : finishReason,
                     toolCalls,

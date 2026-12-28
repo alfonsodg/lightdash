@@ -85,36 +85,93 @@ export type DetalladoScopedAnalytics = {
     categories: string[];
 };
 
-const matchesAny = (text: string, csvKeywords: string): boolean => {
-    const lower = text.toLowerCase();
-    return csvKeywords
-        .split(',')
-        .map((k) => k.trim().toLowerCase())
-        .filter(Boolean)
-        .some((kw) => lower.includes(kw));
+export type DetalladoClassificationExtra = {
+    faseCode?: string;
+    directoIndirecto?: string;
 };
 
-/** Classifies a Gold row into Block 2 HH obreras categories using configurable keywords. */
+const parseCsvTokens = (csv: string | undefined): string[] =>
+    (csv ?? '')
+        .split(',')
+        .map((k) => k.trim().toLowerCase())
+        .filter(Boolean);
+
+const matchesAny = (text: string, csvKeywords: string | undefined): boolean => {
+    const lower = text.toLowerCase();
+    return parseCsvTokens(csvKeywords).some((kw) => lower.includes(kw));
+};
+
+const matchesExactCode = (
+    code: string | undefined,
+    csvCodes: string | undefined,
+): boolean => {
+    const normalized = (code ?? '').trim().toLowerCase();
+    if (!normalized) return false;
+    return parseCsvTokens(csvCodes).some((c) => c === normalized);
+};
+
+const matchesCodePrefix = (
+    code: string | undefined,
+    csvPrefixes: string | undefined,
+): boolean => {
+    const normalized = (code ?? '').trim().toLowerCase();
+    if (!normalized) return false;
+    return parseCsvTokens(csvPrefixes).some((p) => normalized.startsWith(p));
+};
+
+const normalizeDirectoIndirecto = (
+    value: string | undefined,
+): 'directo' | 'indirecto' | null => {
+    const normalized = (value ?? '').trim().toLowerCase();
+    if (normalized === 'directo') return 'directo';
+    if (normalized === 'indirecto') return 'indirecto';
+    return null;
+};
+
+/** Classifies a Gold row into Block 2 HH obreras categories using field-driven rules with keyword fallbacks. */
 export function classifyObreraCategory(
     categoriaObrero: string,
     faseFinal: string,
     rules: DetalladoClassificationRules,
+    extra?: DetalladoClassificationExtra,
 ): keyof Omit<DetalladoWeekObreras, 'semanaNum' | 'semanaLabel' | 'tot'> {
+    if (matchesExactCode(extra?.faseCode, rules.standByCodes)) {
+        return 'standBy';
+    }
+    if (matchesCodePrefix(extra?.faseCode, rules.adicionalCodePrefix)) {
+        return 'adicional';
+    }
     const combined = `${categoriaObrero} ${faseFinal}`;
+    if (matchesAny(combined, rules.campamentoKeywords)) {
+        return 'campamento';
+    }
+    const dirInd = normalizeDirectoIndirecto(extra?.directoIndirecto);
+    if (dirInd === 'directo') return 'directos';
+    if (dirInd === 'indirecto') return 'indirectos';
+
     if (matchesAny(combined, rules.standByKeywords)) return 'standBy';
-    if (matchesAny(combined, rules.campamentoKeywords)) return 'campamento';
     if (matchesAny(combined, rules.adicionalKeywords)) return 'adicional';
     if (matchesAny(combined, rules.otrosKeywords)) return 'otros';
     if (matchesAny(combined, rules.indirectosKeywords)) return 'indirectos';
     return 'directos';
 }
 
-/** Classifies a phase name into Block 3 flow matrix buckets. */
+/** Classifies a phase into Block 3 flow matrix buckets using field-driven rules with keyword fallbacks. */
 export function classifyFlowType(
     fase: string,
     rules: DetalladoClassificationRules,
+    extra?: DetalladoClassificationExtra,
 ): 'Directo' | 'Indirecto/Otros' | 'Stand by' {
-    if (matchesAny(fase, rules.standByKeywords)) return 'Stand by';
+    if (
+        matchesExactCode(extra?.faseCode, rules.standByCodes) ||
+        matchesAny(fase, rules.standByKeywords)
+    ) {
+        return 'Stand by';
+    }
+    const dirInd = normalizeDirectoIndirecto(extra?.directoIndirecto);
+    if (dirInd === 'directo') return 'Directo';
+    if (dirInd === 'indirecto') return 'Indirecto/Otros';
+
     if (
         matchesAny(fase, rules.indirectosKeywords) ||
         matchesAny(fase, rules.campamentoKeywords) ||
@@ -276,13 +333,30 @@ export async function loadDetalladoScopedAnalytics(
 ): Promise<DetalladoScopedAnalytics> {
     const f = config.fields;
     const filters = buildGoldScopeFilters(explore, f, scope);
+    const validDims = new Set(explore.dimensions.map((d) => d.id));
+    const faseCodeDim = f.faseCode?.trim() ?? '';
+    const directoIndirectoDim = f.directoIndirecto?.trim() ?? '';
+    const hasFaseCode = Boolean(faseCodeDim && validDims.has(faseCodeDim));
+    const hasDirectoIndirecto = Boolean(
+        directoIndirectoDim && validDims.has(directoIndirectoDim),
+    );
+    const extraDims = [
+        ...(hasFaseCode ? [faseCodeDim] : []),
+        ...(hasDirectoIndirecto ? [directoIndirectoDim] : []),
+    ];
 
     const [crews, obreraRowsRaw, refaseoRowsRaw] = await Promise.all([
         loadDetalladoCrewRows(projectUuid, explore, config, scope),
         runGoldMetricQuery(
             projectUuid,
             explore,
-            [f.proyectoCode, f.semana, f.categoriaObrero, f.faseFinal],
+            [
+                f.proyectoCode,
+                f.semana,
+                f.categoriaObrero,
+                f.faseFinal,
+                ...extraDims,
+            ],
             [f.totalHoras],
             AGENT_BI_PREVIEW_MAX_ROWS,
             filters,
@@ -290,12 +364,28 @@ export async function loadDetalladoScopedAnalytics(
         runGoldMetricQuery(
             projectUuid,
             explore,
-            [f.proyectoCode, f.semana, f.cuadrilla, f.faseOrigen, f.faseFinal],
+            [
+                f.proyectoCode,
+                f.semana,
+                f.cuadrilla,
+                f.faseOrigen,
+                f.faseFinal,
+                ...extraDims,
+            ],
             [f.totalHoras],
             AGENT_BI_PREVIEW_MAX_ROWS,
             filters,
         ),
     ]);
+
+    const extractExtra = (
+        row: Record<string, unknown>,
+    ): DetalladoClassificationExtra => ({
+        faseCode: hasFaseCode ? toGoldStr(row[faseCodeDim], '') : undefined,
+        directoIndirecto: hasDirectoIndirecto
+            ? toGoldStr(row[directoIndirectoDim], '')
+            : undefined,
+    });
 
     const obreraMap = new Map<
         string,
@@ -329,6 +419,7 @@ export async function loadDetalladoScopedAnalytics(
             toGoldStr(r[f.categoriaObrero], ''),
             toGoldStr(r[f.faseFinal], ''),
             config.classification,
+            extractExtra(r),
         );
         existing.tot += horas;
         existing[cat] += horas;
@@ -351,7 +442,11 @@ export async function loadDetalladoScopedAnalytics(
             faseOrigen,
             faseFinal,
             tipoOrigen: classifyFlowType(faseOrigen, config.classification),
-            tipoFinal: classifyFlowType(faseFinal, config.classification),
+            tipoFinal: classifyFlowType(
+                faseFinal,
+                config.classification,
+                extractExtra(r),
+            ),
             horas,
             refaseado:
                 faseOrigen.trim().toUpperCase() !==

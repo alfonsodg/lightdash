@@ -7,6 +7,8 @@ export type DetalladoFieldMapping = {
     categoriaObrero: string;
     faseOrigen: string;
     faseFinal: string;
+    faseCode?: string;
+    directoIndirecto?: string;
     frente: string;
     totalHoras: string;
     cantidadHoras?: string;
@@ -28,6 +30,8 @@ export type DetalladoClassificationRules = {
     adicionalKeywords: string;
     standByKeywords: string;
     otrosKeywords: string;
+    standByCodes?: string;
+    adicionalCodePrefix?: string;
 };
 
 export type DetalladoGoldConfig = {
@@ -51,6 +55,8 @@ export const DEFAULT_DETALLADO_GOLD_CONFIG: DetalladoGoldConfig = {
         categoriaObrero: '',
         faseOrigen: '',
         faseFinal: '',
+        faseCode: '',
+        directoIndirecto: '',
         frente: '',
         totalHoras: '',
         cantidadHoras: '',
@@ -70,18 +76,42 @@ export const DEFAULT_DETALLADO_GOLD_CONFIG: DetalladoGoldConfig = {
         adicionalKeywords: '',
         standByKeywords: '',
         otrosKeywords: '',
+        standByCodes: '',
+        adicionalCodePrefix: '',
     },
 };
 
 const storageKey = (projectUuid: string) =>
     `agentbi:detallado-config:${projectUuid}`;
 
+const mergeDetalladoWithBaseline = (
+    presetDefaults?: DetalladoGoldConfig | null,
+): DetalladoGoldConfig => {
+    if (!presetDefaults) return DEFAULT_DETALLADO_GOLD_CONFIG;
+    return {
+        ...DEFAULT_DETALLADO_GOLD_CONFIG,
+        ...presetDefaults,
+        fields: {
+            ...DEFAULT_DETALLADO_GOLD_CONFIG.fields,
+            ...presetDefaults.fields,
+        },
+        thresholds: {
+            ...DEFAULT_DETALLADO_GOLD_CONFIG.thresholds,
+            ...presetDefaults.thresholds,
+        },
+        classification: {
+            ...DEFAULT_DETALLADO_GOLD_CONFIG.classification,
+            ...presetDefaults.classification,
+        },
+    };
+};
+
 /** Loads per-project configurable Detallado mapping, merging optional external preset defaults. */
 export function loadDetalladoConfig(
     projectUuid: string,
     presetDefaults?: DetalladoGoldConfig | null,
 ): DetalladoGoldConfig {
-    const fallback = presetDefaults ?? DEFAULT_DETALLADO_GOLD_CONFIG;
+    const fallback = mergeDetalladoWithBaseline(presetDefaults);
     if (typeof window === 'undefined') return fallback;
     try {
         const raw = window.localStorage.getItem(storageKey(projectUuid));

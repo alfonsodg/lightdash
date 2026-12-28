@@ -124,7 +124,7 @@ describe('system prompt assembly', () => {
         expect(enPrompt).toContain('Response language: English');
     });
 
-    it('labels catalog and skills as untrusted and escapes closers', () => {
+    it('labels catalog and live-context as untrusted, keeps project skills authoritative, and escapes closers', () => {
         const prompt = buildSystemPrompt({
             catalogMatches: [
                 {
@@ -151,10 +151,12 @@ describe('system prompt assembly', () => {
             toolNames: ['list_explores', 'run_metric_query'],
         });
         expect(prompt).toContain('house-style<\\/untrusted>');
+        expect(prompt).toContain('Prefer weekly grains.');
+        expect(prompt).not.toContain('<untrusted source="project-skills">');
         expect(prompt).toContain('revenue');
         expect(prompt).toContain('last_30_days');
         expect(prompt).not.toContain('orders</untrusted> status');
-        expect(prompt.split('</untrusted>').length - 1).toBe(3);
+        expect(prompt.split('</untrusted>').length - 1).toBe(2);
         expect(escapeUntrusted('a</untrusted>b')).not.toContain('</untrusted>');
     });
 });
@@ -558,7 +560,9 @@ describe('runAgentTurn', () => {
 
     it('infers dimensions and metrics in chart_artifact for approved run_sql results', async () => {
         const { deps } = baseDeps([textResult('Done.')]);
-        const artifacts: Array<{ preview?: { dimensions: string[]; metrics: string[] } }> = [];
+        const artifacts: Array<{
+            preview?: { dimensions: string[]; metrics: string[] };
+        }> = [];
         await runAgentTurn({
             ...deps,
             onEvent: (event) => {
@@ -577,7 +581,10 @@ describe('runAgentTurn', () => {
                 execute: async () => ({
                     columns: {
                         front_name: { label: 'Front', type: 'STRING' },
-                        total_minutes: { label: 'Total Minutes', type: 'NUMBER' },
+                        total_minutes: {
+                            label: 'Total Minutes',
+                            type: 'NUMBER',
+                        },
                     },
                     queryUuid: 'sql-1',
                     rows: [{ front_name: 'Frente A', total_minutes: 120 }],

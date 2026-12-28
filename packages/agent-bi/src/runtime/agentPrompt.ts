@@ -1,6 +1,8 @@
 // System prompt assembly for the runtime orchestrator. Catalog content,
-// skills and tool outputs are warehouse or user data, so they travel in
-// explicitly untrusted sections that the loop rules forbid following.
+// attachments, memories, live context, and tool outputs are warehouse or user
+// data, so they travel in explicitly untrusted sections that the loop rules
+// forbid following. Admin-configured persona, project skills, knowledge docs,
+// and verified answers are rendered as trusted authoritative guidance.
 import type { CatalogDocument } from '../catalog/catalogIndexer';
 
 export interface RuntimePinnedContext {
@@ -71,8 +73,10 @@ export interface PromptContext {
 
 const MAX_CATALOG_DOCS = 4;
 const MAX_CATALOG_CHARS = 180;
-const MAX_SKILLS = 2;
-const MAX_SKILL_CHARS = 1500;
+const MAX_SKILLS = 5;
+const MAX_SKILL_CHARS = 6000;
+const MAX_PERSONA_CHARS = 4000;
+const MAX_KNOWLEDGE_DOC_CHARS = 4000;
 
 const renderCatalogMatch = (document: CatalogDocument): string => {
     const names = [document.exploreName, document.tableName, document.fieldName]
@@ -106,7 +110,7 @@ export const buildSystemPrompt = (context: PromptContext): string => {
         context.persona.instructions.trim().length > 0
     ) {
         lines.push(
-            `## Active Analyst Persona: ${escapeUntrusted(context.persona.name)}\n<untrusted source="agent-persona">\n${escapeUntrusted(context.persona.instructions.slice(0, 2000))}\n</untrusted>`,
+            `## Active Analyst Persona: ${escapeUntrusted(context.persona.name)}\n${escapeUntrusted(context.persona.instructions.slice(0, MAX_PERSONA_CHARS))}`,
         );
     }
     if (
@@ -125,7 +129,7 @@ export const buildSystemPrompt = (context: PromptContext): string => {
             return `- ${parts.join(' | ')}`;
         });
         lines.push(
-            `Reference verified golden answers when relevant:\n<untrusted source="verified-answers">\n${escapeUntrusted(examples.join('\n'))}\n</untrusted>`,
+            `## Verified Reference Answers\n${escapeUntrusted(examples.join('\n'))}`,
         );
     }
     if (context.memories !== undefined && context.memories.length > 0) {
@@ -145,17 +149,12 @@ export const buildSystemPrompt = (context: PromptContext): string => {
             .slice(0, 4)
             .map(
                 (doc) =>
-                    `### ${escapeUntrusted(doc.title)}\n${escapeUntrusted(doc.content.slice(0, 1200))}`,
+                    `### ${escapeUntrusted(doc.title)}\n${escapeUntrusted(doc.content.slice(0, MAX_KNOWLEDGE_DOC_CHARS))}`,
             )
             .join('\n\n');
-        lines.push(
-            `Project reference documents:\n<untrusted source="knowledge-docs">\n${renderedDocs}\n</untrusted>`,
-        );
+        lines.push(`## Project Reference Documents\n${renderedDocs}`);
     }
-    if (
-        context.attachments !== undefined &&
-        context.attachments.length > 0
-    ) {
+    if (context.attachments !== undefined && context.attachments.length > 0) {
         const renderedAttachments = context.attachments
             .slice(0, 4)
             .map(
@@ -168,16 +167,16 @@ export const buildSystemPrompt = (context: PromptContext): string => {
         );
     }
     if (context.skills.length > 0) {
-        const trimmedSkills = context.skills.slice(0, MAX_SKILLS).map((skill) => {
-            const content =
-                skill.content.length > MAX_SKILL_CHARS
-                    ? `${skill.content.slice(0, MAX_SKILL_CHARS)}…`
-                    : skill.content;
-            return `## ${escapeUntrusted(skill.slug)}\n${escapeUntrusted(content)}`;
-        });
-        lines.push(
-            `<untrusted source="project-skills">\n${trimmedSkills.join('\n')}\n</untrusted>`,
-        );
+        const trimmedSkills = context.skills
+            .slice(0, MAX_SKILLS)
+            .map((skill) => {
+                const content =
+                    skill.content.length > MAX_SKILL_CHARS
+                        ? `${skill.content.slice(0, MAX_SKILL_CHARS)}…`
+                        : skill.content;
+                return `### ${escapeUntrusted(skill.slug)}\n${escapeUntrusted(content)}`;
+            });
+        lines.push(`## Active Project Skills\n${trimmedSkills.join('\n\n')}`);
     }
     if (context.catalogMatches.length > 0) {
         lines.push(

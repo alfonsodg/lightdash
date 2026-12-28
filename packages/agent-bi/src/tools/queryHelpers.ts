@@ -4,15 +4,14 @@ import type { AgentPrincipal } from '../auth/agentPrincipal';
 import type { PollOptions } from '../client/lightdashV2Client';
 import { evaluateSqlGuard } from '../guardrails/sqlAstGuard';
 import { evaluateCapability } from '../policy/capabilityPolicy';
-import {
-    AgentToolError,
-    type AgentToolRuntimeOptions,
-} from './agentToolTypes';
+import { AgentToolError, type AgentToolRuntimeOptions } from './agentToolTypes';
 import {
     TOOL_CAPABILITIES,
     type QueryToolDeps,
     type QueryToolName,
 } from './querySchemas';
+
+export { normalizeV2Filters, normalizeV2Sorts } from './filterNormalizer';
 
 export type InvokeFn = () => Promise<unknown>;
 

@@ -4,6 +4,7 @@
 // and polling resolves from canned pages. No real network, no warehouse.
 
 import { describe, expect, it } from 'vitest';
+import { z } from 'zod';
 import type { AuditQueryClient } from '../audit/auditLogger';
 import type { AgentPrincipal } from '../auth/agentPrincipal';
 import type { V2ReadyPage } from '../client/lightdashV2Client';
@@ -11,6 +12,7 @@ import { defaultCapabilityToggles } from '../policy/capabilityPolicy';
 import {
     AgentToolError,
     createQueryTools,
+    runMetricQueryInputSchema,
     type QueryToolDeps,
     type QueryToolsClient,
 } from './queryTools';
@@ -192,6 +194,250 @@ describe('run_metric_query', () => {
         expect(auditMetadataOf(0)).toMatchObject({
             policyReason: 'INSUFFICIENT_PERMISSIONS',
             verdict: 'deny',
+        });
+    });
+
+    it('normalizes flat filter maps, operator aliases, AST groups, and sorts onto v2 query bodies', async () => {
+        const { calls, tools } = setup();
+        await tools.executeTool(
+            'run_metric_query',
+            {
+                dimensions: ['orders_status', 'orders_tier'],
+                exploreName: 'orders',
+                filters: {
+                    orders_amount: { gt: 100, lte: 500 },
+                    orders_code: { operator: 'contains', value: 'AB' },
+                    orders_deleted_at: { isNull: true },
+                    orders_status: 'pending',
+                    orders_tier: ['gold', 'silver'],
+                    orders_total: { gte: 10 },
+                },
+                metrics: ['orders_total'],
+                projectUuid: PROJECT_UUID,
+                sorts: [{ fieldId: 'orders_total' }],
+            },
+            allowAllPrincipal(),
+        );
+
+        const body = calls[0]?.body as {
+            filters: {
+                dimensions?: {
+                    id: string;
+                    and: Array<{
+                        id: string;
+                        operator: string;
+                        target: { fieldId: string };
+                        values?: unknown[];
+                    }>;
+                };
+                metrics?: {
+                    id: string;
+                    and: Array<{
+                        id: string;
+                        operator: string;
+                        target: { fieldId: string };
+                        values?: unknown[];
+                    }>;
+                };
+            };
+            sorts: Array<{ descending: boolean; fieldId: string }>;
+        };
+        expect(body.sorts).toEqual([
+            { descending: false, fieldId: 'orders_total' },
+        ]);
+        expect(body.filters.dimensions?.id).toBeTruthy();
+        expect(body.filters.dimensions?.and).toEqual(
+            expect.arrayContaining([
+                expect.objectContaining({
+                    operator: 'greaterThan',
+                    target: { fieldId: 'orders_amount' },
+                    values: [100],
+                }),
+                expect.objectContaining({
+                    operator: 'lessThanOrEqual',
+                    target: { fieldId: 'orders_amount' },
+                    values: [500],
+                }),
+                expect.objectContaining({
+                    operator: 'include',
+                    target: { fieldId: 'orders_code' },
+                    values: ['AB'],
+                }),
+                expect.objectContaining({
+                    operator: 'isNull',
+                    target: { fieldId: 'orders_deleted_at' },
+                }),
+                expect.objectContaining({
+                    operator: 'equals',
+                    target: { fieldId: 'orders_status' },
+                    values: ['pending'],
+                }),
+                expect.objectContaining({
+                    operator: 'equals',
+                    target: { fieldId: 'orders_tier' },
+                    values: ['gold', 'silver'],
+                }),
+            ]),
+        );
+        expect(body.filters.metrics?.id).toBeTruthy();
+        expect(body.filters.metrics?.and).toHaveLength(1);
+        expect(body.filters.metrics?.and[0]).toMatchObject({
+            operator: 'greaterThanOrEqual',
+            target: { fieldId: 'orders_total' },
+            values: [10],
+        });
+    });
+
+    it('passes through valid v2 filter ASTs while filling missing ids and normalizes single/rule-array filters', async () => {
+        const { calls, tools } = setup();
+        await tools.executeTool(
+            'run_metric_query',
+            {
+                dimensions: ['orders_status'],
+                exploreName: 'orders',
+                filters: {
+                    dimensions: {
+                        and: [
+                            {
+                                operator: 'notEquals',
+                                target: { fieldId: 'orders_status' },
+                                values: ['cancelled'],
+                            },
+                        ],
+                    },
+                },
+                projectUuid: PROJECT_UUID,
+                sorts: [{ descending: null, fieldId: 'orders_status' }],
+            },
+            allowAllPrincipal(),
+        );
+
+        const body = calls[0]?.body as {
+            filters: {
+                dimensions?: {
+                    id?: string;
+                    and: Array<{
+                        id?: string;
+                        operator: string;
+                        target: { fieldId: string };
+                        values?: unknown[];
+                    }>;
+                };
+            };
+            sorts: Array<{ descending: boolean; fieldId: string }>;
+        };
+        expect(body.filters.dimensions?.id).toBeTruthy();
+        expect(body.filters.dimensions?.and[0]?.id).toBeTruthy();
+        expect(body.filters.dimensions?.and[0]).toMatchObject({
+            operator: 'notEquals',
+            target: { fieldId: 'orders_status' },
+            values: ['cancelled'],
+        });
+        expect(body.sorts).toEqual([
+            { descending: false, fieldId: 'orders_status' },
+        ]);
+    });
+
+    it('documents the Lightdash V2 Filters AST in runMetricQueryInputSchema', () => {
+        const schema = z.toJSONSchema(runMetricQueryInputSchema) as {
+            properties?: { filters?: { description?: string } };
+        };
+        const filtersDescription =
+            schema.properties?.filters?.description ?? '';
+        expect(filtersDescription).toContain('dimensions');
+        expect(filtersDescription).toContain('operator');
+    });
+
+    it('normalizes single rule, rule array, and or-group filter shapes', async () => {
+        const { calls, tools } = setup();
+        await tools.executeTool(
+            'run_metric_query',
+            {
+                dimensions: ['orders_status'],
+                exploreName: 'orders',
+                filters: {
+                    fieldId: 'orders_status',
+                    operator: 'eq',
+                    value: 'shipped',
+                },
+                projectUuid: PROJECT_UUID,
+            },
+            allowAllPrincipal(),
+        );
+        await tools.executeTool(
+            'run_metric_query',
+            {
+                dimensions: ['orders_status'],
+                exploreName: 'orders',
+                filters: {
+                    rules: [
+                        {
+                            fieldId: 'orders_total',
+                            operator: 'gte',
+                            value: 50,
+                        },
+                    ],
+                },
+                metrics: ['orders_total'],
+                projectUuid: PROJECT_UUID,
+            },
+            allowAllPrincipal(),
+        );
+        expect(calls[0]?.body).toMatchObject({
+            filters: {
+                dimensions: {
+                    and: [
+                        {
+                            operator: 'equals',
+                            target: { fieldId: 'orders_status' },
+                            values: ['shipped'],
+                        },
+                    ],
+                },
+            },
+        });
+        expect(calls[1]?.body).toMatchObject({
+            filters: {
+                metrics: {
+                    and: [
+                        {
+                            operator: 'greaterThanOrEqual',
+                            target: { fieldId: 'orders_total' },
+                            values: [50],
+                        },
+                    ],
+                },
+            },
+        });
+    });
+
+    it('normalizes flat filters and sorts in run_underlying_data', async () => {
+        const { calls, tools } = setup();
+        await tools.executeTool(
+            'run_underlying_data',
+            {
+                filters: { orders_status: 'completed' },
+                projectUuid: PROJECT_UUID,
+                sorts: [{ fieldId: 'orders_created_at' }],
+                underlyingDataSourceQueryUuid: SOURCE_QUERY_UUID,
+            },
+            allowAllPrincipal(),
+        );
+        expect(calls[0]?.method).toBe('executeUnderlyingData');
+        expect(calls[0]?.body).toMatchObject({
+            filters: {
+                dimensions: {
+                    and: [
+                        {
+                            operator: 'equals',
+                            target: { fieldId: 'orders_status' },
+                            values: ['completed'],
+                        },
+                    ],
+                },
+            },
+            sorts: [{ descending: false, fieldId: 'orders_created_at' }],
+            underlyingDataSourceQueryUuid: SOURCE_QUERY_UUID,
         });
     });
 });

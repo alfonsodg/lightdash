@@ -2,12 +2,12 @@
 // transport-agnostic: it emits events and the host renders them (SSE,
 // stdio, tests). Policy stays with the tools; approvals suspend the run.
 import { z } from 'zod';
-import { getAgentBiConfig } from '../config/agentBiConfig';
 import type { AgentPrincipal } from '../auth/agentPrincipal';
 import type {
     CatalogDocument,
     CatalogVisibility,
 } from '../catalog/catalogIndexer';
+import { getAgentBiConfig } from '../config/agentBiConfig';
 import { evaluateCapability } from '../policy/capabilityPolicy';
 import type { AgentCapabilityToggles } from '../policy/capabilityPolicy';
 import { TOOL_CATALOG, type ToolCatalogAllDeps } from '../tools/toolCatalog';
@@ -28,7 +28,12 @@ import {
     type RuntimeOverrides,
     type RuntimePinnedContext,
 } from './agentPrompt';
-import type { LlmChatClient, LlmChatMessage, LlmChatResult } from './llmClient';
+import {
+    isMalformedToolCallJson,
+    type LlmChatClient,
+    type LlmChatMessage,
+    type LlmChatResult,
+} from './llmClient';
 import { compactThreadHistory } from './threadCompaction';
 
 export {
@@ -379,6 +384,8 @@ export const runAgentTurn = async (
         );
     }
 
+    const MAX_MALFORMED_TOOL_CALL_RETRIES = 2;
+    let malformedToolCallRetries = 0;
     let text: string | null = null;
     let turns = 0;
     for (;;) {
@@ -439,40 +446,67 @@ export const runAgentTurn = async (
         await refreshCatalogContext();
         trackUsage(result.usage);
         if (result.toolCalls.length === 0) {
-            text = result.content;
-            if (!streamedTextInTurn && text !== null) {
-                emit({ text, type: 'text_delta' });
+            if (isMalformedToolCallJson(result.content)) {
+                if (
+                    malformedToolCallRetries < MAX_MALFORMED_TOOL_CALL_RETRIES
+                ) {
+                    malformedToolCallRetries += 1;
+                    history.push({
+                        content: result.content ?? '',
+                        role: 'assistant',
+                    });
+                    history.push({
+                        content:
+                            'Your previous response contained malformed or incomplete tool_call JSON. Reply ONLY with valid JSON: either {"tool_call":{"name":"<tool>","arguments":{...}}} or {"final_answer":"<direct user response>"}.',
+                        role: 'user',
+                    });
+                } else {
+                    const message =
+                        'The model returned malformed tool call JSON after corrective retries.';
+                    emit({ message, type: 'error' });
+                    return {
+                        status: 'error',
+                        text: null,
+                        usage: { ...usage },
+                    };
+                }
+            } else {
+                text = result.content;
+                if (!streamedTextInTurn && text !== null) {
+                    emit({ text, type: 'text_delta' });
+                }
+                emit({
+                    status: 'completed',
+                    text,
+                    type: 'done',
+                    usage: { ...usage },
+                });
+                return { status: 'completed', text, usage: { ...usage } };
             }
-            emit({
-                status: 'completed',
-                text,
-                type: 'done',
-                usage: { ...usage },
+        } else {
+            history.push({
+                content: result.content,
+                role: 'assistant',
+                toolCalls: result.toolCalls.map((call) => ({
+                    arguments: call.arguments,
+                    id: call.id,
+                    name: call.name,
+                })),
             });
-            return { status: 'completed', text, usage: { ...usage } };
-        }
-        history.push({
-            content: result.content,
-            role: 'assistant',
-            toolCalls: result.toolCalls.map((call) => ({
-                arguments: call.arguments,
-                id: call.id,
-                name: call.name,
-            })),
-        });
-        for (const call of result.toolCalls) {
-            let parsed: unknown = {};
-            try {
-                parsed = JSON.parse(call.arguments);
-            } catch {
-                parsed = {};
+            for (const call of result.toolCalls) {
+                let parsed: unknown = {};
+                try {
+                    parsed = JSON.parse(call.arguments);
+                } catch {
+                    parsed = {};
+                }
+                if (NEEDS_APPROVAL.has(call.name)) {
+                    return suspendForApproval(call.name, parsed);
+                }
+                // Sequential: tool calls run in order so later calls see earlier results.
+                // eslint-disable-next-line no-await-in-loop
+                await executeAndRecord(call.name, parsed, call.id);
             }
-            if (NEEDS_APPROVAL.has(call.name)) {
-                return suspendForApproval(call.name, parsed);
-            }
-            // Sequential: tool calls run in order so later calls see earlier results.
-            // eslint-disable-next-line no-await-in-loop
-            await executeAndRecord(call.name, parsed, call.id);
         }
     }
 };
