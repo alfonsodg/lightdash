@@ -204,7 +204,11 @@ export async function loadPersonalizadoFilterOptions(
     config: DetalladoGoldConfig,
 ): Promise<PersonalizadoFilterOptions> {
     const f = config.fields;
-    const metric = f.totalHoras || explore.metrics[0]?.id || '';
+    const validMetrics = new Set(explore.metrics.map((m) => m.id));
+    const metric =
+        (f.totalHoras && validMetrics.has(f.totalHoras)
+            ? f.totalHoras
+            : explore.metrics[0]?.id) || '';
     if (!metric) {
         return {
             projects: [],

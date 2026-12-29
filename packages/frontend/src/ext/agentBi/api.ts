@@ -277,6 +277,55 @@ export interface AgentBiPresetTemplateItem {
     title: string;
 }
 
+export interface AgentBiPresetPersonalizadoDataset {
+    defaultCommandIndex?: number;
+    defaultFavoriteIds?: string[];
+    dimensionOptions?: AgentBiPresetSelectorOption[];
+    exploreName: string;
+    id: string;
+    label: string;
+    metricOptions?: AgentBiPresetSelectorOption[];
+    officialTemplates?: AgentBiPresetTemplateItem[];
+    seriesOptions?: AgentBiPresetSelectorOption[];
+    sourceLabel?: string;
+    subtitle?: string;
+    suggestedCommands?: Array<{
+        label: string;
+        spec: AgentBiPresetBuilderSpec;
+    }>;
+}
+
+export interface AgentBiPresetProgressConfig {
+    exploreName: string;
+    fields: {
+        actividadAvance?: string;
+        area: string;
+        disciplina: string;
+        documento?: string;
+        documentosCount: string;
+        fase: string;
+        faseCode?: string;
+        frente: string;
+        hhGanadas: string;
+        lineasCount: string;
+        metradoGanado: string;
+        partidaVenta?: string;
+        porcentajePonderado: string;
+        proyectoCode: string;
+        proyectoName: string;
+        semana: string;
+        unidadMetrado: string;
+    };
+    performanceNotice?: {
+        message: string;
+        pendingTables: string[];
+        title: string;
+    };
+    subtitle?: string;
+    tabLabel?: string;
+    title?: string;
+}
+
 export interface AgentBiExternalPreset {
     detallado?: {
         classification: {
@@ -321,6 +370,7 @@ export interface AgentBiExternalPreset {
         name: string;
     };
     personalizado?: {
+        datasets?: AgentBiPresetPersonalizadoDataset[];
         defaultCommandIndex?: number;
         defaultFavoriteIds?: string[];
         dimensionOptions?: AgentBiPresetSelectorOption[];
@@ -335,6 +385,7 @@ export interface AgentBiExternalPreset {
             spec: AgentBiPresetBuilderSpec;
         }>;
     };
+    progress?: AgentBiPresetProgressConfig;
 }
 
 /** Fetches optional externally configured Agent BI view presets for a project. */
