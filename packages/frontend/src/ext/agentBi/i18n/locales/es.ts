@@ -126,6 +126,7 @@ export const esMessages = {
     'viewMode.aria': 'Modo de vista BI',
     'viewMode.overview': 'General',
     'viewMode.focused': 'Detallado',
+    'viewMode.progress': 'Avance',
     'viewMode.workspace': 'Personalizado',
 
     // Vista General (#33)

@@ -83,9 +83,35 @@ const detalladoPresetSchema = z
     })
     .passthrough();
 
+/** Configurable Personalizado dataset entry allowing multiple explores per project. */
+const personalizadoDatasetSchema = z
+    .object({
+        defaultCommandIndex: z.number().int().nonnegative().optional(),
+        defaultFavoriteIds: z.array(z.string()).optional(),
+        dimensionOptions: z.array(selectorOptionSchema).optional(),
+        exploreName: z.string().min(1),
+        id: z.string().min(1),
+        label: z.string().min(1),
+        metricOptions: z.array(selectorOptionSchema).optional(),
+        officialTemplates: z.array(templateItemSchema).optional(),
+        seriesOptions: z.array(selectorOptionSchema).optional(),
+        sourceLabel: z.string().optional(),
+        subtitle: z.string().optional(),
+        suggestedCommands: z
+            .array(
+                z.object({
+                    label: z.string().min(1),
+                    spec: builderSpecSchema,
+                }),
+            )
+            .optional(),
+    })
+    .passthrough();
+
 /** Configurable Personalizado builder options, commands, and templates. */
 const personalizadoPresetSchema = z
     .object({
+        datasets: z.array(personalizadoDatasetSchema).optional(),
         defaultCommandIndex: z.number().int().nonnegative().optional(),
         defaultFavoriteIds: z.array(z.string()).optional(),
         dimensionOptions: z.array(selectorOptionSchema).optional(),
@@ -106,6 +132,44 @@ const personalizadoPresetSchema = z
     })
     .passthrough();
 
+/** Configurable initial Progress / Performance view mapping (#32). */
+const progressPresetSchema = z
+    .object({
+        exploreName: z.string().min(1),
+        fields: z
+            .object({
+                actividadAvance: z.string().optional(),
+                area: z.string(),
+                disciplina: z.string(),
+                documento: z.string().optional(),
+                documentosCount: z.string(),
+                fase: z.string(),
+                faseCode: z.string().optional(),
+                frente: z.string(),
+                hhGanadas: z.string(),
+                lineasCount: z.string(),
+                metradoGanado: z.string(),
+                partidaVenta: z.string().optional(),
+                porcentajePonderado: z.string(),
+                proyectoCode: z.string(),
+                proyectoName: z.string(),
+                semana: z.string(),
+                unidadMetrado: z.string(),
+            })
+            .passthrough(),
+        performanceNotice: z
+            .object({
+                message: z.string().min(1),
+                pendingTables: z.array(z.string()).default([]),
+                title: z.string().min(1),
+            })
+            .optional(),
+        subtitle: z.string().optional(),
+        tabLabel: z.string().optional(),
+        title: z.string().optional(),
+    })
+    .passthrough();
+
 /** Single external project preset definition. */
 export const externalPresetSchema = z
     .object({
@@ -122,6 +186,7 @@ export const externalPresetSchema = z
             })
             .optional(),
         personalizado: personalizadoPresetSchema.optional(),
+        progress: progressPresetSchema.optional(),
     })
     .passthrough();
 
