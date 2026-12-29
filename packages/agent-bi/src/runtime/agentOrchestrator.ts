@@ -29,6 +29,12 @@ import {
     type RuntimePinnedContext,
 } from './agentPrompt';
 import {
+    createFastLaneClient,
+    isFastLaneEligible,
+    type FastLane,
+    type LlmLane,
+} from './fastLane';
+import {
     isMalformedToolCallJson,
     type LlmChatClient,
     type LlmChatMessage,
@@ -90,6 +96,8 @@ export type OrchestratorEvent =
 
 export interface OrchestratorOutcome {
     approvalUuid?: string;
+    /** Set only when a fast lane is configured: the lane that finished the turn. */
+    lane?: LlmLane;
     status: 'approval_required' | 'completed' | 'error' | 'max_turns';
     text: string | null;
     usage: { completionTokens: number; promptTokens: number };
@@ -120,6 +128,8 @@ export interface OrchestratorDeps {
     authorizeContext?: () => Promise<void>;
     catalogMatches: CatalogDocument[];
     externalTools?: ExternalToolBinding[];
+    /** Optional fast model lane for simple single-metric questions (#30). */
+    fastLane?: FastLane | null;
     signal?: AbortSignal;
     getCatalogContext?: () => Promise<{
         catalogMatches: CatalogDocument[];
@@ -154,16 +164,37 @@ const DATA_QUERY_TOOLS = new Set([
 const FULL_TOOLKIT_INTENT_RE =
     /\b(crear|create|guardar|save|editar|edit|actualizar|update|borrar|delete|eliminar|dashboard|tablero|saved.?chart|export|csv|xlsx|sql|inspect|compose|underlying)\b/i;
 
-export const runAgentTurn = async (
-    input: OrchestratorDeps & {
-        onEvent: (event: OrchestratorEvent) => void;
-        resumeApproved?: {
-            approvalUuid: string;
-            input: unknown;
-            tool: string;
-        } | null;
-        userText: string;
-    },
+type AgentTurnInput = OrchestratorDeps & {
+    onEvent: (event: OrchestratorEvent) => void;
+    resumeApproved?: {
+        approvalUuid: string;
+        input: unknown;
+        tool: string;
+    } | null;
+    userText: string;
+};
+
+// The host may already have stored the current question in the thread, so a
+// single trailing user message with the same text is not a prior turn.
+const hasPriorTurns = (input: AgentTurnInput): boolean => {
+    const history = input.history ?? [];
+    const last = history.at(-1);
+    const prior =
+        last !== undefined &&
+        last.role === 'user' &&
+        last.content?.trim() === input.userText.trim()
+            ? history.slice(0, -1)
+            : history;
+    return prior.length > 0;
+};
+
+const needsFullToolkitFor = (input: AgentTurnInput): boolean =>
+    Boolean(input.resumeApproved) ||
+    FULL_TOOLKIT_INTENT_RE.test(input.userText);
+
+const runTurnLoop = async (
+    input: AgentTurnInput,
+    llm: LlmChatClient,
 ): Promise<OrchestratorOutcome> => {
     const emit = input.onEvent;
     const maxTurns = input.maxTurns ?? getAgentBiConfig().maxTurns;
@@ -176,9 +207,7 @@ export const runAgentTurn = async (
         usage.promptTokens += delta.promptTokens;
     };
 
-    const needsFullToolkit =
-        Boolean(input.resumeApproved) ||
-        FULL_TOOLKIT_INTENT_RE.test(input.userText);
+    const needsFullToolkit = needsFullToolkitFor(input);
     const allowedDataTools = new Set(DATA_QUERY_TOOLS);
     if (input.runtimeOverrides?.allowedSchemas?.length) {
         allowedDataTools.add('run_sql');
@@ -425,7 +454,7 @@ export const runAgentTurn = async (
         catalogCheckedSinceLastWork = false;
         let streamedTextInTurn = false;
         // eslint-disable-next-line no-await-in-loop
-        const result = await input.llm.complete({
+        const result = await llm.complete({
             messages: [
                 {
                     content: buildPrompt(
@@ -519,4 +548,43 @@ export const runAgentTurn = async (
             }
         }
     }
+};
+
+export const runAgentTurn = async (
+    input: AgentTurnInput,
+): Promise<OrchestratorOutcome> => {
+    const { fastLane } = input;
+    if (fastLane === undefined || fastLane === null) {
+        return runTurnLoop(input, input.llm);
+    }
+    const eligible = isFastLaneEligible({
+        attachmentCount: input.attachments?.length ?? 0,
+        externalToolCount: input.externalTools?.length ?? 0,
+        hasAllowedSchemas: Boolean(
+            input.runtimeOverrides?.allowedSchemas?.length,
+        ),
+        hasHistory: hasPriorTurns(input),
+        hasPinnedContext:
+            input.pinnedContext !== undefined && input.pinnedContext !== null,
+        needsFullToolkit: needsFullToolkitFor(input),
+        resumed: Boolean(input.resumeApproved),
+        userText: input.userText,
+    });
+    if (!eligible) {
+        const outcome = await runTurnLoop(input, input.llm);
+        return { ...outcome, lane: 'primary' };
+    }
+    const lanes = createFastLaneClient({
+        fast: fastLane,
+        onFallback: (reason) => {
+            input.onEvent({
+                message: `Fast model lane failed (${reason}); continuing on the primary model.`,
+                type: 'status',
+            });
+        },
+        primary: { llm: input.llm, model: input.model },
+    });
+    input.onEvent({ message: 'Using the fast model lane.', type: 'status' });
+    const outcome = await runTurnLoop(input, lanes.client);
+    return { ...outcome, lane: lanes.currentLane() };
 };

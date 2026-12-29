@@ -3,8 +3,10 @@ export {
     getAgentBiConfig,
     loadAgentBiConfig,
     resetAgentBiConfigCache,
+    resolveFastLaneConfig,
     type AgentBiConfig,
     type AgentBiEnv,
+    type FastLaneConfig,
 } from './config/agentBiConfig';
 export {
     externalPresetSchema,

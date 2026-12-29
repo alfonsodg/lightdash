@@ -55,6 +55,8 @@ jobs:
         run: |
           pnpm -F agent-bi run linter \
             src/catalog/index.ts \
+            src/config/agentBiConfig.test.ts \
+            src/config/agentBiConfig.ts \
             src/client/lightdashV2Client.test.ts \
             src/client/lightdashV2Client.ts \
             src/runtime/agentOrchestrator.catalog.test.ts \
@@ -64,6 +66,8 @@ jobs:
             src/runtime/agentPrompt.ts \
             src/runtime/approvalGate.test.ts \
             src/runtime/approvalGate.ts \
+            src/runtime/fastLane.test.ts \
+            src/runtime/fastLane.ts \
             src/tools/discoveryTools.test.ts \
             src/tools/discoveryTools.ts \
             src/tools/queryTools.test.ts \
@@ -77,6 +81,7 @@ jobs:
             src/models/AgentBiModel.ts \
             src/services/AgentBiCatalogIndex.test.ts \
             src/services/AgentBiCatalogIndex.ts \
+            src/services/AgentBiService.fastLane.test.ts \
             src/services/AgentBiService.test.ts \
             src/services/AgentBiService.ts \
             src/services/AgentBiTurnBootstrap.test.ts \
@@ -101,6 +106,7 @@ jobs:
           src/ext/threadsExtRouter.test.ts
           src/models/AgentBiModel.test.ts
           src/services/AgentBiCatalogIndex.test.ts
+          src/services/AgentBiService.fastLane.test.ts
           src/services/AgentBiService.test.ts
           src/services/AgentBiTurnBootstrap.test.ts
 

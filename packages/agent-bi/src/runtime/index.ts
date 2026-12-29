@@ -80,6 +80,14 @@ export {
     type OrchestratorOutcome,
 } from './agentOrchestrator';
 export {
+    createFastLaneClient,
+    FAST_LANE_MAX_QUESTION_CHARS,
+    isFastLaneEligible,
+    type FastLane,
+    type FastLaneEligibilityInput,
+    type LlmLane,
+} from './fastLane';
+export {
     createOpenAiChatClient,
     isMalformedToolCallJson,
     LlmChatError,

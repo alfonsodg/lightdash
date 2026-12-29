@@ -3,6 +3,7 @@ import {
     getAgentBiConfig,
     loadAgentBiConfig,
     resetAgentBiConfigCache,
+    resolveFastLaneConfig,
 } from './agentBiConfig';
 
 describe('loadAgentBiConfig', () => {
@@ -133,6 +134,62 @@ describe('loadAgentBiConfig', () => {
         }
         expect(message).toContain('maxRows');
         expect(message).not.toContain(secret);
+    });
+});
+
+describe('fast model lane configuration', () => {
+    it('stays disabled when no fast lane variables are set', () => {
+        const config = loadAgentBiConfig({
+            AGENT_LLM_BASE_URL: 'https://llm.example.com/v1',
+            AGENT_LLM_MODEL: 'large-model',
+        });
+        expect(config.fastLlmEndpoint).toBeUndefined();
+        expect(config.fastModel).toBeUndefined();
+        expect(resolveFastLaneConfig(config)).toBeNull();
+    });
+
+    it('needs both the endpoint and the model', () => {
+        expect(
+            resolveFastLaneConfig(
+                loadAgentBiConfig({
+                    AGENT_BI_FAST_LLM_ENDPOINT: 'https://fast.example.com/v1',
+                }),
+            ),
+        ).toBeNull();
+        expect(
+            resolveFastLaneConfig(
+                loadAgentBiConfig({ AGENT_BI_FAST_MODEL: 'small-model' }),
+            ),
+        ).toBeNull();
+    });
+
+    it('reads AGENT_BI_FAST_* first and reuses the primary key by default', () => {
+        const config = loadAgentBiConfig({
+            AGENT_BI_FAST_LLM_ENDPOINT: 'https://fast.example.com/v1',
+            AGENT_BI_FAST_MODEL: 'small-model',
+            AGENT_LLM_API_KEY: 'primary-key',
+            AGENT_LLM_FAST_BASE_URL: 'https://ignored.example.com/v1',
+            AGENT_LLM_FAST_MODEL: 'ignored-model',
+        });
+        expect(resolveFastLaneConfig(config)).toEqual({
+            apiKey: 'primary-key',
+            endpoint: 'https://fast.example.com/v1',
+            model: 'small-model',
+        });
+    });
+
+    it('accepts AGENT_LLM_FAST_* aliases and a dedicated key', () => {
+        const config = loadAgentBiConfig({
+            AGENT_BI_FAST_LLM_API_KEY: 'fast-key',
+            AGENT_LLM_API_KEY: 'primary-key',
+            AGENT_LLM_FAST_BASE_URL: 'https://fast.example.com/v1',
+            AGENT_LLM_FAST_MODEL: 'small-model',
+        });
+        expect(resolveFastLaneConfig(config)).toEqual({
+            apiKey: 'fast-key',
+            endpoint: 'https://fast.example.com/v1',
+            model: 'small-model',
+        });
     });
 });
 
