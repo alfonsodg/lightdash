@@ -61,7 +61,8 @@ describe('isFastLaneEligible', () => {
         expect(
             isFastLaneEligible(
                 eligibleInput({
-                    userText: '¿Cuántas horas se registraron en la semana 12?',
+                    userText:
+                        '¿Cuántos pedidos se registraron en la semana 12?',
                 }),
             ),
         ).toBe(true);
@@ -85,9 +86,9 @@ describe('isFastLaneEligible', () => {
         'What share of orders came from the north?',
         'Why did orders drop last week?',
         'Compare orders this week versus last week',
-        '¿Cuántas horas se registraron por día en la semana 12?',
-        '¿Qué cuadrilla gastó más horas en la semana 12?',
-        '¿Cuál fue el costo total en la semana 12?',
+        '¿Cuántos pedidos se registraron por día en la semana 12?',
+        '¿Qué tienda vendió más pedidos en la semana 12?',
+        '¿Cuál fue el ingreso total en la semana 12?',
         'How many orders? And how many refunds?',
         `How many orders were placed in ${'a very long period '.repeat(12)}?`,
     ])('keeps "%s" on the primary model', (userText) => {
