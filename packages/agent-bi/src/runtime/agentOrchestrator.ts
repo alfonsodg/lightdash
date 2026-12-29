@@ -238,6 +238,10 @@ export const runAgentTurn = async (
     let lastCatalogContext:
         | { catalogMatches: CatalogDocument[]; visibility: CatalogVisibility }
         | undefined;
+    // True between a visibility check and the next model or tool call. The
+    // model step that directly follows a tool result reuses the check made
+    // right after the tool instead of repeating it (#29).
+    let catalogCheckedSinceLastWork = false;
     const refreshCatalogContext = async () => {
         const current = await input.getCatalogContext?.();
         if (catalogVisibilitySeen) {
@@ -251,6 +255,7 @@ export const runAgentTurn = async (
             catalogVisibilitySeen = true;
             lastCatalogContext = current;
         }
+        catalogCheckedSinceLastWork = true;
         return current;
     };
     emit({ message: 'Starting turn.', type: 'status' });
@@ -264,6 +269,7 @@ export const runAgentTurn = async (
         await input.authorizeContext?.();
         const catalogContext =
             lastCatalogContext ?? (await refreshCatalogContext());
+        catalogCheckedSinceLastWork = false;
         emit({ id: toolCallId, input: toolInput, tool, type: 'tool_call' });
         const pushAssistantCallIfNeeded = (): void => {
             if (!recordAssistantCall) {
@@ -411,8 +417,12 @@ export const runAgentTurn = async (
         }
         turns += 1;
         // Sequential: each turn depends on the previous tool results.
-        // eslint-disable-next-line no-await-in-loop
-        const catalogContext = await refreshCatalogContext();
+        let catalogContext = lastCatalogContext;
+        if (!catalogCheckedSinceLastWork || catalogContext === undefined) {
+            // eslint-disable-next-line no-await-in-loop
+            catalogContext = await refreshCatalogContext();
+        }
+        catalogCheckedSinceLastWork = false;
         let streamedTextInTurn = false;
         // eslint-disable-next-line no-await-in-loop
         const result = await input.llm.complete({

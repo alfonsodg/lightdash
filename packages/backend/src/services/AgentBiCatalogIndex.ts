@@ -147,3 +147,134 @@ export const syncAgentBiCatalogIndex = async ({
         explores,
     );
 };
+
+export interface AgentBiCatalogSnapshot {
+    exploreNames: string[];
+    /** Changes whenever the project's compiled explores change. */
+    fingerprint: string;
+}
+
+// Every compile or refresh rewrites the project's cached_explore rows, and a
+// rewritten row gets a new xmin. Counting rows and hashing name:xmin pairs
+// detects added, removed and rewritten explores without reading their JSON.
+const CACHED_EXPLORE_FINGERPRINT_SQL = `SELECT count(*)::text || ':' || coalesce(md5(string_agg(name || ':' || xmin::text, ',' ORDER BY name)), '') AS fingerprint FROM cached_explore WHERE project_uuid = $1`;
+
+const readCachedExploreFingerprint = async (
+    agentBiModel: AgentBiModel,
+    projectUuid: string,
+): Promise<string | null> => {
+    try {
+        const { rows } = await agentBiModel.query(
+            CACHED_EXPLORE_FINGERPRINT_SQL,
+            [projectUuid],
+        );
+        const fingerprint = rows[0]?.fingerprint;
+        return typeof fingerprint === 'string' && fingerprint.length > 0
+            ? fingerprint
+            : null;
+    } catch {
+        return null;
+    }
+};
+
+const listCatalogExploreNames = async (
+    agentBiModel: AgentBiModel,
+    projectUuid: string,
+): Promise<string[]> => {
+    const { rows } = await agentBiModel.query(
+        'SELECT DISTINCT explore_name FROM agent_ext.catalog_index WHERE project_uuid = $1 AND explore_name <> $2 ORDER BY explore_name',
+        [projectUuid, ''],
+    );
+    return rows
+        .map((row) => row.explore_name)
+        .filter((name): name is string => typeof name === 'string');
+};
+
+const DEFAULT_CATALOG_SYNC_MAX_AGE_MS = 10 * 60 * 1000;
+
+/**
+ * Runs the catalog index sync when the compiled explores changed (or after
+ * `maxAgeMs` as a safety net) instead of on every visibility check (#29).
+ * Concurrent callers for one project share the same sync. When the
+ * fingerprint cannot be read, every call syncs, as before.
+ */
+export const createAgentBiCatalogIndexGate = ({
+    agentBiModel,
+    maxAgeMs = DEFAULT_CATALOG_SYNC_MAX_AGE_MS,
+    now = Date.now,
+    projectModel,
+}: {
+    agentBiModel: AgentBiModel;
+    maxAgeMs?: number;
+    now?: () => number;
+    projectModel: Pick<ProjectModel, 'findExploresFromCache'>;
+}) => {
+    const synced = new Map<
+        string,
+        AgentBiCatalogSnapshot & { syncedAt: number }
+    >();
+    const inFlight = new Map<string, Promise<AgentBiCatalogSnapshot>>();
+    let unversionedSyncs = 0;
+
+    const refresh = async (
+        projectUuid: string,
+    ): Promise<AgentBiCatalogSnapshot> => {
+        const fingerprint = await readCachedExploreFingerprint(
+            agentBiModel,
+            projectUuid,
+        );
+        const known = synced.get(projectUuid);
+        if (
+            fingerprint !== null &&
+            known !== undefined &&
+            known.fingerprint === fingerprint &&
+            now() - known.syncedAt < maxAgeMs
+        ) {
+            return {
+                exploreNames: known.exploreNames,
+                fingerprint: known.fingerprint,
+            };
+        }
+        await syncAgentBiCatalogIndex({
+            agentBiModel,
+            projectModel,
+            projectUuid,
+        });
+        const exploreNames = await listCatalogExploreNames(
+            agentBiModel,
+            projectUuid,
+        );
+        if (fingerprint === null) {
+            synced.delete(projectUuid);
+            unversionedSyncs += 1;
+            return {
+                exploreNames,
+                fingerprint: `unversioned:${unversionedSyncs}`,
+            };
+        }
+        synced.set(projectUuid, {
+            exploreNames,
+            fingerprint,
+            syncedAt: now(),
+        });
+        return { exploreNames, fingerprint };
+    };
+
+    return {
+        snapshot(projectUuid: string): Promise<AgentBiCatalogSnapshot> {
+            const pending = inFlight.get(projectUuid);
+            if (pending !== undefined) {
+                return pending;
+            }
+            const run = refresh(projectUuid).finally(() => {
+                inFlight.delete(projectUuid);
+            });
+            inFlight.set(projectUuid, run);
+            return run;
+        },
+    };
+};
+
+export type AgentBiCatalogIndexGate = ReturnType<
+    typeof createAgentBiCatalogIndexGate
+>;

@@ -89,6 +89,41 @@ const renderCatalogMatch = (document: CatalogDocument): string => {
     return `- ${names}: ${content}`;
 };
 
+const renderSkills = (skills: OrchestratorSkill[]): string =>
+    skills
+        .slice(0, MAX_SKILLS)
+        .map((skill) => {
+            const content =
+                skill.content.length > MAX_SKILL_CHARS
+                    ? `${skill.content.slice(0, MAX_SKILL_CHARS)}…`
+                    : skill.content;
+            return `### ${escapeUntrusted(skill.slug)}\n${escapeUntrusted(content)}`;
+        })
+        .join('\n\n');
+
+const renderVerifiedAnswers = (
+    verifiedAnswers: OrchestratorVerifiedAnswer[],
+): string =>
+    verifiedAnswers
+        .slice(0, 3)
+        .map((item) => {
+            const parts = [`Q: ${item.question}`];
+            if (item.exploreName) parts.push(`Explore: ${item.exploreName}`);
+            if (item.compiledSql) {
+                parts.push(`SQL: ${item.compiledSql.slice(0, 400)}`);
+            }
+            if (item.answerSummary) {
+                parts.push(`Summary: ${item.answerSummary.slice(0, 250)}`);
+            }
+            return `- ${parts.join(' | ')}`;
+        })
+        .join('\n');
+
+// Section order follows how often each part changes, so inference engines
+// with prompt prefix (KV) caching reuse the longest possible prefix (#29):
+// rules, project, persona, skills and tools stay the same across turns; the
+// session, memory, thread, query and live-view sections come after them.
+// Trust levels and <untrusted> wrappers are the same as before the reorder.
 export const buildSystemPrompt = (context: PromptContext): string => {
     const lines = [
         'You are an analytics copilot. Answer BI questions by calling the available tools.',
@@ -102,7 +137,6 @@ export const buildSystemPrompt = (context: PromptContext): string => {
         ...(context.projectUuid !== undefined && context.projectUuid !== ''
             ? [`- Active projectUuid: ${context.projectUuid}`]
             : []),
-        `## Tools\n${context.toolNames.join(', ')}`,
     ];
     if (
         context.persona !== undefined &&
@@ -113,23 +147,30 @@ export const buildSystemPrompt = (context: PromptContext): string => {
             `## Active Analyst Persona: ${escapeUntrusted(context.persona.name)}\n${escapeUntrusted(context.persona.instructions.slice(0, MAX_PERSONA_CHARS))}`,
         );
     }
+    if (context.skills.length > 0) {
+        lines.push(`## Active Project Skills\n${renderSkills(context.skills)}`);
+    }
+    // The offered tools differ between read-only and full-toolkit turns, so
+    // they come after the skills.
+    lines.push(`## Tools\n${context.toolNames.join(', ')}`);
+    const overrides = context.runtimeOverrides;
     if (
-        context.verifiedAnswers !== undefined &&
-        context.verifiedAnswers.length > 0
+        overrides !== undefined &&
+        overrides !== null &&
+        Array.isArray(overrides.allowedSchemas) &&
+        overrides.allowedSchemas.length > 0
     ) {
-        const examples = context.verifiedAnswers.slice(0, 3).map((item) => {
-            const parts = [`Q: ${item.question}`];
-            if (item.exploreName) parts.push(`Explore: ${item.exploreName}`);
-            if (item.compiledSql) {
-                parts.push(`SQL: ${item.compiledSql.slice(0, 400)}`);
-            }
-            if (item.answerSummary) {
-                parts.push(`Summary: ${item.answerSummary.slice(0, 250)}`);
-            }
-            return `- ${parts.join(' | ')}`;
-        });
         lines.push(
-            `## Verified Reference Answers\n${escapeUntrusted(examples.join('\n'))}`,
+            `Session allowed schemas: ${overrides.allowedSchemas.join(', ')}. Use inspect_warehouse_columns and run_sql with schema-qualified names (schema.table) and JOIN across tables in these schemas; do not query schemas outside this list.`,
+        );
+    }
+    if (
+        overrides !== undefined &&
+        overrides !== null &&
+        (overrides.locale === 'es' || overrides.locale === 'en')
+    ) {
+        lines.push(
+            `Response language: ${overrides.locale === 'es' ? 'Spanish' : 'English'}. Write answers, summaries, and table headers in this language.`,
         );
     }
     if (context.memories !== undefined && context.memories.length > 0) {
@@ -139,6 +180,18 @@ export const buildSystemPrompt = (context: PromptContext): string => {
             .join('\n');
         lines.push(
             `Remembered project & user conventions:\n<untrusted source="memories">\n${rendered}\n</untrusted>`,
+        );
+    }
+    if (context.attachments !== undefined && context.attachments.length > 0) {
+        const renderedAttachments = context.attachments
+            .slice(0, 4)
+            .map(
+                (att) =>
+                    `### ${escapeUntrusted(att.filename)}\n${escapeUntrusted(att.extractedText.slice(0, 3000))}`,
+            )
+            .join('\n\n');
+        lines.push(
+            `Thread uploaded file previews:\n<untrusted source="attachment">\n${renderedAttachments}\n</untrusted>`,
         );
     }
     if (
@@ -154,29 +207,13 @@ export const buildSystemPrompt = (context: PromptContext): string => {
             .join('\n\n');
         lines.push(`## Project Reference Documents\n${renderedDocs}`);
     }
-    if (context.attachments !== undefined && context.attachments.length > 0) {
-        const renderedAttachments = context.attachments
-            .slice(0, 4)
-            .map(
-                (att) =>
-                    `### ${escapeUntrusted(att.filename)}\n${escapeUntrusted(att.extractedText.slice(0, 3000))}`,
-            )
-            .join('\n\n');
+    if (
+        context.verifiedAnswers !== undefined &&
+        context.verifiedAnswers.length > 0
+    ) {
         lines.push(
-            `Thread uploaded file previews:\n<untrusted source="attachment">\n${renderedAttachments}\n</untrusted>`,
+            `## Verified Reference Answers\n${escapeUntrusted(renderVerifiedAnswers(context.verifiedAnswers))}`,
         );
-    }
-    if (context.skills.length > 0) {
-        const trimmedSkills = context.skills
-            .slice(0, MAX_SKILLS)
-            .map((skill) => {
-                const content =
-                    skill.content.length > MAX_SKILL_CHARS
-                        ? `${skill.content.slice(0, MAX_SKILL_CHARS)}…`
-                        : skill.content;
-                return `### ${escapeUntrusted(skill.slug)}\n${escapeUntrusted(content)}`;
-            });
-        lines.push(`## Active Project Skills\n${trimmedSkills.join('\n\n')}`);
     }
     if (context.catalogMatches.length > 0) {
         lines.push(
@@ -194,21 +231,7 @@ export const buildSystemPrompt = (context: PromptContext): string => {
             `Pinned context: ${context.pinnedContext.kind} "${context.pinnedContext.slug}".`,
         );
     }
-    const overrides = context.runtimeOverrides;
     if (overrides !== undefined && overrides !== null) {
-        if (
-            Array.isArray(overrides.allowedSchemas) &&
-            overrides.allowedSchemas.length > 0
-        ) {
-            lines.push(
-                `Session allowed schemas: ${overrides.allowedSchemas.join(', ')}. Use inspect_warehouse_columns and run_sql with schema-qualified names (schema.table) and JOIN across tables in these schemas; do not query schemas outside this list.`,
-            );
-        }
-        if (overrides.locale === 'es' || overrides.locale === 'en') {
-            lines.push(
-                `Response language: ${overrides.locale === 'es' ? 'Spanish' : 'English'}. Write answers, summaries, and table headers in this language.`,
-            );
-        }
         const parts: string[] = [];
         if (overrides.dateZoom !== undefined) {
             parts.push(`dateZoom=${overrides.dateZoom}`);

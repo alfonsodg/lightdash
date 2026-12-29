@@ -18,6 +18,7 @@ import {
 } from '../controllers/authentication';
 import Logger from '../logging/logger';
 import type { AgentBiService } from '../services/AgentBiService';
+import { createTurnCatalogVisibility } from './agentBiCatalogVisibility';
 import { resolvePreflightPrincipal } from './agentBiPreflight';
 
 const getService = (req: Request): AgentBiService =>
@@ -559,70 +560,52 @@ export const createThreadsExtRouter = (): Router => {
                 throw new ForbiddenError();
             }
             const service = getService(req);
-            const getCatalogVisibility = async () => {
-                const exploreNames =
-                    await service.getCatalogExploreNames(projectUuid);
-                const allowedExplores = new Set<string>();
-                const allowedFieldsByExplore = new Map<
-                    string,
-                    ReadonlySet<string>
-                >();
-                const projectService = req.services.getProjectService();
-                const { account } = req;
-                if (account === undefined) throw new ForbiddenError();
-                const visibleExplores = await Promise.all(
-                    exploreNames.map(async (exploreName) => {
-                        try {
-                            const explore = await projectService.getExplore(
-                                account,
-                                projectUuid,
-                                exploreName,
-                            );
-                            const fields = new Set<string>();
-                            for (const table of Object.values(explore.tables)) {
-                                for (const [fieldName, field] of Object.entries(
-                                    table.dimensions ?? {},
-                                )) {
-                                    if (!field.hidden) {
-                                        fields.add(
-                                            `${table.name}.${fieldName}`,
-                                        );
-                                    }
-                                }
-                                for (const [fieldName, field] of Object.entries(
-                                    table.metrics ?? {},
-                                )) {
-                                    if (!field.hidden) {
-                                        fields.add(
-                                            `${table.name}.${fieldName}`,
-                                        );
-                                    }
-                                }
-                            }
-                            return { exploreName, fields };
-                        } catch (error) {
-                            if (
-                                error instanceof AuthorizationError ||
-                                error instanceof ForbiddenError ||
-                                error instanceof NotFoundError
-                            ) {
-                                return undefined;
-                            }
-                            throw error;
-                        }
-                    }),
-                );
-                for (const visibleExplore of visibleExplores) {
-                    if (visibleExplore !== undefined) {
-                        allowedExplores.add(visibleExplore.exploreName);
-                        allowedFieldsByExplore.set(
-                            visibleExplore.exploreName,
-                            visibleExplore.fields,
+            // Resolved once per turn; again only if the explores change (#29).
+            const getCatalogVisibility = createTurnCatalogVisibility({
+                getSnapshot: async () => {
+                    if (req.account === undefined) throw new ForbiddenError();
+                    return service.getCatalogSnapshot(projectUuid);
+                },
+                loadVisibleFields: async (exploreName) => {
+                    const { account } = req;
+                    if (account === undefined) throw new ForbiddenError();
+                    const projectService = req.services.getProjectService();
+                    try {
+                        const explore = await projectService.getExplore(
+                            account,
+                            projectUuid,
+                            exploreName,
                         );
+                        const fields = new Set<string>();
+                        for (const table of Object.values(explore.tables)) {
+                            for (const [fieldName, field] of Object.entries(
+                                table.dimensions ?? {},
+                            )) {
+                                if (!field.hidden) {
+                                    fields.add(`${table.name}.${fieldName}`);
+                                }
+                            }
+                            for (const [fieldName, field] of Object.entries(
+                                table.metrics ?? {},
+                            )) {
+                                if (!field.hidden) {
+                                    fields.add(`${table.name}.${fieldName}`);
+                                }
+                            }
+                        }
+                        return fields;
+                    } catch (error) {
+                        if (
+                            error instanceof AuthorizationError ||
+                            error instanceof ForbiddenError ||
+                            error instanceof NotFoundError
+                        ) {
+                            return undefined;
+                        }
+                        throw error;
                     }
-                }
-                return { allowedExplores, allowedFieldsByExplore };
-            };
+                },
+            });
             const { pinnedContext, runtimeOverrides } = context.data;
             const authorizeContext = async (): Promise<void> => {
                 if (pinnedContext == null) return;
