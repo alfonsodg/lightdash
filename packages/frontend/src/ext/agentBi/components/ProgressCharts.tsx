@@ -72,7 +72,7 @@ export const ProgressWeeklyEarnedChart: FC<{
                     textStyle: { color: '#f8fafc', fontSize: 12 },
                 },
                 legend: { bottom: 0, textStyle: { fontSize: 11 } },
-                grid: { left: 52, right: 56, top: 20, bottom: 52 },
+                grid: { left: 54, right: 56, top: 30, bottom: 52 },
                 xAxis: {
                     type: 'category',
                     data: weeks.map((w) => `S${w}`),
@@ -153,7 +153,13 @@ export const ProgressFrontBarChart: FC<{
                     textStyle: { color: '#f8fafc', fontSize: 12 },
                     valueFormatter: (v: number) => `${fmtNum(v, 1)} HH`,
                 },
-                grid: { left: 155, right: 64, top: 14, bottom: 28 },
+                grid: {
+                    left: 16,
+                    right: 68,
+                    top: 14,
+                    bottom: 28,
+                    containLabel: true,
+                },
                 xAxis: {
                     type: 'value',
                     splitLine: {
@@ -166,7 +172,12 @@ export const ProgressFrontBarChart: FC<{
                 },
                 yAxis: {
                     type: 'category',
-                    data: top.map((i) => `${i.area} · ${i.frente}`),
+                    data: top.map((i) => {
+                        const label = `${i.area} · ${i.frente}`;
+                        return label.length > 34
+                            ? `${label.slice(0, 33)}…`
+                            : label;
+                    }),
                     axisLine: { show: false },
                     axisTick: { show: false },
                     axisLabel: { fontSize: 11, color: '#1e293b' },

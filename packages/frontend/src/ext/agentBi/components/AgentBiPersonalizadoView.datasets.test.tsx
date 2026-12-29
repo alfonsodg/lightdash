@@ -3,7 +3,24 @@ import { describe, expect, it, vi } from 'vitest';
 import MantineBaseProvider from '../../../providers/MantineBaseProvider';
 import { AgentBiPersonalizadoView } from './AgentBiPersonalizadoView';
 
-const { MOCK_PRESET } = vi.hoisted(() => ({
+const { MOCK_PRESET, mockFetchMetricPreview } = vi.hoisted(() => ({
+    mockFetchMetricPreview: vi.fn(
+        async (
+            _proj: unknown,
+            body: {
+                exploreName: string;
+                dimensions: string[];
+                metrics: string[];
+            },
+        ) => ({
+            results: {
+                columns: {},
+                dimensions: body.dimensions,
+                metrics: body.metrics,
+                rows: [],
+            },
+        }),
+    ),
     MOCK_PRESET: {
         id: 'multi-preset',
         label: 'Multi Dataset',
@@ -114,14 +131,9 @@ vi.mock('../api', async (importOriginal) => {
     const actual = (await importOriginal()) as Record<string, unknown>;
     return {
         ...actual,
-        fetchMetricPreview: vi.fn(async (_proj, body) => ({
-            results: {
-                columns: {},
-                dimensions: body.dimensions,
-                metrics: body.metrics,
-                rows: [],
-            },
-        })),
+        fetchMetricPreview: (
+            ...args: Parameters<typeof mockFetchMetricPreview>
+        ) => mockFetchMetricPreview(...args),
         fetchRemoteFavorites: vi.fn(async () => []),
         fetchRemoteTemplates: vi.fn(async () => []),
     };
@@ -204,5 +216,19 @@ describe('AgentBiPersonalizadoView datasets (#32)', () => {
             await screen.findByText('Source: fact_progress'),
         ).toBeInTheDocument();
         expect(screen.getByText('Earned Hours Weekly')).toBeInTheDocument();
+
+        const mismatchedCalls = mockFetchMetricPreview.mock.calls.filter(
+            ([, payload]) => {
+                const req = payload as {
+                    exploreName: string;
+                    metrics: string[];
+                };
+                return (
+                    req.exploreName === 'fact_progress' &&
+                    req.metrics.includes('worklogs_hours')
+                );
+            },
+        );
+        expect(mismatchedCalls).toEqual([]);
     });
 });

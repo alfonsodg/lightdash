@@ -388,9 +388,17 @@ export const AgentBiPersonalizadoView: FC<Props> = ({
         if (!goldProjectUuid || !targetExplore || !spec.metric || !spec.xAxis) {
             return;
         }
+        const validMetrics = new Set(targetExplore.metrics.map((m) => m.id));
+        const validDims = new Set(targetExplore.dimensions.map((d) => d.id));
+        if (!validMetrics.has(spec.metric) || !validDims.has(spec.xAxis)) {
+            return;
+        }
         let cancelled = false;
         setLoading(true);
-        const dims = spec.seriesBy ? [spec.xAxis, spec.seriesBy] : [spec.xAxis];
+        const dims =
+            spec.seriesBy && validDims.has(spec.seriesBy)
+                ? [spec.xAxis, spec.seriesBy]
+                : [spec.xAxis];
         void fetchMetricPreview(goldProjectUuid, {
             exploreName: targetExplore.name,
             dimensions: dims,
@@ -597,8 +605,21 @@ export const AgentBiPersonalizadoView: FC<Props> = ({
                                 value={activeDataset?.id ?? null}
                                 onChange={(v) => {
                                     if (!v) return;
+                                    const nextDs = datasets.find(
+                                        (d) => d.id === v,
+                                    );
                                     setActiveMode('builder');
                                     setSelectedDatasetId(v);
+                                    if (nextDs) {
+                                        const idx =
+                                            nextDs.defaultCommandIndex ?? 0;
+                                        const nextCmd =
+                                            nextDs.suggestedCommands?.[idx] ??
+                                            nextDs.suggestedCommands?.[0];
+                                        if (nextCmd) {
+                                            setSpec(nextCmd.spec);
+                                        }
+                                    }
                                     setFltCr('');
                                     setFltWeekFrom(null);
                                     setFltWeekTo(null);
