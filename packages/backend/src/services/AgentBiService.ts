@@ -28,6 +28,7 @@ import {
     requestApproval,
     resolveAgentPrincipal,
     resolveApproval,
+    resolveFastLaneConfig,
     runAgentTurn,
     searchCatalogDocuments,
     selectPresetForProject,
@@ -44,6 +45,7 @@ import {
     type EvalRunRecord,
     type ExternalPreset,
     type ExternalToolBinding,
+    type FastLane,
     type GovernanceStore,
     type LlmChatClient,
     type McpServerDeps,
@@ -550,6 +552,30 @@ export class AgentBiService extends BaseService {
         });
     }
 
+    /** The optional fast model lane (#30), or null when it is not configured. */
+    buildFastLlmLane(): FastLane | null {
+        const config = loadAgentBiConfig(process.env);
+        const fast = resolveFastLaneConfig(config);
+        if (fast === null) {
+            return null;
+        }
+        try {
+            return {
+                llm: createOpenAiChatClient({
+                    apiKey: fast.apiKey,
+                    baseUrl: fast.endpoint,
+                    model: fast.model,
+                    timeoutMs: config.llmTimeoutMs,
+                }),
+                model: fast.model,
+            };
+        } catch {
+            // A misconfigured fast lane (for example without a key) must not
+            // break turns: they stay on the primary model.
+            return null;
+        }
+    }
+
     async runThreadTurn(input: {
         access: {
             organizationUuid: string;
@@ -559,6 +585,8 @@ export class AgentBiService extends BaseService {
         authorizeContext?: () => Promise<void>;
         headers?: Record<string, string>;
         getCatalogVisibility?: () => Promise<CatalogVisibility>;
+        /** Overrides the configured fast lane; null disables it. */
+        fastLane?: FastLane | null;
         llm?: LlmChatClient;
         maxTurns?: number;
         model?: string;
@@ -794,6 +822,14 @@ export class AgentBiService extends BaseService {
         const catalog = createToolCatalog(
             this.buildToolDeps(input.headers ?? {}),
         );
+        // The fast lane is opt-in per deployment and never overrides a model
+        // the caller asked for (#30).
+        let fastLane: FastLane | null = null;
+        if (input.fastLane !== undefined) {
+            fastLane = input.fastLane;
+        } else if (input.llm === undefined && input.model === undefined) {
+            fastLane = this.buildFastLlmLane();
+        }
         const recordedEvents: OrchestratorEvent[] = [];
         const toolSteps: Array<{
             durationMs?: number;
@@ -827,6 +863,7 @@ export class AgentBiService extends BaseService {
             externalTools,
             history,
             knowledgeDocs: injectedKnowledgeDocs,
+            fastLane,
             llm: input.llm ?? this.buildLlmClient(),
             maxTurns: input.maxTurns,
             memories: injectedMemories,
@@ -930,10 +967,12 @@ export class AgentBiService extends BaseService {
                     .recordUsage({
                         completionTokens: outcome.usage.completionTokens,
                         model:
-                            input.model ??
-                            orgDefaultModel ??
-                            configuredModel ??
-                            'default',
+                            outcome.lane === 'fast' && fastLane !== null
+                                ? fastLane.model
+                                : (input.model ??
+                                  orgDefaultModel ??
+                                  configuredModel ??
+                                  'default'),
                         organizationUuid: access.organizationUuid,
                         projectUuid: input.projectUuid,
                         promptTokens: outcome.usage.promptTokens,

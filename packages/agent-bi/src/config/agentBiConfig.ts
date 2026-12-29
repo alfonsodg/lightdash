@@ -1,7 +1,8 @@
 import { z } from 'zod';
 
 // Operational configuration only (no rollout flag): scope is the database
-// schema name, the LLM endpoint/credentials/model, and row/timeout caps.
+// schema name, the LLM endpoint/credentials/model (plus an optional fast
+// model lane), and row/timeout caps.
 // Precedence is AGENT_BI_* env vars over the defaults below; the config is
 // read once at startup, so env changes require a process restart.
 const emptyToUndefined = (value: string | undefined): string | undefined => {
@@ -20,6 +21,11 @@ export const agentBiConfigSchema = z.object({
     llmEndpoint: z.string().trim().min(1).optional(),
     llmApiKey: z.string().min(1).optional(),
     model: z.string().trim().min(1).optional(),
+    // Optional fast model lane (#30): used only when both the endpoint and
+    // the model are set; the key defaults to llmApiKey.
+    fastLlmEndpoint: z.string().trim().min(1).optional(),
+    fastLlmApiKey: z.string().min(1).optional(),
+    fastModel: z.string().trim().min(1).optional(),
     presetsPath: z.string().trim().min(1).optional(),
     skillsPath: z.string().trim().min(1).optional(),
     llmTimeoutMs: positiveInt(60_000),
@@ -59,6 +65,15 @@ export function loadAgentBiConfig(
         model:
             emptyToUndefined(env.AGENT_BI_MODEL) ??
             emptyToUndefined(env.AGENT_LLM_MODEL),
+        fastLlmEndpoint:
+            emptyToUndefined(env.AGENT_BI_FAST_LLM_ENDPOINT) ??
+            emptyToUndefined(env.AGENT_LLM_FAST_BASE_URL),
+        fastLlmApiKey:
+            emptyToUndefined(env.AGENT_BI_FAST_LLM_API_KEY) ??
+            emptyToUndefined(env.AGENT_LLM_FAST_API_KEY),
+        fastModel:
+            emptyToUndefined(env.AGENT_BI_FAST_MODEL) ??
+            emptyToUndefined(env.AGENT_LLM_FAST_MODEL),
         presetsPath: emptyToUndefined(env.AGENT_BI_PRESETS_PATH),
         skillsPath: emptyToUndefined(env.AGENT_BI_SKILLS_PATH),
         llmTimeoutMs:
@@ -96,6 +111,29 @@ export function loadAgentBiConfig(
         throw new Error(`Invalid agent-bi configuration: ${details}`);
     }
     return parsed.data;
+}
+
+export interface FastLaneConfig {
+    apiKey: string;
+    endpoint: string;
+    model: string;
+}
+
+/** The fast lane settings, or null when the lane is not fully configured. */
+export function resolveFastLaneConfig(
+    config: AgentBiConfig,
+): FastLaneConfig | null {
+    if (
+        config.fastLlmEndpoint === undefined ||
+        config.fastModel === undefined
+    ) {
+        return null;
+    }
+    return {
+        apiKey: config.fastLlmApiKey ?? config.llmApiKey ?? '',
+        endpoint: config.fastLlmEndpoint,
+        model: config.fastModel,
+    };
 }
 
 let cachedConfig: AgentBiConfig | undefined;
