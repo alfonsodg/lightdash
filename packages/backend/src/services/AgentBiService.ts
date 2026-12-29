@@ -48,9 +48,7 @@ import {
     type LlmChatClient,
     type McpServerDeps,
     type MemoryRecord,
-    type OrchestratorAttachment,
     type OrchestratorEvent,
-    type OrchestratorKnowledgeDoc,
     type OrchestratorOutcome,
     type RawSqlGuardrails,
     type ResearchRunRecord,
@@ -75,7 +73,11 @@ import {
 import type { Request } from 'express';
 import type { AgentBiModel } from '../models/AgentBiModel';
 import type { ProjectModel } from '../models/ProjectModel/ProjectModel';
-import { syncAgentBiCatalogIndex } from './AgentBiCatalogIndex';
+import {
+    createAgentBiCatalogIndexGate,
+    type AgentBiCatalogIndexGate,
+    type AgentBiCatalogSnapshot,
+} from './AgentBiCatalogIndex';
 import {
     assertApprovedResumeContext,
     createContentValidators,
@@ -86,6 +88,7 @@ import {
     toOrchestratorSkills,
     toThreadHistory,
 } from './AgentBiServiceHelpers';
+import { loadTurnBootstrap } from './AgentBiTurnBootstrap';
 import { BaseService } from './BaseService';
 import {
     distillThreadMemoriesHelper,
@@ -111,6 +114,8 @@ export class AgentBiService extends BaseService {
     private readonly siteUrl: string;
 
     private readonly validators: ContentValidators;
+
+    private readonly catalogIndexGate: AgentBiCatalogIndexGate;
 
     private readonly catalogDocsCache = new Map<
         string,
@@ -141,6 +146,10 @@ export class AgentBiService extends BaseService {
         this.projectModel = projectModel;
         this.siteUrl = siteUrl.replace(/\/+$/, '');
         this.validators = createContentValidators();
+        this.catalogIndexGate = createAgentBiCatalogIndexGate({
+            agentBiModel,
+            projectModel,
+        });
     }
 
     buildMcpServerDeps(req: Request): McpServerDeps {
@@ -518,19 +527,17 @@ export class AgentBiService extends BaseService {
         }).map((hit) => hit.document);
     }
 
+    /**
+     * Explore names in the catalog index plus a fingerprint of the compiled
+     * explores. The index is synced only when that fingerprint changes (#29).
+     */
+    getCatalogSnapshot(projectUuid: string): Promise<AgentBiCatalogSnapshot> {
+        return this.catalogIndexGate.snapshot(projectUuid);
+    }
+
     async getCatalogExploreNames(projectUuid: string): Promise<string[]> {
-        await syncAgentBiCatalogIndex({
-            agentBiModel: this.agentBiModel,
-            projectModel: this.projectModel,
-            projectUuid,
-        });
-        const { rows } = await this.agentBiModel.query(
-            'SELECT DISTINCT explore_name FROM agent_ext.catalog_index WHERE project_uuid = $1 AND explore_name <> $2 ORDER BY explore_name',
-            [projectUuid, ''],
-        );
-        return rows
-            .map((row) => row.explore_name)
-            .filter((name): name is string => typeof name === 'string');
+        const { exploreNames } = await this.getCatalogSnapshot(projectUuid);
+        return exploreNames;
     }
 
     buildLlmClient(): LlmChatClient {
@@ -660,13 +667,39 @@ export class AgentBiService extends BaseService {
             }
         }
 
-        const history = toThreadHistory(
-            await store.listMessages(thread.threadUuid, access),
-        );
+        const catalogQuery =
+            input.userText ??
+            (input.resumeApproved === undefined
+                ? ''
+                : JSON.stringify(input.resumeApproved.input ?? null));
         const skillStore = this.getSkillStore();
-        const dbSkills = toOrchestratorSkills(
-            await skillStore.listSkills({ projectUuid: input.projectUuid }),
-        );
+        // Independent turn lookups run together; org settings are read once
+        // per turn (#29).
+        const [messages, skillRecords, bootstrap] = await Promise.all([
+            store.listMessages(thread.threadUuid, access),
+            skillStore.listSkills({ projectUuid: input.projectUuid }),
+            input.llm === undefined
+                ? loadTurnBootstrap(
+                      {
+                          governanceStore: this.getGovernanceStore(),
+                          personaStore: this.getAgentPersonaStore(),
+                          verifiedAnswerStore: this.getVerifiedAnswerStore(),
+                          wave3Store: this.getWave3Store(),
+                          wave4Store: this.getWave4Store(),
+                      },
+                      {
+                          catalogQuery,
+                          organizationUuid: access.organizationUuid,
+                          personaUuid: input.runtimeOverrides?.personaUuid,
+                          projectUuid: input.projectUuid,
+                          threadUuid: thread.threadUuid,
+                          userUuid: input.principal.userUuid,
+                      },
+                  )
+                : null,
+        ]);
+        const history = toThreadHistory(messages);
+        const dbSkills = toOrchestratorSkills(skillRecords);
         const {
             catalogSearchLimit,
             model: configuredModel,
@@ -678,133 +711,32 @@ export class AgentBiService extends BaseService {
             ...dbSkills,
             ...fileSkills.filter((s) => !dbSkillSlugs.has(s.slug)),
         ];
-        const catalogQuery =
-            input.userText ??
-            (input.resumeApproved === undefined
-                ? ''
-                : JSON.stringify(input.resumeApproved.input ?? null));
-        let activePersona: {
-            allowedExplores: string[];
-            instructions: string;
-            name: string;
-        } | null = null;
-        let matchedVerifiedAnswers: Array<{
-            answerSummary: string;
-            compiledSql: string | null;
-            exploreName: string | null;
-            question: string;
-        }> = [];
-        let effectiveToggles = defaultCapabilityToggles();
-        let orgDefaultModel: string | null = null;
-        let injectedMemories: string[] = [];
-        let injectedKnowledgeDocs: OrchestratorKnowledgeDoc[] = [];
-        let injectedAttachments: OrchestratorAttachment[] = [];
+        const activePersona = bootstrap?.activePersona ?? null;
+        const matchedVerifiedAnswers = bootstrap?.verifiedAnswers ?? [];
+        const effectiveToggles =
+            bootstrap?.capabilityToggles ?? defaultCapabilityToggles();
+        const orgDefaultModel = bootstrap?.orgDefaultModel ?? null;
+        const injectedMemories = bootstrap?.memories ?? [];
+        const injectedKnowledgeDocs = bootstrap?.knowledgeDocs ?? [];
+        const injectedAttachments = bootstrap?.attachments ?? [];
+        const autoMemoryEnabled = bootstrap?.autoMemoryEnabled ?? true;
         let externalTools: ExternalToolBinding[] = [];
-        let autoMemoryEnabled = true;
-        if (input.llm === undefined) {
+        if (bootstrap !== null && bootstrap.externalMcpConfigs.length > 0) {
             try {
-                const personaStore = this.getAgentPersonaStore();
-                const found = input.runtimeOverrides?.personaUuid
-                    ? await personaStore.get(
-                          input.projectUuid,
-                          input.runtimeOverrides.personaUuid,
-                      )
-                    : await personaStore.getDefault(input.projectUuid);
-                if (found) {
-                    activePersona = {
-                        allowedExplores: found.allowedExplores,
-                        instructions: found.instructions,
-                        name: found.name,
-                    };
-                }
-            } catch {
-                // Best-effort persona lookup (table may not exist in older schemas).
-            }
-            try {
-                const hits = await this.getVerifiedAnswerStore().search(
-                    input.projectUuid,
-                    catalogQuery,
-                    3,
+                externalTools = await discoverExternalMcpToolBindings(
+                    bootstrap.externalMcpConfigs,
+                    async (serverName, remoteTool) => {
+                        await this.recordWorkspaceAudit({
+                            action: 'external_mcp.call',
+                            actorUuid: input.principal.userUuid,
+                            metadata: { remoteTool, serverName },
+                            organizationUuid: access.organizationUuid,
+                            projectUuid: input.projectUuid,
+                        });
+                    },
                 );
-                matchedVerifiedAnswers = hits.map((h) => ({
-                    answerSummary: h.answerSummary,
-                    compiledSql: h.compiledSql,
-                    exploreName: h.exploreName,
-                    question: h.question,
-                }));
             } catch {
-                // Best-effort verified answers retrieval.
-            }
-            try {
-                const orgCfg = await this.getGovernanceStore().getOrgSettings(
-                    access.organizationUuid,
-                );
-                if (orgCfg) {
-                    effectiveToggles = {
-                        ...effectiveToggles,
-                        ...orgCfg.capabilityToggles,
-                    };
-                    orgDefaultModel = orgCfg.defaultModel;
-                }
-            } catch {
-                // Best-effort org governance settings lookup.
-            }
-            try {
-                const orgCfg = await this.getGovernanceStore().getOrgSettings(
-                    access.organizationUuid,
-                );
-                if (orgCfg && orgCfg.capabilityToggles.auto_memory === false) {
-                    autoMemoryEnabled = false;
-                }
-            } catch {
-                // Keep default auto_memory=true.
-            }
-            try {
-                const wave3 = this.getWave3Store();
-                const wave4 = this.getWave4Store();
-                const [mems, docs, attachments, mcpConfigs] = await Promise.all(
-                    [
-                        wave3.listMemories(
-                            input.projectUuid,
-                            input.principal.userUuid,
-                        ),
-                        wave3.findRelevantKnowledgeDocs(
-                            input.projectUuid,
-                            catalogQuery,
-                            4,
-                        ),
-                        wave4.listThreadAttachments(
-                            input.projectUuid,
-                            thread.threadUuid,
-                        ),
-                        wave4.listEnabledExternalMcps(input.projectUuid),
-                    ],
-                );
-                injectedMemories = mems.map((item) => item.content);
-                injectedKnowledgeDocs = docs.map((doc) => ({
-                    content: doc.content,
-                    title: doc.title,
-                }));
-                injectedAttachments = attachments.map((att) => ({
-                    extractedText: att.extractedText,
-                    filename: att.filename,
-                }));
-                if (mcpConfigs.length > 0) {
-                    externalTools = await discoverExternalMcpToolBindings(
-                        mcpConfigs,
-                        async (serverName, remoteTool) => {
-                            await this.recordWorkspaceAudit({
-                                action: 'external_mcp.call',
-                                actorUuid: input.principal.userUuid,
-                                metadata: { remoteTool, serverName },
-                                organizationUuid: access.organizationUuid,
-                                projectUuid: input.projectUuid,
-                            });
-                        },
-                    );
-                }
-            } catch {
-                // Best-effort Wave 3/4 memory, knowledge, attachment & external MCP binding.
+                // Best-effort external MCP binding.
             }
         }
         const personaScopeSet =

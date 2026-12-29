@@ -135,7 +135,10 @@ describe('threadsExtRouter threads', () => {
                 };
             },
         );
-        const getCatalogExploreNames = vi.fn(async () => ['orders', 'private']);
+        const getCatalogSnapshot = vi.fn(async () => ({
+            exploreNames: ['orders', 'private'],
+            fingerprint: 'fp-1',
+        }));
         const runThreadTurn = vi.fn(
             async (input: {
                 getCatalogVisibility: () => Promise<{
@@ -145,6 +148,8 @@ describe('threadsExtRouter threads', () => {
                 onEvent: (event: { type: 'done' }) => void;
             }) => {
                 const visibility = await input.getCatalogVisibility();
+                await input.getCatalogVisibility();
+                await input.getCatalogVisibility();
                 expect(visibility.allowedExplores).toEqual(new Set(['orders']));
                 expect(visibility.allowedFieldsByExplore.get('orders')).toEqual(
                     new Set(['orders.status', 'orders.revenue']),
@@ -156,7 +161,7 @@ describe('threadsExtRouter threads', () => {
             account: buildAccount(),
             projectService: { getExplore },
             service: {
-                getCatalogExploreNames,
+                getCatalogSnapshot,
                 isProjectAuditor: () => false,
                 requireProjectViewer: async () => ({
                     organizationUuid: '11111111-1111-4111-8111-111111111111',
@@ -177,7 +182,9 @@ describe('threadsExtRouter threads', () => {
             const responseText = await response.text();
             expect(response.status).toBe(200);
             expect(responseText).not.toContain('event: error');
+            // Three checks in the turn resolve explore permissions once (#29).
             expect(getExplore).toHaveBeenCalledTimes(2);
+            expect(getCatalogSnapshot).toHaveBeenCalledTimes(3);
             expect(runThreadTurn).toHaveBeenCalledOnce();
         } finally {
             await stopApp(server);
