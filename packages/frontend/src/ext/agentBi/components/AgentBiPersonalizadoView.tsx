@@ -151,7 +151,17 @@ export const AgentBiPersonalizadoView: FC<Props> = ({
         event.currentTarget.value = '';
     };
     const { preset } = useAgentBiPresets(goldProjectUuid);
-    const pConfig = preset?.personalizado;
+    const rootPConfig = preset?.personalizado;
+    const datasets = useMemo(
+        () => rootPConfig?.datasets ?? [],
+        [rootPConfig?.datasets],
+    );
+    const [selectedDatasetId, setSelectedDatasetId] = useState<string>('');
+    const activeDataset = useMemo(() => {
+        if (datasets.length === 0) return undefined;
+        return datasets.find((d) => d.id === selectedDatasetId) ?? datasets[0];
+    }, [datasets, selectedDatasetId]);
+    const pConfig = activeDataset ?? rootPConfig;
 
     const targetExplore = useMemo(() => {
         if (pConfig?.exploreName) {
@@ -217,12 +227,20 @@ export const AgentBiPersonalizadoView: FC<Props> = ({
         suggestedCommands,
     ]);
 
+    const lastDatasetIdRef = useRef<string | undefined>(undefined);
     const [spec, setSpec] = useState<BuilderSpec>(initialSpec);
     useEffect(() => {
         if (!spec.metric && initialSpec.metric) {
             setSpec(initialSpec);
         }
     }, [initialSpec, spec.metric]);
+    useEffect(() => {
+        const nextId = activeDataset?.id;
+        if (nextId && nextId !== lastDatasetIdRef.current) {
+            lastDatasetIdRef.current = nextId;
+            setSpec(initialSpec);
+        }
+    }, [activeDataset?.id, initialSpec]);
 
     const [loading, setLoading] = useState(false);
     const [rows, setRows] = useState<Array<Record<string, unknown>>>([]);
@@ -370,9 +388,17 @@ export const AgentBiPersonalizadoView: FC<Props> = ({
         if (!goldProjectUuid || !targetExplore || !spec.metric || !spec.xAxis) {
             return;
         }
+        const validMetrics = new Set(targetExplore.metrics.map((m) => m.id));
+        const validDims = new Set(targetExplore.dimensions.map((d) => d.id));
+        if (!validMetrics.has(spec.metric) || !validDims.has(spec.xAxis)) {
+            return;
+        }
         let cancelled = false;
         setLoading(true);
-        const dims = spec.seriesBy ? [spec.xAxis, spec.seriesBy] : [spec.xAxis];
+        const dims =
+            spec.seriesBy && validDims.has(spec.seriesBy)
+                ? [spec.xAxis, spec.seriesBy]
+                : [spec.xAxis];
         void fetchMetricPreview(goldProjectUuid, {
             exploreName: targetExplore.name,
             dimensions: dims,
@@ -567,6 +593,42 @@ export const AgentBiPersonalizadoView: FC<Props> = ({
                         <Text fw={700} size="md">
                             Constructor
                         </Text>
+                        {datasets.length > 1 && (
+                            <Select
+                                aria-label="Fuente / Explore"
+                                data={datasets.map((d) => ({
+                                    label: d.label,
+                                    value: d.id,
+                                }))}
+                                label="FUENTE / MODELO"
+                                size="xs"
+                                value={activeDataset?.id ?? null}
+                                onChange={(v) => {
+                                    if (!v) return;
+                                    const nextDs = datasets.find(
+                                        (d) => d.id === v,
+                                    );
+                                    setActiveMode('builder');
+                                    setSelectedDatasetId(v);
+                                    if (nextDs) {
+                                        const idx =
+                                            nextDs.defaultCommandIndex ?? 0;
+                                        const nextCmd =
+                                            nextDs.suggestedCommands?.[idx] ??
+                                            nextDs.suggestedCommands?.[0];
+                                        if (nextCmd) {
+                                            setSpec(nextCmd.spec);
+                                        }
+                                    }
+                                    setFltCr('');
+                                    setFltWeekFrom(null);
+                                    setFltWeekTo(null);
+                                    setFltDisc('');
+                                    setFltCat('');
+                                    setFltFrente('');
+                                }}
+                            />
+                        )}
                         <Select
                             data={metricOptions}
                             label="MÉTRICA"

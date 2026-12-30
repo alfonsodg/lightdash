@@ -244,4 +244,110 @@ describe('externalPresetsLoader', () => {
             loaded?.presets[0]?.detallado?.classification.adicionalCodePrefix,
         ).toBe('ADD-');
     });
+
+    it('loads progress preset config and multi-dataset personalizado definitions (#32)', () => {
+        const dir = makeTempDir();
+        const filePath = path.join(dir, 'presets.json');
+        fs.writeFileSync(
+            filePath,
+            JSON.stringify({
+                presets: [
+                    {
+                        id: 'progress-preset',
+                        label: 'Operations + Progress',
+                        matchExplore: 'fact_progress',
+                        personalizado: {
+                            datasets: [
+                                {
+                                    exploreName: 'fact_worklogs',
+                                    id: 'worklogs',
+                                    label: 'Worklogs',
+                                    metricOptions: [
+                                        {
+                                            label: 'Hours',
+                                            value: 'fact_worklogs_total_hours',
+                                        },
+                                    ],
+                                },
+                                {
+                                    exploreName: 'fact_progress',
+                                    id: 'progress',
+                                    label: 'Progress',
+                                    metricOptions: [
+                                        {
+                                            label: 'Earned Hours',
+                                            value: 'fact_progress_earned_hours',
+                                        },
+                                    ],
+                                    suggestedCommands: [
+                                        {
+                                            label: 'Physical by unit',
+                                            spec: {
+                                                chartType: 'bar',
+                                                metric: 'fact_progress_quantity',
+                                                seriesBy: 'fact_progress_unit',
+                                                title: 'Physical Quantity by Unit',
+                                                topN: 12,
+                                                xAxis: 'dim_period_week',
+                                            },
+                                        },
+                                    ],
+                                },
+                            ],
+                            exploreName: 'fact_worklogs',
+                        },
+                        progress: {
+                            exploreName: 'fact_progress',
+                            fields: {
+                                actividadAvance: 'dim_credit_rule_activity',
+                                area: 'dim_area_name',
+                                disciplina: 'dim_discipline_name',
+                                documento: 'fact_progress_doc_code',
+                                documentosCount: 'fact_progress_docs_count',
+                                fase: 'dim_phase_name',
+                                faseCode: 'dim_phase_code',
+                                frente: 'dim_front_name',
+                                hhGanadas: 'fact_progress_earned_hours',
+                                lineasCount: 'fact_progress_lines_count',
+                                metradoGanado: 'fact_progress_quantity',
+                                partidaVenta: 'dim_work_item_name',
+                                porcentajePonderado: 'fact_progress_weighted_pct',
+                                proyectoCode: 'dim_project_code',
+                                proyectoName: 'dim_project_name',
+                                semana: 'dim_period_week',
+                                unidadMetrado: 'fact_progress_unit',
+                            },
+                            performanceNotice: {
+                                message:
+                                    'Official PF and SPI require OT/Forecast tables.',
+                                pendingTables: [
+                                    'fct_metrado_ot',
+                                    'fct_programado',
+                                    'fct_forecast',
+                                ],
+                                title: 'Performance metrics pending ETL',
+                            },
+                            tabLabel: 'Progress',
+                        },
+                    },
+                ],
+                version: '1.0',
+            }),
+            'utf8',
+        );
+
+        const loaded = loadExternalPresets(filePath);
+        expect(loaded).not.toBeNull();
+        expect(loaded?.presets[0]?.progress?.exploreName).toBe('fact_progress');
+        expect(loaded?.presets[0]?.progress?.fields.hhGanadas).toBe(
+            'fact_progress_earned_hours',
+        );
+        expect(
+            loaded?.presets[0]?.progress?.performanceNotice?.pendingTables,
+        ).toEqual(['fct_metrado_ot', 'fct_programado', 'fct_forecast']);
+        expect(loaded?.presets[0]?.personalizado?.datasets).toHaveLength(2);
+        expect(
+            loaded?.presets[0]?.personalizado?.datasets?.[1]?.exploreName,
+        ).toBe('fact_progress');
+    });
 });

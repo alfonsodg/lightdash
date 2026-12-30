@@ -63,6 +63,7 @@ import AgentBiOverviewBoard, {
 } from '../components/AgentBiOverviewBoard';
 import { AgentBiPersonalizadoView } from '../components/AgentBiPersonalizadoView';
 import { AgentBiPersonasModal } from '../components/AgentBiPersonasModal';
+import { AgentBiProgressView } from '../components/AgentBiProgressView';
 import {
     deriveChartTitle,
     parseAgentBiQueryPreview,
@@ -210,7 +211,16 @@ const AgentBiWorkspacePage: FC<Props> = ({ dashboardContext = null }) => {
         goldProjectUuid,
         hasGold,
         isLoading: loadingGold,
+        preset: goldPreset,
     } = useGoldProjectUuid(projectUuid);
+    const hasProgressView = Boolean(
+        goldPreset?.progress?.exploreName &&
+        goldExplores.some(
+            (e) =>
+                e.name.toLowerCase() ===
+                goldPreset.progress?.exploreName.toLowerCase(),
+        ),
+    );
     const activeProjectUuid = loadingGold ? '' : goldProjectUuid;
     const { locale, setLocale, t } = useAgentBiLocale();
     const {
@@ -256,7 +266,7 @@ const AgentBiWorkspacePage: FC<Props> = ({ dashboardContext = null }) => {
     const [skillsOpen, setSkillsOpen] = useState(false);
     const [builderOpen, setBuilderOpen] = useState(false);
     const [viewMode, setViewMode] = useState<
-        'overview' | 'focused' | 'workspace'
+        'overview' | 'focused' | 'progress' | 'workspace'
     >('overview');
     const [focusedCard, setFocusedCard] = useState<FocusedCardTarget | null>(
         null,
@@ -1080,8 +1090,11 @@ const AgentBiWorkspacePage: FC<Props> = ({ dashboardContext = null }) => {
                     value={viewMode}
                     onChange={(val) =>
                         setViewMode(
-                            (val as 'overview' | 'focused' | 'workspace') ??
-                                'workspace',
+                            (val as
+                                | 'overview'
+                                | 'focused'
+                                | 'progress'
+                                | 'workspace') ?? 'workspace',
                         )
                     }
                     data={[
@@ -1093,6 +1106,16 @@ const AgentBiWorkspacePage: FC<Props> = ({ dashboardContext = null }) => {
                             label: t('viewMode.focused'),
                             value: 'focused',
                         },
+                        ...(hasProgressView
+                            ? [
+                                  {
+                                      label:
+                                          goldPreset?.progress?.tabLabel ??
+                                          t('viewMode.progress'),
+                                      value: 'progress',
+                                  },
+                              ]
+                            : []),
                         {
                             label: t('viewMode.workspace'),
                             value: 'workspace',
@@ -1189,6 +1212,59 @@ const AgentBiWorkspacePage: FC<Props> = ({ dashboardContext = null }) => {
                             void handleExplainCard(card, followUp)
                         }
                         projectUuid={projectUuid}
+                    />
+                </Stack>
+            ) : viewMode === 'progress' && hasProgressView ? (
+                <Stack p="md" className={classes.canvas}>
+                    <AgentBiProgressView
+                        projectUuid={projectUuid}
+                        onExplainSummary={(q) =>
+                            void handleExplainCard(
+                                {
+                                    id: 'progress-summary',
+                                    metadata: { showTableBelow: true },
+                                    mode: 'bar',
+                                    preview: {
+                                        columns: {},
+                                        dimensions: [],
+                                        metrics: [],
+                                        rows: [],
+                                    },
+                                    title:
+                                        goldPreset?.progress?.title ??
+                                        t('viewMode.progress'),
+                                },
+                                q,
+                            )
+                        }
+                    />
+                    <AgentBiFloatingAssistant
+                        contextLabel={
+                            goldPreset?.progress?.tabLabel ??
+                            t('viewMode.progress')
+                        }
+                        explaining={explaining}
+                        messages={explainerByCard['progress-summary'] ?? []}
+                        onSendMessage={(q) =>
+                            void handleExplainCard(
+                                {
+                                    id: 'progress-summary',
+                                    metadata: { showTableBelow: true },
+                                    mode: 'bar',
+                                    preview: {
+                                        columns: {},
+                                        dimensions: [],
+                                        metrics: [],
+                                        rows: [],
+                                    },
+                                    title:
+                                        goldPreset?.progress?.title ??
+                                        t('viewMode.progress'),
+                                },
+                                q,
+                            )
+                        }
+                        projectUuid={goldProjectUuid}
                     />
                 </Stack>
             ) : hasGold ? (

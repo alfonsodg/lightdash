@@ -127,6 +127,7 @@ export const enMessages: Record<AgentBiMessageKey, string> = {
     'viewMode.aria': 'BI view mode',
     'viewMode.overview': 'General',
     'viewMode.focused': 'Detailed',
+    'viewMode.progress': 'Progress',
     'viewMode.workspace': 'Custom',
 
     // Vista General (#33)
