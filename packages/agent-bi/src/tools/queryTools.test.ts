@@ -677,22 +677,22 @@ describe('run_compose_pipeline', () => {
                 projectUuid: PROJECT_UUID,
                 queries: [
                     {
-                        dimensions: ['dim_periodo.numero_semana', 'dim_frente.descripcion_frente'],
-                        exploreName: 'fct_tareo',
+                        dimensions: ['calendar.week_num', 'sites.region_name'],
+                        exploreName: 'work_logs',
                         filters: {
-                            'dim_periodo.numero_semana': 67,
-                            'fct_tareo.total_horas': { gt: 12 },
+                            'calendar.week_num': 67,
+                            'work_logs.total_hours': { gt: 12 },
                         },
-                        metrics: ['fct_tareo.total_horas'],
+                        metrics: ['work_logs.total_hours'],
                         nodeId: 't',
-                        sorts: ['-fct_tareo.total_horas'],
+                        sorts: ['-work_logs.total_hours'],
                         sourceType: 'semanticLayer',
                     },
                     {
                         nodeId: 'agg',
                         references: ['t'],
                         sourceType: 'duckdb',
-                        sql: 'SELECT dim_frente_descripcion_frente AS frente, COUNT(*) AS jornadas FROM t GROUP BY 1',
+                        sql: 'SELECT sites_region_name AS region, COUNT(*) AS rows_cnt FROM t GROUP BY 1',
                     },
                 ],
             },
@@ -704,25 +704,25 @@ describe('run_compose_pipeline', () => {
         const sem = submitted[0];
         const duck = submitted[1];
         expect(sem.dimensions).toEqual([
-            'dim_periodo_numero_semana',
-            'dim_frente_descripcion_frente',
+            'calendar_week_num',
+            'sites_region_name',
         ]);
-        expect(sem.metrics).toEqual(['fct_tareo_total_horas']);
+        expect(sem.metrics).toEqual(['work_logs_total_hours']);
         expect(sem.limit).toBe(5000);
         expect(sem.sorts).toEqual([
-            { descending: true, fieldId: 'fct_tareo_total_horas' },
+            { descending: true, fieldId: 'work_logs_total_hours' },
         ]);
         const semFilters = sem.filters as {
             dimensions?: { id: string; and: Array<{ operator: string; target: { fieldId: string }; values: unknown[] }> };
             metrics?: { id: string; and: Array<{ operator: string; target: { fieldId: string }; values: unknown[] }> };
         };
         expect(semFilters.dimensions?.and[0]?.target.fieldId).toBe(
-            'dim_periodo_numero_semana',
+            'calendar_week_num',
         );
         expect(semFilters.dimensions?.and[0]?.operator).toBe('equals');
         expect(semFilters.dimensions?.and[0]?.values).toEqual([67]);
         expect(semFilters.metrics?.and[0]?.target.fieldId).toBe(
-            'fct_tareo_total_horas',
+            'work_logs_total_hours',
         );
         expect(semFilters.metrics?.and[0]?.operator).toBe('greaterThan');
         expect(semFilters.metrics?.and[0]?.values).toEqual([12]);
@@ -730,7 +730,7 @@ describe('run_compose_pipeline', () => {
             nodeId: 'agg',
             references: ['t'],
             sourceType: 'duckdb',
-            sql: 'SELECT dim_frente_descripcion_frente AS frente, COUNT(*) AS jornadas FROM t GROUP BY 1',
+            sql: 'SELECT sites_region_name AS region, COUNT(*) AS rows_cnt FROM t GROUP BY 1',
         });
     });
 });
