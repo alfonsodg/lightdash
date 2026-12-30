@@ -16,6 +16,7 @@ import {
 } from './agentToolTypes';
 import {
     enforceSqlExecutionGuard,
+    normalizeComposeSourceQuery,
     normalizeV2Filters,
     normalizeV2Sorts,
     pollOptionsOf,
@@ -207,11 +208,14 @@ export const createQueryTools = (deps: QueryToolDeps) => {
                             }
                         }
                     }
+                    const normalizedQueries = input.queries.map((entry) =>
+                        normalizeComposeSourceQuery(entry),
+                    );
                     const executed =
                         await deps.queryClient.executeComposeQueries(
                             input.projectUuid,
                             {
-                                queries: [...input.queries],
+                                queries: normalizedQueries,
                                 ...(input.invalidateCache !== undefined
                                     ? {
                                           invalidateCache:
