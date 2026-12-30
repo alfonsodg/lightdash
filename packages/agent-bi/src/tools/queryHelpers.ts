@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { recordAuditEvent, sanitizeAuditInput } from '../audit/auditLogger';
 import type { AgentPrincipal } from '../auth/agentPrincipal';
 import type { PollOptions } from '../client/lightdashV2Client';
+import { LightdashV2ClientError } from '../client/lightdashV2Client';
 import { evaluateSqlGuard } from '../guardrails/sqlAstGuard';
 import { evaluateCapability } from '../policy/capabilityPolicy';
 import { AgentToolError, type AgentToolRuntimeOptions } from './agentToolTypes';
@@ -14,6 +15,20 @@ import {
 export { normalizeV2Filters, normalizeV2Sorts } from './filterNormalizer';
 
 export type InvokeFn = () => Promise<unknown>;
+
+const formatGuardedQueryError = (error: unknown): string => {
+    if (error instanceof AgentToolError) {
+        return error.message;
+    }
+    if (
+        error instanceof LightdashV2ClientError &&
+        (error.kind === 'bad_request' || error.kind === 'query_error') &&
+        error.message.trim().length > 0
+    ) {
+        return error.message.slice(0, 500);
+    }
+    return 'The request failed before rows could be returned.';
+};
 
 export const runGuardedQuery = async (
     deps: QueryToolDeps,
@@ -77,10 +92,7 @@ export const runGuardedQuery = async (
         }
         const reason =
             error instanceof AgentToolError ? error.code : 'UPSTREAM_ERROR';
-        const message =
-            error instanceof AgentToolError
-                ? error.message
-                : 'The request failed before rows could be returned.';
+        const message = formatGuardedQueryError(error);
         await recordAuditEvent(deps.auditClient, {
             ...auditBase,
             guardVerdict:
