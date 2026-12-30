@@ -137,6 +137,25 @@ export const requestJson = async (
     }
 };
 
+export const extractServerErrorMessage = (json: unknown): string | null => {
+    if (json === null || typeof json !== 'object') {
+        return null;
+    }
+    const record = json as Record<string, unknown>;
+    const errObj =
+        record.error !== null && typeof record.error === 'object'
+            ? (record.error as Record<string, unknown>)
+            : null;
+    const raw =
+        (typeof errObj?.message === 'string' && errObj.message) ||
+        (typeof record.message === 'string' && record.message) ||
+        null;
+    if (raw === null || raw.trim().length === 0) {
+        return null;
+    }
+    return scrubBrand(raw.trim()).slice(0, 400);
+};
+
 export const unwrapResults = <T>(json: unknown, status: number): T => {
     if (json !== null && typeof json === 'object' && 'results' in json) {
         return (json as { results: T }).results;
@@ -144,9 +163,10 @@ export const unwrapResults = <T>(json: unknown, status: number): T => {
     if (json !== null && typeof json === 'object' && 'status' in json) {
         const envelope = json as { status?: unknown };
         if (envelope.status === 'error') {
+            const detail = extractServerErrorMessage(json);
             throw new LightdashV2ClientError(
                 mapHttpStatus(status),
-                `The request failed (status ${status})`,
+                detail ?? `The request failed (status ${status})`,
                 status,
             );
         }
@@ -154,13 +174,14 @@ export const unwrapResults = <T>(json: unknown, status: number): T => {
     return json as T;
 };
 
-export const checkHttpStatus = (status: number): void => {
+export const checkHttpStatus = (status: number, json?: unknown): void => {
     if (status >= 200 && status < 300) {
         return;
     }
+    const detail = extractServerErrorMessage(json);
     throw new LightdashV2ClientError(
         mapHttpStatus(status),
-        `The request failed (status ${status})`,
+        detail ?? `The request failed (status ${status})`,
         status,
     );
 };

@@ -284,9 +284,37 @@ const stripTrailingJsonCommas = (candidate: string): string => {
     return out;
 };
 
+const escapeControlCharsInJsonStrings = (candidate: string): string => {
+    let out = '';
+    let inString = false;
+    let escaped = false;
+    for (let i = 0; i < candidate.length; i += 1) {
+        const ch = candidate[i];
+        if (escaped) {
+            out += ch;
+            escaped = false;
+        } else if (ch === '\\' && inString) {
+            out += ch;
+            escaped = true;
+        } else if (ch === '"') {
+            inString = !inString;
+            out += ch;
+        } else if (inString && ch === '\n') {
+            out += '\\n';
+        } else if (inString && ch === '\r') {
+            out += '\\r';
+        } else if (inString && ch === '\t') {
+            out += '\\t';
+        } else {
+            out += ch;
+        }
+    }
+    return out;
+};
+
 /**
  * Returns true when an assistant text payload appears to be raw or malformed
- * `tool_call` JSON rather than a natural-language user reply.
+ * `tool_call` or `final_answer` JSON rather than a natural-language user reply.
  */
 export const isMalformedToolCallJson = (
     text: string | null | undefined,
@@ -301,13 +329,49 @@ export const isMalformedToolCallJson = (
     return trimmed.startsWith('{') || /^```(?:json)?\b/i.test(trimmed);
 };
 
+/**
+ * Returns true when an assistant text payload still contains raw `final_answer`
+ * JSON wrapper instead of clean prose.
+ */
+export const isMalformedFinalAnswerJson = (
+    text: string | null | undefined,
+): boolean => {
+    if (typeof text !== 'string') {
+        return false;
+    }
+    const trimmed = text.trim();
+    if (!trimmed.includes('"final_answer"')) {
+        return false;
+    }
+    return trimmed.startsWith('{') || /^```(?:json)?\b/i.test(trimmed);
+};
+
+/**
+ * Returns true when an assistant reply is empty or punctuation-only (e.g. `""`, `";"`).
+ */
+export const isEmptyOrTrivialReply = (
+    text: string | null | undefined,
+): boolean => {
+    if (typeof text !== 'string') {
+        return true;
+    }
+    const trimmed = text.trim();
+    return trimmed.length === 0 || /^[.;:,\-–—!?`"'\\/\s]+$/.test(trimmed);
+};
+
 const parseOrchestratorAnswer = (
     answer: string,
     hasTools: boolean,
 ): LlmChatResult => {
     if (hasTools) {
         const cleaned = extractJsonObject(answer);
-        for (const candidate of [cleaned, stripTrailingJsonCommas(cleaned)]) {
+        const candidates = [
+            cleaned,
+            stripTrailingJsonCommas(cleaned),
+            escapeControlCharsInJsonStrings(cleaned),
+            stripTrailingJsonCommas(escapeControlCharsInJsonStrings(cleaned)),
+        ];
+        for (const candidate of candidates) {
             try {
                 const parsed = JSON.parse(candidate) as {
                     final_answer?: unknown;
@@ -334,6 +398,24 @@ const parseOrchestratorAnswer = (
                     };
                 }
                 if (typeof parsed.final_answer === 'string') {
+                    const inner = parsed.final_answer.trim();
+                    if (inner.startsWith('{') && inner.includes('"final_answer"')) {
+                        try {
+                            const nested = JSON.parse(
+                                escapeControlCharsInJsonStrings(inner),
+                            ) as { final_answer?: unknown };
+                            if (typeof nested.final_answer === 'string') {
+                                return {
+                                    content: nested.final_answer,
+                                    finishReason: 'stop',
+                                    toolCalls: [],
+                                    usage: { completionTokens: 0, promptTokens: 0 },
+                                };
+                            }
+                        } catch {
+                            // Keep outer string if inner JSON is partial text.
+                        }
+                    }
                     return {
                         content: parsed.final_answer,
                         finishReason: 'stop',
