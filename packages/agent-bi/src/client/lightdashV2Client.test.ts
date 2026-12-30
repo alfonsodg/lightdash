@@ -424,4 +424,109 @@ describe('http errors', () => {
             /lightdash/i,
         );
     });
+
+    it('recovers dot-notation field IDs on HTTP 400 inside runMetricQuery and surfaces invalid field hints (#36)', async () => {
+        const recorded: RecordedRequest[] = [];
+        const { client } = clientWith(recorded, [
+            () =>
+                jsonResponse(
+                    {
+                        error: {
+                            message: 'Invalid field orders.status in Lightdash',
+                            name: 'ParameterError',
+                            statusCode: 400,
+                        },
+                        status: 'error',
+                    },
+                    400,
+                ),
+            () =>
+                jsonResponse({
+                    status: 'ok',
+                    results: {
+                        name: 'orders',
+                        tables: {
+                            orders: {
+                                dimensions: { status: {} },
+                                metrics: { total_count: {} },
+                            },
+                        },
+                    },
+                }),
+            () =>
+                jsonResponse({
+                    status: 'ok',
+                    results: { queryUuid: QUERY_UUID },
+                }),
+            () => jsonResponse(readyPage()),
+        ]);
+
+        const page = await client.runMetricQuery(PROJECT_UUID, {
+            exploreName: 'orders',
+            dimensions: ['orders.status'],
+            filters: {},
+            limit: 50,
+            metrics: ['orders.total_count'],
+            sorts: [],
+            tableCalculations: [],
+        });
+        expect(page.status).toBe('ready');
+        const retryPost = recorded.filter(
+            (r) => r.method === 'POST' && r.url.endsWith('/query/metric-query'),
+        )[1];
+        expect(
+            (
+                retryPost.body as {
+                    query: { dimensions: string[]; metrics: string[] };
+                }
+            ).query,
+        ).toMatchObject({
+            dimensions: ['orders_status'],
+            metrics: ['orders_total_count'],
+        });
+
+        const invalidClient = clientWith(
+            [],
+            [
+                () =>
+                    jsonResponse(
+                        {
+                            error: {
+                                message: 'Unknown field bad_dim',
+                                statusCode: 400,
+                            },
+                            status: 'error',
+                        },
+                        400,
+                    ),
+                () =>
+                    jsonResponse({
+                        status: 'ok',
+                        results: {
+                            name: 'orders',
+                            tables: {
+                                orders: {
+                                    dimensions: { status: {} },
+                                    metrics: {},
+                                },
+                            },
+                        },
+                    }),
+            ],
+        ).client;
+        const err = await invalidClient
+            .runMetricQuery(PROJECT_UUID, {
+                exploreName: 'orders',
+                dimensions: ['bad_dim'],
+                filters: {},
+                limit: 50,
+                metrics: [],
+                sorts: [],
+                tableCalculations: [],
+            })
+            .catch((e: unknown) => e);
+        expect(err).toBeInstanceOf(LightdashV2ClientError);
+        expect((err as LightdashV2ClientError).message).toContain('Invalid field(s)');
+        expect((err as LightdashV2ClientError).message).toContain('bad_dim');
+    });
 });

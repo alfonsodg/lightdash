@@ -35,6 +35,8 @@ import {
     type LlmLane,
 } from './fastLane';
 import {
+    isEmptyOrTrivialReply,
+    isMalformedFinalAnswerJson,
     isMalformedToolCallJson,
     type LlmChatClient,
     type LlmChatMessage,
@@ -158,7 +160,10 @@ const DATA_QUERY_TOOLS = new Set([
     'list_explores',
     'get_explore',
     'search_catalog_fields',
+    'get_metric_metadata',
+    'search_field_values',
     'run_metric_query',
+    'run_compose_pipeline',
 ]);
 
 const FULL_TOOLKIT_INTENT_RE =
@@ -502,6 +507,33 @@ const runTurnLoop = async (
                 } else {
                     const message =
                         'The model returned malformed tool call JSON after corrective retries.';
+                    emit({ message, type: 'error' });
+                    return {
+                        status: 'error',
+                        text: null,
+                        usage: { ...usage },
+                    };
+                }
+            } else if (
+                isMalformedFinalAnswerJson(result.content) ||
+                isEmptyOrTrivialReply(result.content)
+            ) {
+                if (
+                    malformedToolCallRetries < MAX_MALFORMED_TOOL_CALL_RETRIES
+                ) {
+                    malformedToolCallRetries += 1;
+                    history.push({
+                        content: result.content ?? '',
+                        role: 'assistant',
+                    });
+                    history.push({
+                        content:
+                            'Your previous reply was empty or left raw JSON instead of prose. Reply with a complete, clear non-empty answer in plain prose using the tool outputs in context (or explain clearly why a query could not be completed). Wrap it cleanly as {"final_answer":"<complete reply>"} without raw newlines inside JSON.',
+                        role: 'user',
+                    });
+                } else {
+                    const message =
+                        'The model returned an empty or malformed response after corrective retries.';
                     emit({ message, type: 'error' });
                     return {
                         status: 'error',

@@ -114,7 +114,8 @@ export const TOOL_CATALOG: readonly ToolCatalogEntry[] = [
     },
     {
         capability: TOOL_CAPABILITIES.run_compose_pipeline,
-        description: 'Run a multi-query compose pipeline.',
+        description:
+            'Run a multi-source DAG pipeline (multiple governed semanticLayer explore queries joined/calculated in a read-only duckdb SQL node without needing approval) and poll every node ready.',
         inputSchema: runComposePipelineInputSchema,
         name: 'run_compose_pipeline',
     },

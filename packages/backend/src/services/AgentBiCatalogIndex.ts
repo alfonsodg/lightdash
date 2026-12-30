@@ -20,6 +20,22 @@ const requireString = (value: unknown, field: string): string => {
 
 const toCatalogExplore = (explore: Explore): CatalogExploreInput => ({
     baseTable: explore.baseTable,
+    joinedTables: (explore.joinedTables ?? []).map((join) => {
+        const { relationship } = join as { relationship?: unknown };
+        const targetTable = explore.tables?.[join.table]?.sqlTable;
+        return {
+            alias: join.table,
+            ...(typeof relationship === 'string' && relationship.length > 0
+                ? { relationship }
+                : {}),
+            sqlOn: join.sqlOn,
+            table:
+                typeof targetTable === 'string' && targetTable.length > 0
+                    ? targetTable
+                    : join.table,
+            type: join.type ?? null,
+        };
+    }),
     label: explore.label,
     name: explore.name,
     tags: explore.tags ?? [],
