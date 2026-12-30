@@ -211,6 +211,7 @@ RUN --mount=type=cache,target=/root/.cache/pip \
             'jaraco.context>=6.1.0' \
             'oauthlib>=4.0.1' \
             'protobuf>=5.29.6' \
+            'pyarrow>=26.0.1' \
             'pyjwt>=2.10.1,<3' \
             'pyOpenSSL>=26.0.0' \
             'requests>=2.32.4,<3' \
