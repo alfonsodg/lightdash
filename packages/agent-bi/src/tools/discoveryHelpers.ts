@@ -87,23 +87,45 @@ const extractExploreFieldIds = (
         return Object.keys(group).map((fieldName) => `${tableName}_${fieldName}`);
     });
 
+const extractExploreJoins = (rawJoinedTables: unknown) =>
+    asArray(rawJoinedTables)
+        .map((entry) => asRecord(entry))
+        .filter(
+            (entry) =>
+                typeof entry.table === 'string' && entry.table.length > 0,
+        )
+        .map((entry) => ({
+            alias: entry.table as string,
+            ...(typeof entry.relationship === 'string' &&
+            entry.relationship.length > 0
+                ? { relationship: entry.relationship }
+                : {}),
+            sqlOn: nullableText(entry.sqlOn),
+            table: nullableText(entry.sqlTable) ?? (entry.table as string),
+            type: nullableText(entry.type),
+        }));
+
 export const toExploreDetail = (results: unknown): unknown => {
     const record = asRecord(results);
     const tables = asRecord(record.tables);
+    const joins = extractExploreJoins(record.joinedTables);
     const dimensions = extractExploreFieldIds(tables, 'dimensions');
     const metrics = extractExploreFieldIds(tables, 'metrics');
+    // Put joins, metrics, and table list ahead of long dimension arrays so
+    // metrics and join relationships are never lost under output caps.
     return {
         explore: {
-            baseTable: nullableText(record.baseTable),
-            description: nullableText(record.description),
-            ...(dimensions.length > 0 ? { dimensions } : {}),
-            label: nullableText(record.label),
-            ...(metrics.length > 0 ? { metrics } : {}),
             name:
                 typeof record.name === 'string' && record.name.length > 0
                     ? record.name
                     : 'unknown',
+            label: nullableText(record.label),
+            baseTable: nullableText(record.baseTable),
+            description: nullableText(record.description),
+            ...(joins.length > 0 ? { joins } : {}),
+            ...(metrics.length > 0 ? { metrics } : {}),
             tables: Object.keys(tables),
+            ...(dimensions.length > 0 ? { dimensions } : {}),
         },
     };
 };

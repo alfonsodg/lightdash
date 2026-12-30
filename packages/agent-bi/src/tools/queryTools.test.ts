@@ -637,6 +637,102 @@ describe('run_compose_pipeline', () => {
         expect(result.truncated).toBe(true);
         expect(result.warnings?.[0]).toContain('truncated');
     });
+
+    it('normalizes semanticLayer compose filters, sorts, dotted fields, and default intermediate limit without altering duckdb nodes', async () => {
+        const composeBodies: Array<Record<string, unknown>> = [];
+        const { tools } = setup({
+            queryClient: {
+                executeComposeQueries: async (
+                    _projectUuid: string,
+                    body: { queries: unknown[] },
+                ) => {
+                    composeBodies.push(body as unknown as Record<string, unknown>);
+                    return {
+                        queries: body.queries.map((_, idx) => ({
+                            queryUuid: `11111111-1111-4111-8111-11111111110${idx}`,
+                        })),
+                    };
+                },
+                pollQueryToReady: async (
+                    _projectUuid: string,
+                    queryUuid: string,
+                ) => ({
+                    columns: {},
+                    nextPage: null,
+                    page: 1,
+                    pageSize: 100,
+                    previousPage: null,
+                    queryUuid,
+                    rows: [{ frente: 'A', jornadas: 8 }],
+                    status: 'ready',
+                    totalPageCount: 1,
+                    totalResults: 1,
+                }),
+            } as never,
+        });
+
+        await tools.executeTool(
+            'run_compose_pipeline',
+            {
+                projectUuid: PROJECT_UUID,
+                queries: [
+                    {
+                        dimensions: ['calendar.week_num', 'sites.region_name'],
+                        exploreName: 'work_logs',
+                        filters: {
+                            'calendar.week_num': 67,
+                            'work_logs.total_hours': { gt: 12 },
+                        },
+                        metrics: ['work_logs.total_hours'],
+                        nodeId: 't',
+                        sorts: ['-work_logs.total_hours'],
+                        sourceType: 'semanticLayer',
+                    },
+                    {
+                        nodeId: 'agg',
+                        references: ['t'],
+                        sourceType: 'duckdb',
+                        sql: 'SELECT sites_region_name AS region, COUNT(*) AS rows_cnt FROM t GROUP BY 1',
+                    },
+                ],
+            },
+            allowAllPrincipal(),
+        );
+
+        expect(composeBodies).toHaveLength(1);
+        const submitted = (composeBodies[0].queries as Array<Record<string, unknown>>);
+        const sem = submitted[0];
+        const duck = submitted[1];
+        expect(sem.dimensions).toEqual([
+            'calendar_week_num',
+            'sites_region_name',
+        ]);
+        expect(sem.metrics).toEqual(['work_logs_total_hours']);
+        expect(sem.limit).toBe(5000);
+        expect(sem.sorts).toEqual([
+            { descending: true, fieldId: 'work_logs_total_hours' },
+        ]);
+        const semFilters = sem.filters as {
+            dimensions?: { id: string; and: Array<{ operator: string; target: { fieldId: string }; values: unknown[] }> };
+            metrics?: { id: string; and: Array<{ operator: string; target: { fieldId: string }; values: unknown[] }> };
+        };
+        expect(semFilters.dimensions?.and[0]?.target.fieldId).toBe(
+            'calendar_week_num',
+        );
+        expect(semFilters.dimensions?.and[0]?.operator).toBe('equals');
+        expect(semFilters.dimensions?.and[0]?.values).toEqual([67]);
+        expect(semFilters.metrics?.and[0]?.target.fieldId).toBe(
+            'work_logs_total_hours',
+        );
+        expect(semFilters.metrics?.and[0]?.operator).toBe('greaterThan');
+        expect(semFilters.metrics?.and[0]?.values).toEqual([12]);
+        expect(duck).toEqual({
+            nodeId: 'agg',
+            references: ['t'],
+            sourceType: 'duckdb',
+            sql: 'SELECT sites_region_name AS region, COUNT(*) AS rows_cnt FROM t GROUP BY 1',
+        });
+    });
 });
 
 describe('run_sql', () => {
