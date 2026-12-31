@@ -316,4 +316,32 @@ describe('buildCatalogLexicalSearchStatement', () => {
         expect(statement.text).toContain('plainto_tsquery');
         expect(statement.params).toEqual([PROJECT_UUID, 'revenue', 100]);
     });
+
+    it('matches accented search tokens against unaccented catalog entries and indexes joins (#35)', () => {
+        const joinSql = `orders.area_sk = dim_area.area_sk`;
+        const explore = exploreInput({
+            joinedTables: [
+                {
+                    alias: 'dim_area',
+                    sqlOn: joinSql,
+                    table: 'dim_area',
+                    type: 'left',
+                },
+            ],
+        });
+        const documents = buildCatalogDocuments(PROJECT_UUID, [explore]);
+        const exploreDoc = documents.find(
+            (doc) => doc.resourceType === 'explore',
+        );
+        expect(exploreDoc?.content).toContain('joins dim_area(');
+
+        const hits = searchCatalogDocuments(
+            documents,
+            'área dim_area',
+            visibilityAll(),
+        );
+        expect(hits.some((h) => h.document.resourceType === 'explore')).toBe(
+            true,
+        );
+    });
 });

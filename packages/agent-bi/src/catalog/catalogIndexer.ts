@@ -25,6 +25,7 @@ export {
     type CatalogExploreInput,
     type CatalogIndexKey,
     type CatalogIndexStore,
+    type CatalogJoinInput,
     type CatalogMetricInput,
     type CatalogResourceType,
     type CatalogSearchHit,
@@ -48,8 +49,15 @@ const normalizeText = (value: string | null | undefined): string =>
 function buildExploreContent(explore: CatalogExploreInput): string {
     const tables = Object.keys(explore.tables ?? {}).sort();
     const tags = [...(explore.tags ?? [])].sort().join(' ');
+    const joins = (explore.joinedTables ?? [])
+        .map((join) => {
+            const target = join.alias ?? join.table;
+            return join.sqlOn ? `${target}(${join.sqlOn})` : target;
+        })
+        .sort()
+        .join(' ');
     return normalizeText(
-        `explore ${explore.name} ${explore.label ?? ''} ${explore.description ?? ''} tags ${tags} tables ${tables.join(' ')}`,
+        `explore ${explore.name} ${explore.label ?? ''} ${explore.description ?? ''} tags ${tags} tables ${tables.join(' ')}${joins ? ` joins ${joins}` : ''}`,
     );
 }
 

@@ -606,4 +606,75 @@ describe('tool registry', () => {
             String((error as AgentToolError).message).toLowerCase(),
         ).not.toContain('lightdash');
     });
+
+    it('preserves explore joins and orders joins/metrics before dimensions in get_explore (#35)', async () => {
+        const joinSql = 'fact_orders.customer_id = dim_customer.customer_id';
+        const recorded: DiscoveryFetchRequest[] = [];
+        const dims = Object.fromEntries(
+            Array.from({ length: 120 }, (_, idx) => [
+                `dim_field_${String(idx).padStart(3, '0')}`,
+                { name: `dim_field_${idx}`, type: 'string' },
+            ]),
+        );
+        const { tools } = setup(
+            {
+                '/api/v1/projects/22222222-2222-4222-8222-222222222222/explores/fact_orders':
+                    {
+                        baseTable: 'fact_orders',
+                        description: 'Star schema orders',
+                        joinedTables: [
+                            {
+                                relationship: 'many_to_one',
+                                sqlOn: joinSql,
+                                sqlTable: 'dim_customer',
+                                table: 'dim_customer',
+                                type: 'left',
+                            },
+                        ],
+                        label: 'Fact orders',
+                        name: 'fact_orders',
+                        tables: {
+                            dim_customer: {
+                                dimensions: { customer_name: { type: 'string' } },
+                                metrics: {},
+                            },
+                            fact_orders: {
+                                dimensions: dims,
+                                metrics: { total_amount: { type: 'number' } },
+                            },
+                        },
+                    },
+            },
+            recorded,
+        );
+        const detail = (await tools.executeTool(
+            'get_explore',
+            { exploreId: 'fact_orders', projectUuid: PROJECT_UUID },
+            allowAllPrincipal(),
+        )) as {
+            explore: {
+                joins?: Array<{
+                    alias: string;
+                    relationship?: string | null;
+                    sqlOn: string | null;
+                    table: string;
+                    type: string | null;
+                }>;
+                metrics?: string[];
+            };
+        };
+        expect(detail.explore.joins).toEqual([
+            {
+                alias: 'dim_customer',
+                relationship: 'many_to_one',
+                sqlOn: joinSql,
+                table: 'dim_customer',
+                type: 'left',
+            },
+        ]);
+        expect(detail.explore.metrics).toEqual(['fact_orders_total_amount']);
+        const keys = Object.keys(detail.explore);
+        expect(keys.indexOf('joins')).toBeLessThan(keys.indexOf('dimensions'));
+        expect(keys.indexOf('metrics')).toBeLessThan(keys.indexOf('dimensions'));
+    });
 });

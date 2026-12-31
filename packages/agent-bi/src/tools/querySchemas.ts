@@ -108,6 +108,9 @@ export const runUnderlyingDataInputSchema = z.object({
     underlyingDataSourceQueryUuid: z.string().uuid(),
 });
 
+const COMPOSE_QUERIES_DESCRIPTION =
+    'Ordered DAG of source queries. Semantic node: {"sourceType":"semanticLayer","nodeId":"a","exploreName":"<explore>","dimensions":["<table>_<field>"],"metrics":["<table>_<metric>"],"filters":{...},"limit":500}. DuckDB transform node joining/calculating over semantic nodes: {"sourceType":"duckdb","nodeId":"joined","references":["a","b"],"sql":"SELECT ... FROM a LEFT JOIN b ON a.<dim_col> = b.<dim_col>"}. Columns exposed in DuckDB use <tableName>_<fieldName>. Pre-aggregate before joining when cardinalities differ.';
+
 export const runComposePipelineInputSchema = z.object({
     approvalToken: z.string().min(1).max(1024).optional(),
     invalidateCache: z.boolean().optional(),
@@ -115,7 +118,10 @@ export const runComposePipelineInputSchema = z.object({
     pageSize: pageSizeSchema,
     parameters: z.record(z.string(), z.unknown()).optional(),
     projectUuid: projectUuidSchema,
-    queries: z.array(z.record(z.string(), z.unknown())).min(1),
+    queries: z
+        .array(z.record(z.string(), z.unknown()))
+        .min(1)
+        .describe(COMPOSE_QUERIES_DESCRIPTION),
 });
 
 export const runSqlInputSchema = z.object({

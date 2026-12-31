@@ -108,15 +108,24 @@ export const listExploresOutputSchema = z.object({
     explores: z.array(exploreSummarySchema),
 });
 
+const exploreJoinSchema = z.object({
+    alias: z.string(),
+    relationship: z.string().nullable().optional(),
+    sqlOn: z.string().nullable(),
+    table: z.string(),
+    type: z.string().nullable(),
+});
+
 export const getExploreOutputSchema = z.object({
     explore: z.object({
+        name: z.string(),
+        label: z.string().nullable(),
         baseTable: z.string().nullable(),
         description: z.string().nullable(),
-        dimensions: z.array(z.string()).optional(),
-        label: z.string().nullable(),
+        joins: z.array(exploreJoinSchema).optional(),
         metrics: z.array(z.string()).optional(),
-        name: z.string(),
         tables: z.array(z.string()),
+        dimensions: z.array(z.string()).optional(),
     }),
 });
 

@@ -129,6 +129,21 @@ describe('personalizadoQueryHelpers (#18)', () => {
         ]);
     });
 
+    it('keeps the most recent topN weeks in ascending order on week axes (#44)', () => {
+        const rows = [33, 45, 52, 66, 67, 68].map((w) => ({
+            dim_period_semana: w,
+            metric_hh: w * 10,
+        }));
+        const model = buildPersonalizadoChartModel(rows, {
+            xKey: 'dim_period_semana',
+            sKey: '',
+            mKey: 'metric_hh',
+            chartType: 'bar',
+            topN: 3,
+        });
+        expect(model.xLabels).toEqual(['66', '67', '68']);
+    });
+
     it('compiles Personalizado WHERE filters for CR, week range, discipline, workers-only, and frente (#22)', () => {
         const cfg = {
             ...DEFAULT_DETALLADO_GOLD_CONFIG,
