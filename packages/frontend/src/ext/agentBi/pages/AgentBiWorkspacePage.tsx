@@ -972,7 +972,9 @@ const AgentBiWorkspacePage: FC<Props> = ({ dashboardContext = null }) => {
             ),
         );
         const promptText = followUp
-            ? `${followUp}\n\n[No uses herramientas externas ni consultes el catálogo; responde directamente con los datos de la tarjeta "${card.title ?? card.id}": ${JSON.stringify(compactRows.slice(0, 12))}]`
+            ? locale === 'es'
+                ? `${followUp}\n\n[Contexto visible en pantalla ("${card.title ?? card.id}"): ${JSON.stringify(compactRows.slice(0, 12))}. Usa estas filas únicamente si responden exactamente lo preguntado; si la pregunta requiere fechas concretas, última semana cerrada, desgloses o métricas ausentes de la tarjeta, consulta obligatoriamente las herramientas del modelo Gold y el catálogo sin rechazar la consulta.]`
+                : `${followUp}\n\n[Visible screen context ("${card.title ?? card.id}"): ${JSON.stringify(compactRows.slice(0, 12))}. Use these rows only if they directly answer the question; if the question asks for specific dates, last closed week, breakdowns, or metrics missing from this card, query the warehouse tools and catalog directly.]`
             : locale === 'es'
               ? `No uses herramientas externas ni consultes el catálogo; analiza directamente los datos proporcionados. Explica de forma ejecutiva qué muestra "${card.title ?? deriveChartTitle(card.preview, locale)}", destaca tendencias, máximos, mínimos y posibles cuellos de botella con estos datos reales: ${JSON.stringify(compactRows)}`
               : `Do not call any tools or query the catalog; analyze the provided data directly. Provide an executive explanation of "${card.title ?? deriveChartTitle(card.preview, locale)}", highlighting trends, highs, lows, and potential bottlenecks from these rows: ${JSON.stringify(compactRows)}`;
