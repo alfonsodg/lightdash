@@ -509,13 +509,50 @@ const summarizeRowsForLlm = (
 };
 
 /**
+ * Attaches exact `totalRowCount` and numeric `columnTotals` onto short
+ * multi-row tool results so the model never has to sum row floats manually.
+ */
+const withMultiRowTotals = (
+    result: unknown,
+    maxChars: number,
+): string | null => {
+    const record = asRecord(result);
+    if (
+        record === null ||
+        !Array.isArray(record.rows) ||
+        record.rows.length <= 1
+    ) {
+        return null;
+    }
+    const existingTotals = asRecord(record.columnTotals);
+    const columnTotals =
+        existingTotals !== null && Object.keys(existingTotals).length > 0
+            ? existingTotals
+            : computeColumnTotals(record, record.rows);
+    if (Object.keys(columnTotals).length === 0) {
+        return null;
+    }
+    const enriched = {
+        ...record,
+        totalRowCount:
+            typeof record.totalRowCount === 'number'
+                ? record.totalRowCount
+                : record.rows.length,
+        columnTotals,
+    };
+    const serialized = JSON.stringify(enriched);
+    return serialized.length <= maxChars ? serialized : null;
+};
+
+/**
  * Serializes a tool result inside an untrusted wrapper, preserving exact row counts
- * and numeric column totals across all rows when tabular results exceed the char budget.
+ * and numeric column totals across all multi-row tabular results.
  */
 export const toUntrustedToolText = (tool: string, result: unknown): string => {
     const serialized = JSON.stringify(result);
     if (serialized.length <= MAX_TOOL_TEXT_CHARS) {
-        return `<untrusted source="tool:${tool}">\n${escapeUntrusted(serialized)}\n</untrusted>`;
+        const enriched = withMultiRowTotals(result, MAX_TOOL_TEXT_CHARS);
+        return `<untrusted source="tool:${tool}">\n${escapeUntrusted(enriched ?? serialized)}\n</untrusted>`;
     }
     const record = asRecord(result);
     const clipped =
