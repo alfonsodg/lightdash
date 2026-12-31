@@ -645,20 +645,38 @@ const unwrapUntrustedJson = (wrapped: string, tool: string): unknown => {
 };
 
 describe('toUntrustedToolText', () => {
-    it('keeps short results unchanged for backwards compatibility', () => {
+    it('keeps single-row results unchanged for backwards compatibility', () => {
+        const result = {
+            columns: {
+                orders_count: { label: 'Orders', type: 'NUMBER' },
+                orders_status: { label: 'Status', type: 'STRING' },
+            },
+            rows: [{ orders_count: 10, orders_status: 'completed' }],
+            status: 'ready',
+        };
+        const output = toUntrustedToolText('run_metric_query', result);
+        expect(unwrapUntrustedJson(output, 'run_metric_query')).toEqual(result);
+    });
+
+    it('attaches exact columnTotals and totalRowCount to untruncated multi-row results (#46)', () => {
         const result = {
             columns: {
                 orders_count: { label: 'Orders', type: 'NUMBER' },
                 orders_status: { label: 'Status', type: 'STRING' },
             },
             rows: [
-                { orders_count: 10, orders_status: 'completed' },
-                { orders_count: 5, orders_status: 'pending' },
+                { orders_count: 10.5, orders_status: 'completed' },
+                { orders_count: 5.25, orders_status: 'pending' },
+                { orders_count: 2.25, orders_status: 'cancelled' },
             ],
             status: 'ready',
         };
         const output = toUntrustedToolText('run_metric_query', result);
-        expect(unwrapUntrustedJson(output, 'run_metric_query')).toEqual(result);
+        expect(unwrapUntrustedJson(output, 'run_metric_query')).toEqual({
+            ...result,
+            totalRowCount: 3,
+            columnTotals: { orders_count: 18 },
+        });
     });
 
     it('keeps the existing truncation fallback for large non-row results', () => {
