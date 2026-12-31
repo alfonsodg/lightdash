@@ -903,28 +903,29 @@ const AgentBiOverviewBoard: FC<Props> = ({
                             </Paper>
                             <Paper p="sm" radius="sm" withBorder>
                                 <Text fw={700} size="sm">
-                                    Personas-día por horas trabajadas al día
+                                    Registros por horas trabajadas al día
                                 </Text>
                                 <Text c="dimmed" mb="xs" size="xs">
                                     {fmtInt(bucketChartData.totalPersDia)}{' '}
-                                    personas-día en el rango ·{' '}
-                                    {fmtInt(bucketChartData.over12Pers)} sobre
-                                    12 h ({fmtPct(bucketChartData.over12Pct)})
+                                    registros en el rango ·{' '}
+                                    {fmtInt(bucketChartData.over12Pers)} líneas
+                                    sobre 12 h (
+                                    {fmtPct(bucketChartData.over12Pct)})
                                 </Text>
                                 <GeneralStackedBarChart
                                     categories={bucketChartData.categories}
                                     labels={BUCKETS}
-                                    unitLabel="pers.-día"
+                                    unitLabel="reg."
                                     values={bucketChartData.persValues}
                                 />
                             </Paper>
                             <Paper p="sm" radius="sm" withBorder>
                                 <Text fw={700} size="sm">
-                                    HH por horas trabajadas al día
+                                    HH por rango de horas registradas
                                 </Text>
                                 <Text c="dimmed" mb="xs" size="xs">
-                                    Rangos por persona y día: menos de 8 h, 8 a
-                                    10 h, 10 a 12 h y más de 12 h.
+                                    Rangos por línea de parte diario: menos de 8
+                                    h, 8 a 10 h, 10 a 12 h y más de 12 h.
                                 </Text>
                                 <GeneralStackedBarChart
                                     categories={bucketChartData.categories}
