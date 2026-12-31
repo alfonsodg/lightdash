@@ -73,6 +73,7 @@ import {
     type SessionUser,
 } from '@lightdash/common';
 import type { Request } from 'express';
+import { createHash } from 'node:crypto';
 import type { AgentBiModel } from '../models/AgentBiModel';
 import type { ProjectModel } from '../models/ProjectModel/ProjectModel';
 import {
@@ -172,7 +173,7 @@ export class AgentBiService extends BaseService {
             search: async (query, visibility, limit, projectUuid) => {
                 const { catalogIndexLimit } = getAgentBiConfig();
                 const { rows } = await this.agentBiModel.query(
-                    'SELECT project_uuid, resource_type, resource_uuid, content, explore_name, table_name, field_name, field_kind FROM agent_ext.catalog_index WHERE project_uuid = $1 LIMIT $2',
+                    'SELECT project_uuid, resource_type, resource_uuid, content, explore_name, table_name, field_name, field_kind FROM agent_ext.catalog_index WHERE project_uuid = $1 ORDER BY explore_name, resource_type, table_name, field_name LIMIT $2',
                     [projectUuid, catalogIndexLimit],
                 );
                 const hits = searchCatalogDocuments(
@@ -511,7 +512,7 @@ export class AgentBiService extends BaseService {
             documents = cached.docs;
         } else {
             const { rows } = await this.agentBiModel.query(
-                'SELECT project_uuid, resource_type, resource_uuid, content, explore_name, table_name, field_name, field_kind FROM agent_ext.catalog_index WHERE project_uuid = $1 LIMIT $2',
+                'SELECT project_uuid, resource_type, resource_uuid, content, explore_name, table_name, field_name, field_kind FROM agent_ext.catalog_index WHERE project_uuid = $1 ORDER BY explore_name, resource_type, table_name, field_name LIMIT $2',
                 [projectUuid, catalogIndexLimit],
             );
             documents = rows
@@ -574,6 +575,19 @@ export class AgentBiService extends BaseService {
             // break turns: they stay on the primary model.
             return null;
         }
+    }
+
+    private async loadMergedProjectSkills(projectUuid: string) {
+        const skillRecords = await this.getSkillStore().listSkills({
+            projectUuid,
+        });
+        const dbSkills = toOrchestratorSkills(skillRecords);
+        const fileSkills = loadExternalSkills(getAgentBiConfig().skillsPath);
+        const dbSkillSlugs = new Set(dbSkills.map((s) => s.slug));
+        return [
+            ...dbSkills,
+            ...fileSkills.filter((s) => !dbSkillSlugs.has(s.slug)),
+        ];
     }
 
     async runThreadTurn(input: {
@@ -641,6 +655,16 @@ export class AgentBiService extends BaseService {
             .trim()
             .toLowerCase()
             .replace(/\s+/g, ' ');
+        const {
+            catalogSearchLimit,
+            model: configuredModel,
+            skillsPath,
+        } = getAgentBiConfig();
+        const fileSkills = loadExternalSkills(skillsPath);
+        const fileSkillsHash = createHash('sha256')
+            .update(JSON.stringify(fileSkills))
+            .digest('hex')
+            .slice(0, 16);
         const canUseTurnCache =
             input.resumeApproved === undefined &&
             input.llm === undefined &&
@@ -651,6 +675,7 @@ export class AgentBiService extends BaseService {
                   input.principal.userUuid,
                   input.pinnedContext?.kind ?? '',
                   input.pinnedContext?.slug ?? '',
+                  fileSkillsHash,
                   JSON.stringify(input.runtimeOverrides ?? null),
                   normalizedUserText,
               ].join('::')
@@ -700,12 +725,11 @@ export class AgentBiService extends BaseService {
             (input.resumeApproved === undefined
                 ? ''
                 : JSON.stringify(input.resumeApproved.input ?? null));
-        const skillStore = this.getSkillStore();
         // Independent turn lookups run together; org settings are read once
-        // per turn (#29).
-        const [messages, skillRecords, bootstrap] = await Promise.all([
+        // per turn (#29). Keep listMessages first in Promise.all for deterministic ordering.
+        const [messages, skills, bootstrap] = await Promise.all([
             store.listMessages(thread.threadUuid, access),
-            skillStore.listSkills({ projectUuid: input.projectUuid }),
+            this.loadMergedProjectSkills(input.projectUuid),
             input.llm === undefined
                 ? loadTurnBootstrap(
                       {
@@ -727,18 +751,6 @@ export class AgentBiService extends BaseService {
                 : null,
         ]);
         const history = toThreadHistory(messages);
-        const dbSkills = toOrchestratorSkills(skillRecords);
-        const {
-            catalogSearchLimit,
-            model: configuredModel,
-            skillsPath,
-        } = getAgentBiConfig();
-        const fileSkills = loadExternalSkills(skillsPath);
-        const dbSkillSlugs = new Set(dbSkills.map((s) => s.slug));
-        const skills = [
-            ...dbSkills,
-            ...fileSkills.filter((s) => !dbSkillSlugs.has(s.slug)),
-        ];
         const activePersona = bootstrap?.activePersona ?? null;
         const matchedVerifiedAnswers = bootstrap?.verifiedAnswers ?? [];
         const effectiveToggles =
@@ -1129,6 +1141,7 @@ export class AgentBiService extends BaseService {
         const catalog = createToolCatalog(
             this.buildToolDeps(input.headers ?? {}),
         );
+        const skills = await this.loadMergedProjectSkills(input.projectUuid);
 
         const result = await executeEvalSuiteHelper({
             createdBy: input.actorUuid,
@@ -1141,7 +1154,7 @@ export class AgentBiService extends BaseService {
                 const catalogMatches = await this.searchCatalogForProject(
                     input.projectUuid,
                     promptText,
-                    4,
+                    6,
                     { allowedExplores: new Set() },
                 );
                 let capturedSql: string | null = null;
@@ -1162,7 +1175,7 @@ export class AgentBiService extends BaseService {
                     policyToggles: defaultCapabilityToggles(),
                     principal,
                     projectUuid: input.projectUuid,
-                    skills: [],
+                    skills,
                     tools: {
                         execute: (tool, toolInput, toolPrincipal, options) =>
                             catalog.execute(
@@ -1245,6 +1258,9 @@ export class AgentBiService extends BaseService {
                   })
                 : null;
 
+        const projectSkills = await this.loadMergedProjectSkills(
+            input.projectUuid,
+        );
         const run = await executeDeepResearchHelper({
             createdBy: input.createdBy,
             gatherAngleEvidence: async (angle) => {
@@ -1266,7 +1282,7 @@ export class AgentBiService extends BaseService {
                             policyToggles: defaultCapabilityToggles(),
                             principal: researchPrincipal,
                             projectUuid: input.projectUuid,
-                            skills: [],
+                            skills: projectSkills,
                             tools: {
                                 execute: (
                                     tool,
@@ -1352,6 +1368,9 @@ export class AgentBiService extends BaseService {
                   })
                 : null;
 
+        const projectSkills = await this.loadMergedProjectSkills(
+            input.projectUuid,
+        );
         const updated = await triggerScheduledSummaryHelper({
             llm,
             model,
@@ -1375,7 +1394,7 @@ export class AgentBiService extends BaseService {
                             policyToggles: defaultCapabilityToggles(),
                             principal: runPrincipal,
                             projectUuid: input.projectUuid,
-                            skills: [],
+                            skills: projectSkills,
                             tools: {
                                 execute: (
                                     tool,

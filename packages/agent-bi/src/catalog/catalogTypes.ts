@@ -27,12 +27,21 @@ export interface CatalogTableInput {
     metrics: Record<string, CatalogMetricInput>;
 }
 
+export interface CatalogJoinInput {
+    table: string;
+    alias?: string | null;
+    type?: string | null;
+    sqlOn?: string | null;
+    relationship?: string | null;
+}
+
 export interface CatalogExploreInput {
     name: string;
     label?: string | null;
     description?: string | null;
     tags?: readonly string[] | null;
     baseTable: string;
+    joinedTables?: readonly CatalogJoinInput[] | null;
     tables: Record<string, CatalogTableInput>;
 }
 

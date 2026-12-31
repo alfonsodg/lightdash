@@ -559,4 +559,40 @@ describe('openai chat client', () => {
         expect(result.toolCalls).toEqual([]);
         expect(isMalformedToolCallJson(result.content)).toBe(true);
     });
+
+    it('unwraps final_answer JSON even when string contains unescaped newlines or nested final_answer (#36)', async () => {
+        const rawWithNewline = '{\n  "final_answer": "Linea 1\nLinea 2"\n}';
+        const client = createOpenAiChatClient({
+            apiKey: 'test-key',
+            baseUrl: 'http://127.0.0.1:8801/api/v1/chat',
+            fetchImpl: async () =>
+                new Response(JSON.stringify({ answer: rawWithNewline }), {
+                    headers: { 'content-type': 'application/json' },
+                    status: 200,
+                }),
+        });
+        const res = await client.complete({
+            messages: [{ content: 'Test', role: 'user' }],
+            tools: [{ description: 'x', inputSchema: {}, name: 'run_metric_query' }],
+        });
+        expect(res.content).toBe('Linea 1\nLinea 2');
+
+        const nested = JSON.stringify({
+            final_answer: JSON.stringify({ final_answer: 'Texto limpio' }),
+        });
+        const nestedClient = createOpenAiChatClient({
+            apiKey: 'test-key',
+            baseUrl: 'http://127.0.0.1:8801/api/v1/chat',
+            fetchImpl: async () =>
+                new Response(JSON.stringify({ answer: nested }), {
+                    headers: { 'content-type': 'application/json' },
+                    status: 200,
+                }),
+        });
+        const nestedRes = await nestedClient.complete({
+            messages: [{ content: 'Test', role: 'user' }],
+            tools: [{ description: 'x', inputSchema: {}, name: 'run_metric_query' }],
+        });
+        expect(nestedRes.content).toBe('Texto limpio');
+    });
 });
