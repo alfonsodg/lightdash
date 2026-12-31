@@ -348,4 +348,36 @@ describe('AgentBiWorkspacePage', () => {
             screen.getByText('Crear métrica personalizada'),
         ).toBeInTheDocument();
     });
+
+    it('allows warehouse queries on follow-up questions sent from floating overview assistant', async () => {
+        vi.mocked(streamThreadTurn).mockReset();
+        vi.mocked(streamThreadTurn).mockResolvedValueOnce(undefined);
+        render(
+            <MantineBaseProvider env="test">
+                <MemoryRouter>
+                    <AgentBiLocaleProvider>
+                        <AgentBiWorkspacePage />
+                    </AgentBiLocaleProvider>
+                </MemoryRouter>
+            </MantineBaseProvider>,
+        );
+
+        fireEvent.click(screen.getByRole('button', { name: 'Asistente IA' }));
+        const input = screen.getByPlaceholderText(
+            /Pregunta sobre métricas, tablas/i,
+        );
+        fireEvent.change(input, {
+            target: { value: '¿Cuántas HH se gastaron el 15/12?' },
+        });
+        fireEvent.click(
+            screen.getByRole('button', { name: 'Enviar consulta' }),
+        );
+
+        await waitFor(() => expect(streamThreadTurn).toHaveBeenCalled());
+        const sentUserText = vi.mocked(streamThreadTurn).mock.calls[0]?.[0]
+            ?.userText as string;
+        expect(sentUserText).toContain('¿Cuántas HH se gastaron el 15/12?');
+        expect(sentUserText).not.toContain('No uses herramientas externas');
+        expect(sentUserText).not.toContain('Do not call any tools');
+    });
 });

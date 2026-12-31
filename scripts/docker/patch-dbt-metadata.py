@@ -19,6 +19,7 @@ PATCHED_PACKAGES = {
     "jaraco-context",
     "oauthlib",
     "protobuf",
+    "pyarrow",
     "pyopenssl",
     "sqlparse",
     "thrift",
