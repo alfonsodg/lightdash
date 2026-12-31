@@ -103,8 +103,9 @@ export const buildPersonalizadoChartModel = (
         }
     });
 
+    const isWeekAxis = /semana/i.test(xKey);
     const sortedX = Array.from(xTotals.entries()).sort((a, b) => {
-        if (/semana/i.test(xKey)) {
+        if (isWeekAxis) {
             return (
                 Number(a[0].replace(/[^\d]/g, '')) -
                 Number(b[0].replace(/[^\d]/g, ''))
@@ -112,7 +113,12 @@ export const buildPersonalizadoChartModel = (
         }
         return b[1] - a[1];
     });
-    const xLabels = sortedX.slice(0, topN).map(([k]) => k);
+    // Week axes are chronological, so keep the most recent topN weeks.
+    const slicedX =
+        isWeekAxis && topN > 0 && sortedX.length > topN
+            ? sortedX.slice(-topN)
+            : sortedX.slice(0, topN);
+    const xLabels = slicedX.map(([k]) => k);
 
     const seriesList = sKey
         ? Array.from(seriesTotals.entries())

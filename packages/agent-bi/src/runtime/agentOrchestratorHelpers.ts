@@ -35,6 +35,12 @@ export const NEEDS_APPROVAL = new Set<string>([
 ]);
 
 const MAX_TOOL_TEXT_CHARS = 4000;
+const MAX_COMPOSE_TEXT_CHARS = 8000;
+const MAX_DISCOVERY_DETAIL_CHARS = 16000;
+const DISCOVERY_DETAIL_TOOLS = new Set([
+    'get_explore',
+    'get_metric_metadata',
+]);
 const MAX_ARTIFACT_ROWS = 50;
 const MAX_ARTIFACT_COLUMNS = 50;
 const MAX_ARTIFACT_CELL_CHARS = 256;
@@ -126,8 +132,13 @@ const queryPreviewFor = (
     if (!QUERY_TOOLS.has(tool)) {
         return undefined;
     }
-    const columnsRecord = asRecord(result.columns);
-    if (columnsRecord === null || !Array.isArray(result.rows)) {
+    const rawPages = Array.isArray(result.pages) ? result.pages : null;
+    const targetResult =
+        !Array.isArray(result.rows) && rawPages !== null && rawPages.length > 0
+            ? (asRecord(rawPages[rawPages.length - 1]) ?? result)
+            : result;
+    const columnsRecord = asRecord(targetResult.columns);
+    if (columnsRecord === null || !Array.isArray(targetResult.rows)) {
         return undefined;
     }
     const columns = Object.fromEntries(
@@ -155,7 +166,7 @@ const queryPreviewFor = (
             }),
     );
     const fieldIds = new Set(Object.keys(columns));
-    const rows = result.rows.slice(0, MAX_ARTIFACT_ROWS).flatMap((rowValue) => {
+    const rows = targetResult.rows.slice(0, MAX_ARTIFACT_ROWS).flatMap((rowValue) => {
         const row = asRecord(rowValue);
         if (row === null) return [];
         return [
@@ -169,7 +180,14 @@ const queryPreviewFor = (
             ),
         ];
     });
-    const inputRecord = asRecord(toolInput) ?? {};
+    const outerInput = asRecord(toolInput) ?? {};
+    const outerQueries = Array.isArray(outerInput.queries)
+        ? outerInput.queries
+        : null;
+    const inputRecord =
+        outerQueries !== null && outerQueries.length > 0
+            ? (asRecord(outerQueries[outerQueries.length - 1]) ?? outerInput)
+            : outerInput;
     const explicitDimensions = stringArray(inputRecord, 'dimensions');
     const explicitMetrics = stringArray(inputRecord, 'metrics');
     let dimensions = explicitDimensions;
@@ -189,9 +207,9 @@ const queryPreviewFor = (
     }
     const exploreName =
         firstString(inputRecord, ['exploreName', 'explore']) ??
-        firstString(result, ['exploreName', 'explore']);
+        firstString(targetResult, ['exploreName', 'explore']);
     const compiledSql =
-        firstString(result, ['compiledSql', 'sql', 'query']) ??
+        firstString(targetResult, ['compiledSql', 'sql', 'query']) ??
         firstString(inputRecord, ['sql']);
     const filtersRecord = asRecord(inputRecord.filters);
     return {
@@ -479,6 +497,7 @@ const computeColumnTotals = (
 const summarizeRowsForLlm = (
     result: Record<string, unknown>,
     rows: unknown[],
+    maxChars = MAX_TOOL_TEXT_CHARS,
 ): string => {
     const totalRowCount = rows.length;
     const columnTotals = computeColumnTotals(result, rows);
@@ -493,7 +512,7 @@ const summarizeRowsForLlm = (
             columnTotals,
             rows: [...fittedRows, compacted],
         });
-        if (candidate.length > MAX_TOOL_TEXT_CHARS) {
+        if (candidate.length > maxChars) {
             break;
         }
         fittedRows.push(compacted);
@@ -508,19 +527,126 @@ const summarizeRowsForLlm = (
     });
 };
 
+const summarizeComposePagesForLlm = (
+    result: Record<string, unknown>,
+    pages: unknown[],
+): string => {
+    const lastIndex = pages.length - 1;
+    const lastPage = asRecord(pages[lastIndex]) ?? {};
+    const lastRows = Array.isArray(lastPage.rows) ? lastPage.rows : [];
+    const upstreamSummaries = pages.slice(0, lastIndex).map((rawPage, index) => {
+        const page = asRecord(rawPage) ?? {};
+        const rows = Array.isArray(page.rows) ? page.rows : [];
+        return {
+            columnTotals: computeColumnTotals(page, rows),
+            nodeIndex: index,
+            totalRowCount: rows.length,
+        };
+    });
+    const finalBudget = Math.max(2500, MAX_COMPOSE_TEXT_CHARS - 1200);
+    const compactedFinalRows = lastRows.map((row) => compactRow(row));
+    const fullFinalCandidate = {
+        columnTotals: computeColumnTotals(lastPage, lastRows),
+        displayedRowCount: lastRows.length,
+        rows: compactedFinalRows,
+        totalRowCount: lastRows.length,
+        truncated: false,
+    };
+    let finalSummary: Record<string, unknown>;
+    if (lastRows.length === 0) {
+        finalSummary = {
+            displayedRowCount: 0,
+            rows: [],
+            totalRowCount: 0,
+            truncated: false,
+        };
+    } else if (JSON.stringify(fullFinalCandidate).length <= finalBudget) {
+        finalSummary = fullFinalCandidate;
+    } else {
+        finalSummary = JSON.parse(
+            summarizeRowsForLlm(lastPage, lastRows, finalBudget),
+        ) as Record<string, unknown>;
+    }
+    const payload: Record<string, unknown> = {
+        ...finalSummary,
+        ...(upstreamSummaries.length > 0 ? { upstreamSummaries } : {}),
+        ...(Array.isArray(result.warnings) && result.warnings.length > 0
+            ? { warnings: result.warnings }
+            : {}),
+    };
+    const serialized = JSON.stringify(payload);
+    return serialized.length <= MAX_COMPOSE_TEXT_CHARS
+        ? serialized
+        : `${serialized.slice(0, MAX_COMPOSE_TEXT_CHARS)}\n[truncated]`;
+};
+
+/**
+ * Attaches exact `totalRowCount` and numeric `columnTotals` onto short
+ * multi-row tool results so the model never has to sum row floats manually.
+ */
+const withMultiRowTotals = (
+    result: unknown,
+    maxChars: number,
+): string | null => {
+    const record = asRecord(result);
+    if (
+        record === null ||
+        !Array.isArray(record.rows) ||
+        record.rows.length <= 1
+    ) {
+        return null;
+    }
+    const existingTotals = asRecord(record.columnTotals);
+    const columnTotals =
+        existingTotals !== null && Object.keys(existingTotals).length > 0
+            ? existingTotals
+            : computeColumnTotals(record, record.rows);
+    if (Object.keys(columnTotals).length === 0) {
+        return null;
+    }
+    const enriched = {
+        ...record,
+        totalRowCount:
+            typeof record.totalRowCount === 'number'
+                ? record.totalRowCount
+                : record.rows.length,
+        columnTotals,
+    };
+    const serialized = JSON.stringify(enriched);
+    return serialized.length <= maxChars ? serialized : null;
+};
+
 /**
  * Serializes a tool result inside an untrusted wrapper, preserving exact row counts
- * and numeric column totals across all rows when tabular results exceed the char budget.
+ * and numeric column totals across all multi-row tabular results.
  */
 export const toUntrustedToolText = (tool: string, result: unknown): string => {
-    const serialized = JSON.stringify(result);
-    if (serialized.length <= MAX_TOOL_TEXT_CHARS) {
-        return `<untrusted source="tool:${tool}">\n${escapeUntrusted(serialized)}\n</untrusted>`;
-    }
     const record = asRecord(result);
+    if (
+        tool === 'run_compose_pipeline' &&
+        record !== null &&
+        Array.isArray(record.pages) &&
+        record.pages.length > 0
+    ) {
+        const serializedCompose = JSON.stringify(result);
+        const composeContent =
+            record.pages.length > 1 ||
+            serializedCompose.length > MAX_COMPOSE_TEXT_CHARS
+                ? summarizeComposePagesForLlm(record, record.pages)
+                : serializedCompose;
+        return `<untrusted source="tool:${tool}">\n${escapeUntrusted(composeContent)}\n</untrusted>`;
+    }
+    const maxChars = DISCOVERY_DETAIL_TOOLS.has(tool)
+        ? MAX_DISCOVERY_DETAIL_CHARS
+        : MAX_TOOL_TEXT_CHARS;
+    const serialized = JSON.stringify(result);
+    if (serialized.length <= maxChars) {
+        const enriched = withMultiRowTotals(result, maxChars);
+        return `<untrusted source="tool:${tool}">\n${escapeUntrusted(enriched ?? serialized)}\n</untrusted>`;
+    }
     const clipped =
         record !== null && Array.isArray(record.rows) && record.rows.length > 0
-            ? summarizeRowsForLlm(record, record.rows)
-            : `${serialized.slice(0, MAX_TOOL_TEXT_CHARS)}\n[truncated]`;
+            ? summarizeRowsForLlm(record, record.rows, maxChars)
+            : `${serialized.slice(0, maxChars)}\n[truncated]`;
     return `<untrusted source="tool:${tool}">\n${escapeUntrusted(clipped)}\n</untrusted>`;
 };

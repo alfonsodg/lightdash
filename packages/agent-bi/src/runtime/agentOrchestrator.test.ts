@@ -9,7 +9,7 @@ import {
     type LlmScript,
     type OrchestratorDeps,
 } from './agentOrchestrator';
-import { toUntrustedToolText } from './agentOrchestratorHelpers';
+import { toArtifact, toUntrustedToolText } from './agentOrchestratorHelpers';
 import type { LlmChatResult } from './llmClient';
 
 const principal = (): AgentPrincipal => ({
@@ -645,20 +645,38 @@ const unwrapUntrustedJson = (wrapped: string, tool: string): unknown => {
 };
 
 describe('toUntrustedToolText', () => {
-    it('keeps short results unchanged for backwards compatibility', () => {
+    it('keeps single-row results unchanged for backwards compatibility', () => {
+        const result = {
+            columns: {
+                orders_count: { label: 'Orders', type: 'NUMBER' },
+                orders_status: { label: 'Status', type: 'STRING' },
+            },
+            rows: [{ orders_count: 10, orders_status: 'completed' }],
+            status: 'ready',
+        };
+        const output = toUntrustedToolText('run_metric_query', result);
+        expect(unwrapUntrustedJson(output, 'run_metric_query')).toEqual(result);
+    });
+
+    it('attaches exact columnTotals and totalRowCount to untruncated multi-row results (#46)', () => {
         const result = {
             columns: {
                 orders_count: { label: 'Orders', type: 'NUMBER' },
                 orders_status: { label: 'Status', type: 'STRING' },
             },
             rows: [
-                { orders_count: 10, orders_status: 'completed' },
-                { orders_count: 5, orders_status: 'pending' },
+                { orders_count: 10.5, orders_status: 'completed' },
+                { orders_count: 5.25, orders_status: 'pending' },
+                { orders_count: 2.25, orders_status: 'cancelled' },
             ],
             status: 'ready',
         };
         const output = toUntrustedToolText('run_metric_query', result);
-        expect(unwrapUntrustedJson(output, 'run_metric_query')).toEqual(result);
+        expect(unwrapUntrustedJson(output, 'run_metric_query')).toEqual({
+            ...result,
+            totalRowCount: 3,
+            columnTotals: { orders_count: 18 },
+        });
     });
 
     it('keeps the existing truncation fallback for large non-row results', () => {
@@ -938,5 +956,126 @@ describe('toUntrustedToolText', () => {
         };
         expect(parsed.totalRowCount).toBe(120);
         expect(parsed.columnTotals).toEqual({ orders_revenue: 1200 });
+    });
+
+    it('offers run_compose_pipeline, search_field_values, and get_metric_metadata on analytical turns (#36)', async () => {
+        const offeredNames: string[][] = [];
+        const deps: OrchestratorDeps = {
+            approvals: null,
+            catalogMatches: [],
+            llm: {
+                complete: async (req) => {
+                    offeredNames.push((req.tools ?? []).map((t) => t.name));
+                    return textResult('Listo');
+                },
+            },
+            model: 'mock-model',
+            policyToggles: defaultCapabilityToggles(),
+            principal: {
+                ability: { can: () => true },
+                authType: 'session',
+                cacheKey: 'k',
+                organizationUuid: 'org-1',
+                userAttributesHash: 'u',
+                userUuid: 'user-1',
+            },
+            projectUuid: 'p-1',
+            skills: [],
+            tools: { execute: async () => ({}) },
+        };
+        await runAgentTurn({
+            ...deps,
+            onEvent: () => {},
+            userText: 'Compara horas gastadas contra horas ganadas por frente',
+        });
+        expect(offeredNames[0]).toContain('run_compose_pipeline');
+        expect(offeredNames[0]).toContain('search_field_values');
+        expect(offeredNames[0]).toContain('get_metric_metadata');
+    });
+
+    it('preserves final duckdb rows and preview in run_compose_pipeline and avoids 4000-char clipping in get_explore (#35, #36)', () => {
+        const largeExplore = {
+            explore: {
+                joins: [{ alias: 'dim_area', sqlOn: 'a=b', table: 'dim_area', type: 'left' }],
+                metrics: ['fct_orders_total'],
+                name: 'fct_orders',
+                tables: ['fct_orders', 'dim_area'],
+                dimensions: Array.from({ length: 180 }, (_, i) => `fct_orders_dim_${String(i).padStart(3, '0')}`),
+            },
+        };
+        const exploreText = toUntrustedToolText('get_explore', largeExplore);
+        expect(exploreText).toContain('fct_orders_total');
+        expect(exploreText).not.toContain('[truncated]');
+
+        const composeResult = {
+            pages: [
+                {
+                    columns: { dim_frente: { type: 'string' }, hh_tareo: { type: 'number' } },
+                    queryUuid: 'q-1',
+                    rows: Array.from({ length: 60 }, (_, i) => ({
+                        dim_frente: `Frente ${i} ${'x'.repeat(60)}`,
+                        hh_tareo: 100,
+                    })),
+                    status: 'ready',
+                },
+                {
+                    columns: { frente: { type: 'string' }, gap: { type: 'number' } },
+                    compiledSql: 'SELECT frente, gap FROM duckdb_join',
+                    queryUuid: 'q-2',
+                    rows: [{ frente: 'CHANCADO TERCIARIO', gap: 1956.4 }],
+                    status: 'ready',
+                },
+            ],
+        };
+        const composeText = toUntrustedToolText('run_compose_pipeline', composeResult);
+        expect(composeText).toContain('CHANCADO TERCIARIO');
+        expect(composeText).toContain('1956.4');
+        expect(composeText).toContain('upstreamSummaries');
+
+        const artifact = toArtifact('run_compose_pipeline', composeResult, {
+            queries: [{ nodeId: 'a' }, { nodeId: 'duck', references: ['a'], sql: 'SELECT 1' }],
+        });
+        expect(artifact?.preview?.rows).toEqual([
+            { frente: 'CHANCADO TERCIARIO', gap: 1956.4 },
+        ]);
+    });
+
+    it('retries empty or raw final_answer replies before failing cleanly (#36)', async () => {
+        const events: Array<{ type: string; text?: string | null }> = [];
+        const deps: OrchestratorDeps = {
+            approvals: null,
+            catalogMatches: [],
+            llm: {
+                complete: (() => {
+                    let step = 0;
+                    return async () => {
+                        step += 1;
+                        if (step === 1) return textResult('');
+                        if (step === 2) return textResult('{"final_answer": "raw');
+                        return textResult('Respuesta final válida con cifras reales.');
+                    };
+                })(),
+            },
+            model: 'mock-model',
+            policyToggles: defaultCapabilityToggles(),
+            principal: {
+                ability: { can: () => true },
+                authType: 'session',
+                cacheKey: 'k2',
+                organizationUuid: 'org-1',
+                userAttributesHash: 'u',
+                userUuid: 'user-1',
+            },
+            projectUuid: 'p-1',
+            skills: [],
+            tools: { execute: async () => ({}) },
+        };
+        const outcome = await runAgentTurn({
+            ...deps,
+            onEvent: (ev) => events.push(ev),
+            userText: 'Qué cuadrillas refasean?',
+        });
+        expect(outcome.status).toBe('completed');
+        expect(outcome.text).toBe('Respuesta final válida con cifras reales.');
     });
 });
